@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.1 — 2026-12-01
+
+- **Offline downloads work with "All files access" off.** The GitHub build saved offline maps to
+  `SeaBathy/OfflineDownloads` whenever it could ask for that access, even when it was off; if the
+  folder was left from an earlier install, the download then failed with "Cannot open database".
+  With the access off, maps now go to `Download/SeaBathy`, which needs no permission.
+- **The online basemap tries again by itself.** If it fails to load while the phone is online (for
+  example a moment after start-up, before the phone can look up the map server), the app tries
+  again after 2, 6 and 20 seconds instead of staying on the blank offline map.
+
 ## 1.5.0 — 2026-12-01
 
 - **Your own map links are kept.** A link added under Layers → Basemap → Custom is saved with a name

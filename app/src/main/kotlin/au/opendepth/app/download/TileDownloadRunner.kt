@@ -337,13 +337,14 @@ private const val PART_SUFFIX = ".part"
 enum class OfflineFolder { SHARED, DOWNLOADS, APP }
 
 /**
- * A build that may be given "All files access" (the GitHub one) saves to `SeaBathy/OfflineDownloads`
- * in shared storage. A build that may not (Google Play doesn't allow that permission for this) saves
- * to `Download/SeaBathy`, which Android 11 and later let any app write its own files to, and before
- * Android 11 to its own folder under `Android/data`. A file manager can open all three.
+ * With "All files access" switched on (only the GitHub build can ask for it) offline maps go to
+ * `SeaBathy/OfflineDownloads` in shared storage. Without it (Google Play doesn't allow that
+ * permission for this, and on the GitHub build it may be off) they go to `Download/SeaBathy`, which
+ * Android 11 and later let any app write its own files to, and before Android 11 to the app's own
+ * folder under `Android/data`. A file manager can open all three.
  */
-fun offlineFolderFor(mayHaveAllFilesAccess: Boolean, sdk: Int): OfflineFolder = when {
-    mayHaveAllFilesAccess -> OfflineFolder.SHARED
+fun offlineFolderFor(hasAllFilesAccess: Boolean, sdk: Int): OfflineFolder = when {
+    hasAllFilesAccess -> OfflineFolder.SHARED
     sdk >= Build.VERSION_CODES.R -> OfflineFolder.DOWNLOADS
     else -> OfflineFolder.APP
 }
@@ -365,7 +366,19 @@ fun offlineDownloadsLabel(context: Context): String = when (offlineFolder(contex
 private fun sharedDownloadsDir(): File = File(Environment.getExternalStorageDirectory(), "SeaBathy/OfflineDownloads")
 
 private fun offlineFolder(context: Context): OfflineFolder =
-    offlineFolderFor(asksForSharedStorage(context), Build.VERSION.SDK_INT)
+    offlineFolderFor(asksForSharedStorage(context) && hasSharedStorageAccess(context), Build.VERSION.SDK_INT)
+
+/**
+ * Whether shared storage can be written now. The `SeaBathy/OfflineDownloads` folder can be left
+ * over from an earlier install while the access is off, and then creating a file in it fails.
+ */
+private fun hasSharedStorageAccess(context: Context): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+}.getOrDefault(false)
 
 /** Whether this build's manifest asks for shared storage at all (only then can the user allow it). */
 @Suppress("DEPRECATION")

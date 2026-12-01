@@ -62,6 +62,17 @@ class MapStyleCoordinator(
     private var pendingGeneration: Int = -1
     private var pendingIsRemote: Boolean = false
 
+    // A style that failed while the phone was online (a DNS hiccup just after start-up, a busy
+    // server) is tried again a few times; the connectivity callback can't help, because nothing
+    // about the connection changes.
+    private val retryHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private var autoRetries = 0
+    private val retryBasemap = Runnable {
+        if (!usingOfflineFallback || !MapStyleFactory.requiresNetwork(currentType) || !isOnline()) return@Runnable
+        DiagnosticLog.log(TAG, "retrying the $currentType basemap (retry $autoRetries)")
+        rebuild(currentType)
+    }
+
     /** Loads the persisted basemap selection into memory. */
     fun loadSettings() {
         settings.loadBasemap().let { saved ->
@@ -117,6 +128,7 @@ class MapStyleCoordinator(
         settings.saveCurrentBasemap(type)
 
         val map = mapHolder.map ?: return
+        retryHandler.removeCallbacks(retryBasemap)
         // Some styles (dark-matter too) set their own centre and zoom when they load;
         // the camera is put back afterwards so the view doesn't jump.
         val preservedCamera = map.cameraPosition
@@ -174,7 +186,14 @@ class MapStyleCoordinator(
         }
         usingOfflineFallback = true
         DiagnosticLog.log(TAG, "handleStyleLoadFailure: falling back to offline style, generation=$generation")
-        onMessage("Couldn't load the online basemap (no internet, or the basemap address isn't working) — showing offline layers only")
+        if (isOnline() && autoRetries < RETRY_DELAYS_MS.size) {
+            val delayMs = RETRY_DELAYS_MS[autoRetries++]
+            DiagnosticLog.log(TAG, "online basemap failed while online: trying again in ${delayMs / 1000} s")
+            retryHandler.postDelayed(retryBasemap, delayMs)
+            if (autoRetries == 1) onMessage("Couldn't load the online basemap — trying again")
+        } else {
+            onMessage("Couldn't load the online basemap (no internet, or the basemap address isn't working) — showing offline layers only")
+        }
         val preservedCamera = map.cameraPosition
         map.setStyle(MapStyleFactory.offlineFallback()) { loadedStyle ->
             if (!mapHolder.isCurrent(generation)) {
@@ -200,6 +219,7 @@ class MapStyleCoordinator(
         path: String
     ) {
         DiagnosticLog.log(TAG, "finishStyleLoad: path=$path generation=$generation")
+        if (path.startsWith("primary:")) autoRetries = 0
         mapHolder.style = loadedStyle
         mapHolder.map?.cameraPosition = preservedCamera
 
@@ -251,5 +271,7 @@ class MapStyleCoordinator(
 
     private companion object {
         const val TAG = "SeaBathyStyle"
+        /** Waits before each automatic retry of a basemap that failed while online. */
+        val RETRY_DELAYS_MS = longArrayOf(2_000L, 6_000L, 20_000L)
     }
 }
