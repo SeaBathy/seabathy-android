@@ -54,6 +54,11 @@ class TileDownloadRunner(
         }
         val destination = destinationFile(source, bounds)
         val tiles = OfflineDownloadEstimator.tilesToFetch(bounds, zoomRange)
+        // The picker already keeps to this; checked again here so no path saves more.
+        val most = OfflineDetail.maxTiles(source.urlTemplate)
+        if (tiles.size > most) {
+            throw IOException("That area needs ${tiles.size} tiles; the most for this map is $most. Choose a smaller area.")
+        }
         // Written under a .part name and renamed only once complete, so a
         // download cut short by process death never leaves a file that
         // looks like a finished, importable .mbtiles.

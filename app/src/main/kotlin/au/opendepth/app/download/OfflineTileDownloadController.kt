@@ -66,7 +66,7 @@ class OfflineTileDownloadController(
         }
         closePanels()
         picker?.dismiss()
-        val detail = OfflineDetailControl(context, OfflineDetail.topZoom(source.urlTemplate)) {
+        val detail = OfflineDetailControl(context, OfflineDetail.topZoom(source.urlTemplate), OfflineDetail.maxTiles(source.urlTemplate)) {
             map.cameraPosition.target?.latitude ?: 0.0
         }
         picker = AreaPicker(
@@ -140,7 +140,7 @@ class OfflineTileDownloadController(
             onFailure("No tiles in this area at these zooms")
             return
         }
-        if (quickEstimate.tileCount > MAX_REASONABLE_TILE_COUNT) {
+        if (quickEstimate.tileCount > OfflineDetail.maxTiles(source.urlTemplate)) {
             onFailure(
                 "That's ${OfflineDownloadEstimator.formatTileCount(quickEstimate.tileCount)} tiles — " +
                     "choose a smaller area or lower the max zoom"
@@ -189,7 +189,7 @@ class OfflineTileDownloadController(
             onError("Another download is still running. Wait for it to finish, or cancel it from its notification.")
             return
         }
-        if (OfflineDownloadEstimator.estimateTiles(bounds, zoomRange).tileCount > MAX_REASONABLE_TILE_COUNT) {
+        if (OfflineDownloadEstimator.estimateTiles(bounds, zoomRange).tileCount > OfflineDetail.maxTiles(source.urlTemplate)) {
             onError("That's too big to download: choose a smaller area or lower the max zoom, then assess again")
             return
         }
@@ -244,8 +244,6 @@ class OfflineTileDownloadController(
 
         // One set of numbers for the area picker's DETAIL and for this screen: see [OfflineDetail].
         private const val DEFAULT_MIN_ZOOM = OfflineDetail.DEFAULT_MIN_ZOOM
-        /** More than this is almost always a mistake (an area or zoom range far too big): refused. */
-        private const val MAX_REASONABLE_TILE_COUNT = OfflineDetail.MAX_TILES
         /** The 3D area's suggested download stops its max zoom here (tens of MB of imagery). */
         private const val SUGGESTED_TILE_COUNT = OfflineDetail.SUGGESTED_TILES
     }

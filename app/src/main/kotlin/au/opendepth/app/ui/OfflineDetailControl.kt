@@ -20,6 +20,8 @@ class OfflineDetailControl(
     private val context: Context,
     /** The most detail the map has: [OfflineDetail.topZoom]. */
     private val top: Int,
+    /** The most tiles one saved area of this map may hold: [OfflineDetail.maxTiles]. */
+    private val maxTiles: Long = OfflineDetail.MAX_TILES,
     /** Where the chart is looking, for what a zoom means on the ground before a box is drawn. */
     private val chartLatitude: () -> Double
 ) : AreaPicker.Extra {
@@ -104,7 +106,7 @@ class OfflineDetailControl(
         if (!stepped) detail = OfflineDetail.suggested(bounds, top)
         show()
         val tiles = OfflineDetail.tiles(bounds, detail)
-        return AreaPicker.Verdict(OfflineDetail.countLine(tiles), OfflineDetail.fits(tiles))
+        return AreaPicker.Verdict(OfflineDetail.countLine(tiles, maxTiles), OfflineDetail.fits(tiles, maxTiles))
     }
 
     private fun show() {

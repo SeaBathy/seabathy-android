@@ -105,7 +105,7 @@ class SettingsPanel(
                 if (callbacks.showScaleBar()) "On" else "Off"
             rows[ROW_POSITION_FORMAT]?.text = "Position format\n" +
                 CoordinateFormatter.labelFor(callbacks.positionFormat())
-            rows[ROW_NAV_MARKS]?.text = "Buoys, beacons, pipelines (beta)\n" +
+            rows[ROW_NAV_MARKS]?.text = "Buoys and beacons (beta)\n" +
                 if (callbacks.showNavMarks()) "On" else "Off"
         }
 
@@ -444,11 +444,11 @@ class SettingsPanel(
                     "reef mapped from lidar and sonar. Loads as you zoom in, kept for offline", fishing::setNswReefs)
             }
             rows[ROW_NAV_MARKS] = panels.row(
-                "Buoys, beacons, pipelines (beta)",
+                "Buoys and beacons (beta)",
                 if (callbacks.showNavMarks()) "On" else "Off"
             ) {
                 panels.showChoicePanel(
-                    title = "Buoys, beacons, pipelines (beta)",
+                    title = "Buoys and beacons (beta)",
                     labels = listOf("Off", "On"),
                     selectedIndex = if (callbacks.showNavMarks()) 1 else 0
                 ) { index ->

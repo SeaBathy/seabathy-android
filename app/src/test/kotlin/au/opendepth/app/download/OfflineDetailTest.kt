@@ -108,7 +108,7 @@ class OfflineDetailTest {
         assertFalse(OfflineDetail.fits(tooMany))
         assertFalse(OfflineDetail.fits(0))
         assertEquals(
-            "200,001 tiles is too many (the most is 200,000). Make the box smaller or lower the detail.",
+            "200,001 tiles is too many (the most for this map is 200,000). Make the box smaller or lower the detail.",
             OfflineDetail.countLine(tooMany)
         )
     }
@@ -141,5 +141,23 @@ class OfflineDetailTest {
         assertEquals(180.0, bounds.east, 0.0)
         assertEquals(-85.0511, bounds.south, 0.0)
         assertTrue(bounds.isValid)
+    }
+
+    // How much of each map may be saved ----------------------------------------
+
+    @Test
+    fun eoxSatelliteIsSavedOnlyInSmallAreas() {
+        assertEquals(OfflineDetail.EOX_MAX_TILES, OfflineDetail.maxTiles(DataSource.DEFAULT_PRESET.urlTemplate))
+        assertEquals(30_000L, OfflineDetail.EOX_MAX_TILES)
+        assertTrue(OfflineDetail.fits(30_000L, OfflineDetail.EOX_MAX_TILES))
+        assertFalse(OfflineDetail.fits(30_001L, OfflineDetail.EOX_MAX_TILES))
+        assertTrue(OfflineDetail.countLine(30_001L, OfflineDetail.EOX_MAX_TILES).contains("too many"))
+    }
+
+    @Test
+    fun otherMapsKeepTheGeneralLimit() {
+        assertEquals(OfflineDetail.MAX_TILES, OfflineDetail.maxTiles("https://example.com/tiles/{z}/{x}/{y}.png"))
+        assertEquals(OfflineDetail.MAX_TILES, OfflineDetail.maxTiles("https://notmaps.eox.at.example.com/{z}/{x}/{y}.jpg"))
+        assertEquals(OfflineDetail.MAX_TILES, OfflineDetail.maxTiles("not a link"))
     }
 }

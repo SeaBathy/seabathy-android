@@ -30,12 +30,12 @@ on the chart and in the 3D view.
 | OpenTopoMap | © OpenStreetMap contributors, SRTM, OpenTopoMap (CC-BY-SA) | Asks for no bulk downloads |
 | USGS Imagery | USGS The National Map | Allowed (US public domain) |
 | OpenSeaMap seamarks | © OpenSeaMap contributors | Shown online only |
-| Sentinel-2 cloudless 2024 (EOX), the built-in offline source (also in 3D) | EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024) | Allowed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use, keep the credit, share packs under the same licence |
+| Sentinel-2 cloudless 2024 (EOX), the built-in offline source (also in 3D) | EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024) | Free for non-commercial use under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) with its credit. EOX sells offline copies separately, so the app saves only small areas of it (at most 30,000 tiles each) for personal use, at a gentle pace |
 | Coast at low tide / high tide (DEA Tidal Composites, 2024, Geoscience Australia's WMS) | DEA Tidal Composites © Commonwealth of Australia (Geoscience Australia), CC BY 4.0, doi:10.26186/150381; contains modified Copernicus Sentinel data | Allowed: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and the service lists no fees or access constraints. Cite: Newey, V., Bishop-Taylor, R., Phillips, C., Sagar, S. (2025). Digital Earth Australia Tidal Composites. Geoscience Australia, Canberra. https://doi.org/10.26186/150381. Offshore Great Barrier Reef reefs are not in it |
 | Satellite-estimated shallow depths (Copernicus Marine, BATHYMETRY_GLO_PHY_COASTAL_L4_MY_016_001, released November 2025; map tiles from its WMTS, not the raw data) | Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/mds-00364 | Shown online only: the app doesn't save it offline. An estimate from satellite pictures, about 100 m, 0 to 40 m: not for navigation |
 
-The apps' built-in offline download source is Sentinel-2 cloudless, whose
-licence allows offline copies. "Save this area offline" (also in the 3D view)
+The apps' built-in offline download source is Sentinel-2 cloudless, saved only
+in small areas (see above). "Save this area offline" (also in the 3D view)
 works with the online maps you add, except the ones whose providers ask for no
 offline or bulk copies (OpenStreetMap, OpenTopoMap) and the online-only
 Copernicus depths. For a link you add yourself, whether its terms allow
@@ -103,7 +103,7 @@ hosted by SeaBathy: each phone asks these services for the area drawn.
 The forecasts come from models about 8 km apart. Near the shore, round
 headlands and in narrow channels the real current can be very different.
 
-## Buoys, beacons, pipelines and cables (beta layer)
+## Buoys and beacons (beta layer)
 
 Off by default. Shown only after the user ticks that it is not for navigation. Built from
 these free datasets (positions rounded to about 1 m, lines simplified to about 15 m, mark
@@ -113,9 +113,14 @@ types mapped to IALA region A symbols):
   Navigation Aids DOT-004 and Abrolhos Islands public moorings (CC BY 3.0 AU); Vicmap Hydro
   navigation points (CC BY 4.0); Queensland lighthouses (State of Queensland, CC BY 4.0); AMSA
   aids to navigation (CC BY 4.0).
-- Offshore petroleum pipelines: NOPTA, and Geoscience Australia Oil and Gas Pipelines (CC BY 4.0).
-- Submarine cable protection zones: ACMA (via the CSIRO/NESP data service).
-- Mooring areas, anchorages, marinas and some mooring buoys: © OpenStreetMap contributors (ODbL).
+- Mooring areas, anchorages, marinas and some mooring buoys: © OpenStreetMap contributors,
+  [ODbL](https://opendatacommons.org/licenses/odbl/) ([copyright](https://www.openstreetmap.org/copyright)).
+
+Pipelines and submarine cables were removed in 1.5.2 until their data licences are confirmed.
+
+Licences: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+[CC BY 3.0 AU](https://creativecommons.org/licenses/by/3.0/au/). SeaBathy simplified this data as
+described above; the data owners don't endorse SeaBathy.
 
 Many marks are missing (most Queensland marks, SA, NT and Tasmania; Victorian marks have no port or starboard type), some are out of date, and some
 types are guessed from the data. Not for navigation.

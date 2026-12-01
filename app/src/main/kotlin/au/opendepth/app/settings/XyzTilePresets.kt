@@ -59,7 +59,7 @@ object XyzTilePresets {
         XyzTilePreset(
             id = "eox_s2cloudless",
             label = "Sentinel-2 satellite",
-            description = "Cloud-free satellite picture of the world, 10 m detail (EOX, 2024). Can be saved offline",
+            description = "Cloud-free satellite picture of the world, 10 m detail (EOX, 2024)",
             urlTemplate = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
             attribution = MapCredits.EOX_CLOUDLESS,
             category = XyzTilePreset.Category.SATELLITE,

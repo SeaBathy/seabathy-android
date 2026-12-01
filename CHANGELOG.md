@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.2 — 2026-12-02
+
+- **The anchor alarm asks to wake the screen.** On Android 14 and later, turning the anchor alarm on
+  asks you to allow full-screen notifications if they are off, so the alarm can show over the lock
+  screen. Without them the alarm still sounds and shows as a notification.
+- **EOX's satellite map is saved in smaller areas:** at most 30,000 tiles a saved area. EOX's map is
+  free for non-commercial use, and EOX sells offline copies separately.
+- **Pipelines and submarine cables are gone** from the buoys and beacons layer until their data
+  licences are confirmed.
+- **Credits:** the licences and credits page links each data licence, notes the changes SeaBathy
+  makes to bundled data, and adds the EPSG, Material Design icons, libiconv 1.17 and NOTICE texts.
+  The nav marks credit now reads "© OpenStreetMap contributors".
+
 ## 1.5.1 — 2026-12-01
 
 - **Offline downloads work with "All files access" off.** The GitHub build saved offline maps to

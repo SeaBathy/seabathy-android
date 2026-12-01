@@ -17,11 +17,9 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import java.net.URI
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
- * Buoys, beacons, lights, pipelines, submarine cables and mooring areas from free government
+ * Buoys, beacons, lights and mooring areas from free government
  * data (and OpenStreetMap), bundled in assets/navmarks. Off at every start, and only shown after the
  * user has ticked, each time they turn it on, that it is not for navigation: positions can be old or wrong and many marks are
  * missing. The data is built by testing/navmarks in the dev folder.
@@ -33,7 +31,6 @@ class NavMarksController(private val mapHolder: MapHolder) {
 
     fun addTo(style: Style) {
         NavMarkIcons.KEYS.forEach { key -> style.addImage(key, NavMarkIcons.draw(key)) }
-        style.addImage(CABLE_PATTERN, NavMarkIcons.cableWave())
         style.addSource(GeoJsonSource(LINES_SOURCE, URI("asset://navmarks/navlines.geojson")))
         style.addSource(GeoJsonSource(MARKS_SOURCE, URI("asset://navmarks/navmarks.geojson")))
         val shown = if (visible) Property.VISIBLE else Property.NONE
@@ -57,22 +54,6 @@ class NavMarksController(private val mapHolder: MapHolder) {
                     PropertyFactory.lineColor(areaColour), PropertyFactory.lineWidth(1.5f),
                     PropertyFactory.lineDasharray(arrayOf(3f, 2f)), PropertyFactory.visibility(shown)
                 )
-        )
-        style.addLayer(
-            LineLayer(PIPELINES, LINES_SOURCE)
-                .withFilter(Expression.eq(Expression.get("kind"), Expression.literal("pipeline")))
-                .withProperties(
-                    PropertyFactory.lineColor("#111111"),
-                    PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(5, 1.5f), Expression.stop(12, 3f))),
-                    PropertyFactory.lineDasharray(arrayOf(0.1f, 2f)),
-                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                    PropertyFactory.visibility(shown)
-                )
-        )
-        style.addLayer(
-            LineLayer(CABLES, LINES_SOURCE)
-                .withFilter(Expression.eq(Expression.get("kind"), Expression.literal("cable")))
-                .withProperties(PropertyFactory.linePattern(CABLE_PATTERN), PropertyFactory.lineWidth(7f), PropertyFactory.visibility(shown))
         )
         style.addLayer(
             SymbolLayer(MARKS, MARKS_SOURCE).withProperties(
@@ -102,13 +83,10 @@ class NavMarksController(private val mapHolder: MapHolder) {
         val box = RectF(point.x - TAP_PX, point.y - TAP_PX, point.x + TAP_PX, point.y + TAP_PX)
         val feature = runCatching {
             map.queryRenderedFeatures(box, MARKS).firstOrNull()
-                ?: map.queryRenderedFeatures(box, PIPELINES, CABLES).firstOrNull()
                 ?: map.queryRenderedFeatures(point, AREA_FILL).firstOrNull()
         }.getOrNull() ?: return null
         fun text(key: String) = feature.getStringProperty(key)?.takeIf { it.isNotBlank() && it != "null" }
         val title = text("label") ?: when (text("kind")) {
-            "pipeline" -> "Pipeline"
-            "cable" -> "Submarine cable"
             "area_anchorage" -> "Anchorage"
             "area_mooring" -> "Mooring area"
             "area_marina" -> "Marina"
@@ -120,18 +98,15 @@ class NavMarksController(private val mapHolder: MapHolder) {
     }
 
     companion object {
-        const val CREDIT = "Nav marks: Transport for NSW, WA DoT, Vic Gov, Qld Gov, AMSA, NOPTA, Geoscience Australia, ACMA, © OpenStreetMap"
+        const val CREDIT = "Nav marks: Transport for NSW, WA DoT, Vic Gov, Qld Gov, AMSA, © OpenStreetMap contributors"
         const val NOT_FOR_NAVIGATION = "Positions may be old or wrong, and many marks are missing."
         private const val MARKS_SOURCE = "navmarks-src"
         private const val LINES_SOURCE = "navlines-src"
         /** The marks' own layer: other built-in points go under it, so buoys and beacons stay on top. */
         const val MARKS = "navmarks"
-        private const val PIPELINES = "navlines-pipelines"
-        private const val CABLES = "navlines-cables"
         private const val AREA_FILL = "navlines-area-fill"
         private const val AREA_LINE = "navlines-area-line"
-        private const val CABLE_PATTERN = "navlines-cable-wave"
-        private val LAYERS = listOf(AREA_FILL, AREA_LINE, PIPELINES, CABLES, MARKS)
+        private val LAYERS = listOf(AREA_FILL, AREA_LINE, MARKS)
         private const val TAP_PX = 24f
     }
 }
@@ -268,21 +243,6 @@ object NavMarkIcons {
             }
             else -> c.ball(x, 22f, 5f, GREY)
         }
-        return bmp
-    }
-
-    /** A short red wave, repeated along submarine cables. */
-    fun cableWave(): Bitmap {
-        val w = 16; val h = 7
-        val bmp = Bitmap.createBitmap((w * S).toInt(), (h * S).toInt(), Bitmap.Config.ARGB_8888)
-        bmp.density = 320
-        val c = Canvas(bmp); c.scale(S, S)
-        val p = Path()
-        for (i in 0..w) {
-            val y = h / 2f + sin(i.toDouble() / w * PI * 2).toFloat() * 2.2f
-            if (i == 0) p.moveTo(0f, y) else p.lineTo(i.toFloat(), y)
-        }
-        c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.parseColor("#DC2626"); strokeWidth = 1.4f })
         return bmp
     }
 }

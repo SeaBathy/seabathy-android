@@ -91,15 +91,27 @@ object OfflineDetail {
         return detail
     }
 
-    /** Whether a download of [tiles] tiles is allowed. */
-    fun fits(tiles: Long): Boolean = tiles in 1..MAX_TILES
+    /**
+     * EOX's satellite map is free for non-commercial use, but EOX sells offline copies
+     * separately, so only small areas of it are saved: at most this many tiles each.
+     */
+    const val EOX_MAX_TILES = 30_000L
+
+    /** The most tiles one saved area of the map at [urlTemplate] may hold. */
+    fun maxTiles(urlTemplate: String): Long {
+        val host = runCatching { java.net.URI(urlTemplate.replace("{", "").replace("}", "")).host }.getOrNull()?.lowercase()
+        return if (host != null && (host == "maps.eox.at" || host.endsWith(".maps.eox.at"))) EOX_MAX_TILES else MAX_TILES
+    }
+
+    /** Whether a download of [tiles] tiles is allowed, at most [max]. */
+    fun fits(tiles: Long, max: Long = MAX_TILES): Boolean = tiles in 1..max
 
     /** The line under the DETAIL control: how many tiles the box needs, or why it can't be saved. */
-    fun countLine(tiles: Long): String = when {
+    fun countLine(tiles: Long, max: Long = MAX_TILES): String = when {
         tiles <= 0L -> "Nothing to save at this detail."
-        tiles > MAX_TILES ->
-            "${OfflineDownloadEstimator.formatTileCount(tiles)} tiles is too many (the most is " +
-                "${OfflineDownloadEstimator.formatTileCount(MAX_TILES)}). Make the box smaller or lower the detail."
+        tiles > max ->
+            "${OfflineDownloadEstimator.formatTileCount(tiles)} tiles is too many (the most for this map is " +
+                "${OfflineDownloadEstimator.formatTileCount(max)}). Make the box smaller or lower the detail."
         else ->
             "${OfflineDownloadEstimator.formatTileCount(tiles)} ${if (tiles == 1L) "tile" else "tiles"}, roughly " +
                 "${OfflineDownloadEstimator.formatBytes(tiles * OfflineDownloadEstimator.ASSUMED_AVERAGE_TILE_BYTES)}."
