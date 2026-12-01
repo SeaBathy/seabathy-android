@@ -60,12 +60,23 @@ class BasemapSelector(
                     styleCoordinator.rebuild(BasemapType.CUSTOM)
                     sync()
                 },
-                onCustomLinkChosen = { url, attribution ->
-                    styleCoordinator.saveCustomBasemap(url, attribution)
-                    styleCoordinator.rebuild(BasemapType.CUSTOM)
+                onCustomLinkChosen = { name, url, attribution ->
+                    styleCoordinator.saveAndUseOwn(name, url, attribution)
                     sync()
+                },
+                onSavedChosen = { map ->
+                    styleCoordinator.useSaved(map)
+                    sync()
+                },
+                onSavedDeleted = { map ->
+                    styleCoordinator.deleteSaved(map)
+                    sync()
+                    // Back to the panel, with the list as it is now.
+                    openCustomBasemapPicker()
                 }
             ),
+            saved = styleCoordinator.savedBasemaps,
+            inUseUrl = styleCoordinator.savedInUse?.url,
             onDismissed = { sync() }
         )
     }

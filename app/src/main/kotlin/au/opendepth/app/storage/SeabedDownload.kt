@@ -25,7 +25,7 @@ object SeabedDownload {
     private const val MAX_LNG = 180.0
 
     data class Area(val south: Double, val west: Double, val north: Double, val east: Double, val trimmed: Boolean) {
-        /** "Seabed 20.27S 149.00E": the same area gets the same file. */
+        /** "Seabed 20.15S 148.95E": the same area gets the same file. */
         val name: String
             get() {
                 val lat = (south + north) / 2
@@ -65,7 +65,7 @@ object SeabedDownload {
     )
 
     private val client by lazy {
-        OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(3, TimeUnit.MINUTES).build()
+        OkHttpClient.Builder().dns(au.opendepth.app.util.FallbackDns).connectTimeout(30, TimeUnit.SECONDS).readTimeout(3, TimeUnit.MINUTES).build()
     }
 
     /**

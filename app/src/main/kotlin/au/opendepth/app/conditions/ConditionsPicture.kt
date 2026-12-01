@@ -20,10 +20,12 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
     SEA_TEMP_SATELLITE("Sea temperature (satellite)", false),
     SEA_TEMP_BREAKS("Temperature breaks (satellite)", false),
     SEA_TEMP_FORECAST("Sea temperature (forecast)", true),
-    TEMP_BELOW("Temperature below the surface (model)", false),
+    TEMP_BELOW("Temperature at depth (model)", false),
     CHLOROPHYLL("Chlorophyll (satellite, 5-day blend)", false),
-    SEA_LEVEL("Sea level, eddies (satellite altimetry)", false),
-    SALINITY("Salinity (satellite)", false);
+    SEA_LEVEL("Sea level and eddies (satellite)", false),
+    SALINITY("Salinity (satellite)", false),
+    /** Rough visibility from the satellite's Kd490, in metres. */
+    WATER_CLARITY("Water clarity (satellite estimate)", false, fixedRange = true);
 
     val satellite: SatelliteKind?
         get() = when (this) {
@@ -32,6 +34,7 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
             CHLOROPHYLL -> SatelliteKind.CHLOROPHYLL
             SEA_LEVEL -> SatelliteKind.SEA_LEVEL
             SALINITY -> SatelliteKind.SALINITY
+            WATER_CLARITY -> SatelliteKind.WATER_CLARITY
             else -> null
         }
 
@@ -39,9 +42,78 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
     val isTemperature: Boolean get() = this == SEA_TEMP_SATELLITE || this == SEA_TEMP_FORECAST || this == TEMP_BELOW
 }
 
+/**
+ * The maps a line of the sea conditions box steps through: tapped again it shows the next,
+ * and after the last it hides. The Sea line: sea temperature, then chlorophyll. The Water
+ * line: sea level, then water clarity, then salinity. Only those the area has.
+ */
+object BoxCycle {
+    private val SEA_TEMPERATURE = setOf(ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.SEA_TEMP_FORECAST)
+
+    fun of(row: String, satellites: Set<SatelliteKind>, forecastSeaTemp: Boolean): List<ColourChoice> = when (row) {
+        "Sea" -> listOfNotNull(
+            when {
+                SatelliteKind.SEA_TEMP in satellites -> ColourChoice.SEA_TEMP_SATELLITE
+                forecastSeaTemp -> ColourChoice.SEA_TEMP_FORECAST
+                else -> null
+            },
+            ColourChoice.CHLOROPHYLL.takeIf { SatelliteKind.CHLOROPHYLL in satellites }
+        )
+        "Water" -> listOfNotNull(
+            ColourChoice.SEA_LEVEL.takeIf { SatelliteKind.SEA_LEVEL in satellites },
+            ColourChoice.WATER_CLARITY.takeIf { SatelliteKind.WATER_CLARITY in satellites },
+            ColourChoice.SALINITY.takeIf { SatelliteKind.SALINITY in satellites }
+        )
+        else -> emptyList()
+    }
+
+    /** Where [shown] is in [cycle] (any sea temperature map is the temperature step), or -1. */
+    fun indexOf(cycle: List<ColourChoice>, shown: ColourChoice): Int {
+        val i = cycle.indexOf(shown)
+        if (i >= 0 || shown !in SEA_TEMPERATURE) return i
+        return cycle.indexOfFirst { it in SEA_TEMPERATURE }
+    }
+
+    /** The map after [shown], or null after the last one (or one not in [cycle]): then the line hides it. */
+    fun next(cycle: List<ColourChoice>, shown: ColourChoice): ColourChoice? {
+        val i = indexOf(cycle, shown)
+        return if (i < 0) null else cycle.getOrNull(i + 1)
+    }
+
+    /** What each map is called on its own line, for when it has no reading there. */
+    private val NAMES = mapOf(
+        ColourChoice.SEA_TEMP_SATELLITE to "Surface temp",
+        ColourChoice.SEA_TEMP_BREAKS to "Surface temp",
+        ColourChoice.SEA_TEMP_FORECAST to "Surface temp",
+        ColourChoice.CHLOROPHYLL to "Chlorophyll",
+        ColourChoice.SEA_LEVEL to "Sea level",
+        ColourChoice.WATER_CLARITY to "Visibility",
+        ColourChoice.SALINITY to "Salinity"
+    )
+
+    /**
+     * What a line says while [shown] is its map: only that map's reading from [parts] (each
+     * map with its words), so the line and the map's card name the same thing; or that there
+     * is no reading of it here. Null for a line without parts: it keeps its own words.
+     */
+    fun textFor(parts: List<Pair<ColourChoice, String>>, shown: ColourChoice): String? {
+        if (parts.isEmpty()) return null
+        val match = parts.firstOrNull { it.first == shown }
+            ?: parts.firstOrNull { shown in SEA_TEMPERATURE && it.first in SEA_TEMPERATURE }
+        if (match != null) return match.second.replaceFirstChar { it.uppercase() }
+        return NAMES[shown]?.let { "$it: no reading here" }
+    }
+
+    /** "1 of 2" while [shown] is a step of a line with more than one, else null. */
+    fun label(cycle: List<ColourChoice>, shown: ColourChoice): String? {
+        val i = indexOf(cycle, shown)
+        return if (cycle.size < 2 || i < 0) null else "${i + 1} of ${cycle.size}"
+    }
+}
+
 /** Which way the flow lines (or arrows) show things moving. */
 enum class ArrowChoice(val label: String, val short: String) {
-    /** Whatever the map layer is: wind for wind speed, the current for the rest. */
+    /** Whatever the map layer is: wind for wind speed, the current for current speed; none over a satellite picture. */
     SAME("Same as the map layer", ""),
     CURRENT("Current", "current flow"),
     WIND("Wind", "wind flow"),
@@ -54,6 +126,9 @@ enum class ArrowChoice(val label: String, val short: String) {
         ColourChoice.WIND -> WIND
         ColourChoice.WAVES -> WAVES
         ColourChoice.SWELL -> SWELL
+        // A satellite (or model) picture is of one day, so no forecast lines over it: and with them, no time slider.
+        ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.TEMP_BELOW,
+        ColourChoice.CHLOROPHYLL, ColourChoice.SEA_LEVEL, ColourChoice.SALINITY, ColourChoice.WATER_CLARITY -> NONE
         else -> CURRENT
     }
 
@@ -204,6 +279,7 @@ class ColourScale(
                 val (lo, hi) = stretch(values, minSpan = 0.5) ?: (33.0 to 37.0)
                 ColourScale(lo, hi, false, SPECTRUM)
             }
+            ColourChoice.WATER_CLARITY -> WaterClarity.scale()
             ColourChoice.NONE -> ColourScale(0.0, 1.0, false, SPECTRUM)
         }
 
@@ -247,6 +323,8 @@ object ConditionsPicture {
 
     fun render(
         south: Double, west: Double, north: Double, east: Double, maxSide: Int, scale: ColourScale, sampler: Sampler,
+        /** A target band: values outside it are dimmed. */
+        band: ClosedFloatingPointRange<Double>? = null,
         /** Checked each row: a picture nobody wants any more stops part-way. */
         cancelled: () -> Boolean = { false }
     ): Pixels {
@@ -271,10 +349,22 @@ object ConditionsPicture {
             val lat = latitudeOf(yTop - (y + 0.5) / height * mapHeight)
             for (x in 0 until width) {
                 val lng = west + (x + 0.5) / width * widthDeg
-                argb[y * width + x] = scale.colour(sampler.at(lat, lng).toDouble())
+                val value = sampler.at(lat, lng).toDouble()
+                val colour = scale.colour(value)
+                argb[y * width + x] = if (band != null && colour != 0 && value !in band) dim(colour) else colour
             }
         }
         return Pixels(width, height, argb)
+    }
+
+    /** [argb] darkened and greyed, for water outside a target band. */
+    fun dim(argb: Int): Int {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        val grey = (r * 0.3 + g * 0.59 + b * 0.11)
+        fun mix(v: Int) = ((v * 0.25 + grey * 0.75) * 0.45).toInt().coerceIn(0, 255)
+        return (argb and 0xFF000000.toInt()) or (mix(r) shl 16) or (mix(g) shl 8) or mix(b)
     }
 
     fun mercatorY(lat: Double): Double = ln(tan(PI / 4 + Math.toRadians(lat.coerceIn(-85.0, 85.0)) / 2))

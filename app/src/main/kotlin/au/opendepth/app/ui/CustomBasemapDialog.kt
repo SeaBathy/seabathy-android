@@ -7,12 +7,15 @@ import android.text.InputType
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
+import au.opendepth.app.model.MapCredits
+import au.opendepth.app.settings.SavedBasemap
 import au.opendepth.app.settings.XyzTilePreset
 import au.opendepth.app.settings.XyzTilePresets
 
 /**
- * Shown when "Custom" is picked as the basemap: a ready-made tile source or
- * your own link, applied at once along with its credit.
+ * Shown when "Custom" is picked as the basemap: your saved map links, a
+ * ready-made tile source, or a new link of your own, applied at once along
+ * with its credit. New links are kept in the saved list until deleted.
  */
 class CustomBasemapDialog(
     private val context: Context,
@@ -22,13 +25,43 @@ class CustomBasemapDialog(
 
     data class Callbacks(
         val onPresetChosen: (XyzTilePreset) -> Unit,
-        val onCustomLinkChosen: (url: String, attribution: String) -> Unit
+        val onCustomLinkChosen: (name: String, url: String, attribution: String) -> Unit,
+        val onSavedChosen: (SavedBasemap) -> Unit,
+        val onSavedDeleted: (SavedBasemap) -> Unit
     )
 
-    /** [onDismissed] fires however the picker closes, including a plain cancel. */
-    fun show(callbacks: Callbacks, onDismissed: () -> Unit = {}) {
+    /**
+     * [saved] are the person's own links, newest first; [inUseUrl] is the one shown now, if any.
+     * [onDismissed] fires however the picker closes, including a plain cancel.
+     */
+    fun show(callbacks: Callbacks, saved: List<SavedBasemap>, inUseUrl: String?, onDismissed: () -> Unit = {}) {
         val body = panels.body()
         lateinit var dialog: Dialog
+
+        if (saved.isNotEmpty()) {
+            body.addView(panels.sectionHeader("YOUR SAVED MAPS"))
+            saved.forEach { map ->
+                val inUse = map.url == inUseUrl
+                panels.addRow(
+                    body,
+                    savedMapRow(
+                        context, palette, map, inUse,
+                        onUse = {
+                            dialog.dismiss()
+                            if (!inUse) callbacks.onSavedChosen(map)
+                        },
+                        onDelete = {
+                            val what = (if (inUse) "It is the basemap now: the default map takes its place. " else "You can add it again from its link. ") +
+                                "Areas of it saved offline stay in your offline maps."
+                            panels.confirm("Delete ${map.name}?", what) {
+                                dialog.dismiss()
+                                callbacks.onSavedDeleted(map)
+                            }
+                        }
+                    )
+                )
+            }
+        }
 
         body.addView(panels.sectionHeader("READY-MADE"))
         body.addView(
@@ -38,7 +71,7 @@ class CustomBasemapDialog(
             )
         )
 
-        XyzTilePresets.ALL.forEach { preset ->
+        XyzTilePresets.BASEMAPS.forEach { preset ->
             panels.addRow(
                 body,
                 tilePresetRow(context, palette, preset, actionLabel = "USE") {
@@ -48,13 +81,21 @@ class CustomBasemapDialog(
             )
         }
 
-        body.addView(panels.sectionHeader("YOUR OWN TILE LINK"))
+        body.addView(panels.sectionHeader("ADD YOUR OWN TILE LINK"))
         body.addView(
             panels.caption(
-                "A link with {z}, {x} and {y} in it. Check the provider's licence allows this.",
+                "A link with {z}, {x} and {y} in it (with your own key, if the service gives you one). " + MapCredits.OWN_MAP_NOTE,
                 topPaddingDp = 0
             )
         )
+
+        body.addView(panels.caption("Name", topPaddingDp = 10))
+        val nameInput = panels.input {
+            hint = "For example: Fishing chart"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(60))
+        }
+        panels.addRow(body, nameInput)
 
         body.addView(panels.caption("Tile URL template", topPaddingDp = 10))
         val urlInput = panels.input {
@@ -66,9 +107,9 @@ class CustomBasemapDialog(
         }
         panels.addRow(body, urlInput)
 
-        body.addView(panels.caption("Attribution", topPaddingDp = 10))
+        body.addView(panels.caption("Credit shown on the map", topPaddingDp = 10))
         val attributionInput = panels.input {
-            hint = "Provider credit shown on the map"
+            hint = "The credit the map's owner asks for"
             setSingleLine(false)
             minLines = 2
         }
@@ -85,7 +126,7 @@ class CustomBasemapDialog(
         panels.addRow(
             body,
             Button(context).apply {
-                text = "Use as the basemap"
+                text = "Save and use"
                 applyPrimaryStyle(palette)
                 setOnClickListener {
                     val url = urlInput.text.toString().trim()
@@ -96,9 +137,15 @@ class CustomBasemapDialog(
                         return@setOnClickListener
                     }
                     dialog.dismiss()
-                    callbacks.onCustomLinkChosen(url, attributionInput.text.toString().trim())
+                    callbacks.onCustomLinkChosen(nameInput.text.toString().trim(), url, attributionInput.text.toString().trim())
                 }
             }
+        )
+        body.addView(
+            panels.caption(
+                "Saved maps stay at the top of this panel until you delete them. Saving the same link again changes its name and credit.",
+                topPaddingDp = 4
+            )
         )
 
         dialog = panels.showPanel("Custom basemap", body)

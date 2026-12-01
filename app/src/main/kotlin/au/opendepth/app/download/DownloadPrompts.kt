@@ -37,7 +37,7 @@ class DownloadPrompts(
     private fun offerCompleted() {
         val pending = CompletedDownloads.pending(context) ?: return
         CompletedDownloads.clear(context)
-        if (!isOfflineDownload(pending.path) || !File(pending.path).isFile) return
+        if (!isOfflineDownload(pending.path, offlineDownloadsDir(context)) || !File(pending.path).isFile) return
         if (isLoaded(pending.path)) return
         offerImport(pending)
     }
@@ -53,7 +53,7 @@ class DownloadPrompts(
             val removed = withContext(Dispatchers.IO) {
                 runCatching {
                     val cutoff = System.currentTimeMillis() - STALE_PART_MS
-                    (offlineDownloadsDir().listFiles() ?: emptyArray())
+                    (offlineDownloadsDir(context).listFiles() ?: emptyArray())
                         .filter { it.isFile && it.name.contains(".mbtiles.part") && it.lastModified() < cutoff }
                         .filter { it.delete() }
                 }.getOrDefault(emptyList())
@@ -61,7 +61,7 @@ class DownloadPrompts(
             if (removed.any { it.name.endsWith(".part") }) {
                 showMessage(
                     "An offline map download was interrupted before it finished (the phone closed the app) " +
-                        "and the partial file was removed. Start it again from Settings → Offline data sources."
+                        "and the partial file was removed. Start it again from Settings → Online and offline maps → Offline maps."
                 )
             }
         }

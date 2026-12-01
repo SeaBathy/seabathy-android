@@ -1,27 +1,24 @@
 package au.opendepth.app.terrain
 
+import au.opendepth.app.settings.XyzTilePresets
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerrainDrapeTest {
     @Test
-    fun `view-only providers are not offered for offline saving`() {
-        assertFalse(TerrainDrape.allowsOfflineCopies("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"))
-        assertFalse(TerrainDrape.allowsOfflineCopies("https://tile.openstreetmap.org/{z}/{x}/{y}.png"))
-        assertFalse(TerrainDrape.allowsOfflineCopies("https://a.tile.opentopomap.org/{z}/{x}/{y}.png"))
-    }
-
-    @Test
-    fun `providers that allow offline copies are offered`() {
-        assertTrue(TerrainDrape.allowsOfflineCopies("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg"))
-        assertTrue(TerrainDrape.allowsOfflineCopies("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"))
-    }
-
-    @Test
-    fun `an Esri drape is not savable but a Sentinel-2 one is`() {
-        assertFalse(TerrainDrape("a", "Esri", 0, 19, urlTemplate = "https://server.arcgisonline.com/x/{z}/{y}/{x}").isSavable)
+    fun `an online map the downloader would save can be saved offline, an offline pack can't be again`() {
+        assertTrue(TerrainDrape("a", "My map", 0, 19, urlTemplate = "https://tiles.example.com/x/{z}/{y}/{x}").isSavable)
         assertTrue(TerrainDrape("b", "S2", 0, 14, urlTemplate = "https://tiles.maps.eox.at/x/{z}/{y}/{x}.jpg").isSavable)
-        assertFalse(TerrainDrape("c", "Pack", 0, 14).isSavable)
+        assertTrue(TerrainDrape("e", "Low tide", 0, 15, urlTemplate = XyzTilePresets.byId("dea_tidal_low")!!.urlTemplate).isSavable)
+        assertFalse(TerrainDrape("d", "Pack", 0, 14).isSavable)
+    }
+
+    @Test
+    fun `a map the downloader refuses isn't offered for saving`() {
+        // Their servers forbid offline copies, and the satellite depths are an online-only layer.
+        assertFalse(TerrainDrape("c", "OSM", 0, 19, urlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png").isSavable)
+        assertFalse(TerrainDrape("f", "Topo", 0, 17, urlTemplate = "https://a.tile.opentopomap.org/{z}/{x}/{y}.png").isSavable)
+        assertFalse(TerrainDrape("g", "Depths", 0, 10, urlTemplate = XyzTilePresets.byId("cmems_sdb_coastal")!!.urlTemplate).isSavable)
     }
 }

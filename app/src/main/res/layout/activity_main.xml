@@ -14,6 +14,7 @@
     <!-- Top bar: menu, live coordinates and the tool buttons -->
     <LinearLayout
         android:id="@+id/topBar"
+        android:importantForAccessibility="no"
         android:clickable="true"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -95,6 +96,23 @@
                 android:contentDescription="@string/cd_measure"
                 android:src="@drawable/ic_measure_ruler"
                 app:tint="@color/text_primary" />
+
+            <!-- Man overboard: marks the boat's position and steers back to it. -->
+            <TextView
+                android:id="@+id/btnMob"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_top_tool"
+                android:backgroundTint="#DC2626"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="@string/cd_mob"
+                android:gravity="center"
+                android:text="MOB"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
@@ -149,6 +167,7 @@
     <!-- Route planner readout -->
     <LinearLayout
         android:id="@+id/routeCard"
+        android:importantForAccessibility="no"
         android:clickable="true"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -339,6 +358,7 @@
     <!-- Measurement readout -->
     <LinearLayout
         android:id="@+id/measureCard"
+        android:importantForAccessibility="no"
         android:clickable="true"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -400,6 +420,7 @@
 
     <FrameLayout
         android:id="@+id/panelScrim"
+        android:contentDescription="Close the layers panel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#88000000"
@@ -408,6 +429,7 @@
     <!-- Side panel: layer stack, imports and waypoints -->
     <LinearLayout
         android:id="@+id/sidePanel"
+        android:importantForAccessibility="no"
         android:clickable="true"
         android:layout_width="300dp"
         android:layout_height="match_parent"
@@ -536,8 +558,9 @@
                 android:textSize="10sp"
                 tools:ignore="SmallSp" />
 
-            <Spinner
+            <au.opendepth.app.ui.ReselectSpinner
                 android:id="@+id/spinBasemap"
+        android:contentDescription="Basemap"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:background="@drawable/bg_spinner_field"
@@ -557,6 +580,7 @@
 
         <LinearLayout
             android:id="@+id/wptDialog"
+        android:importantForAccessibility="no"
             android:clickable="true"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -39,10 +39,17 @@ object BasemapType {
     const val OSM = "osm"
     const val CUSTOM = "custom"
     const val NONE = "none"
+
+    /**
+     * What a new install opens on: the light OpenStreetMap style (OpenFreeMap's "liberty"),
+     * easier to read at first sight than the dark one. Every map shown is saved as the
+     * current one, so installs from before 1.4.5 keep theirs.
+     */
+    const val DEFAULT = OSM
 }
 
 data class BasemapSettings(
-    val current: String = BasemapType.DARK,
+    val current: String = BasemapType.DEFAULT,
     val customUrl: String = "",
     val customAttribution: String = ""
 )
@@ -95,8 +102,8 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
 
     fun loadBasemap(): BasemapSettings {
         val settings = BasemapSettings(
-            current = preferences.getString(KEY_LAST_BASEMAP, BasemapType.DARK)
-                ?: BasemapType.DARK,
+            current = preferences.getString(KEY_LAST_BASEMAP, BasemapType.DEFAULT)
+                ?: BasemapType.DEFAULT,
             customUrl = preferences.getString(KEY_CUSTOM_BASEMAP_URL, "").orEmpty(),
             customAttribution =
                 preferences.getString(KEY_CUSTOM_BASEMAP_ATTRIBUTION, "").orEmpty()
@@ -104,7 +111,7 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
 
         // A saved "custom" selection is meaningless without a URL to load.
         return if (settings.current == BasemapType.CUSTOM && settings.customUrl.isBlank()) {
-            settings.copy(current = BasemapType.DARK)
+            settings.copy(current = BasemapType.DEFAULT)
         } else {
             settings
         }
@@ -119,6 +126,24 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
             .putString(KEY_CUSTOM_BASEMAP_URL, url)
             .putString(KEY_CUSTOM_BASEMAP_ATTRIBUTION, attribution)
             .apply()
+    }
+
+    /** The person's saved map links. The first time, the one link an older version kept becomes the first of them. */
+    fun loadSavedBasemaps(): List<SavedBasemap> {
+        preferences.getString(KEY_SAVED_BASEMAPS, null)?.let { return SavedBasemaps.parse(it) }
+        val url = preferences.getString(KEY_CUSTOM_BASEMAP_URL, "").orEmpty().trim()
+        // A ready-made map picked in the same panel isn't the person's own link.
+        val first = if (url.isNotEmpty() && XyzTilePresets.ALL.none { it.urlTemplate == url }) {
+            SavedBasemaps.clean(listOf(SavedBasemap("", url, preferences.getString(KEY_CUSTOM_BASEMAP_ATTRIBUTION, "").orEmpty())))
+        } else {
+            emptyList()
+        }
+        saveSavedBasemaps(first)
+        return first
+    }
+
+    fun saveSavedBasemaps(list: List<SavedBasemap>) {
+        preferences.edit().putString(KEY_SAVED_BASEMAPS, SavedBasemaps.toJson(list)).apply()
     }
 
     fun clearCustomBasemap() {
@@ -147,6 +172,26 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
 
     fun saveShowGrid(value: Boolean) {
         preferences.edit().putBoolean(KEY_SHOW_GRID, value).apply()
+    }
+
+    /** The scale bar on the chart. On by default. */
+    fun loadShowScaleBar(): Boolean = preferences.getBoolean(KEY_SHOW_SCALE_BAR, true)
+
+    fun saveShowScaleBar(value: Boolean) {
+        preferences.edit().putBoolean(KEY_SHOW_SCALE_BAR, value).apply()
+    }
+
+    /**
+     * How positions are written: one of [au.opendepth.app.util.CoordinateFormatter.MODES].
+     * Degrees and decimal minutes until another is chosen.
+     */
+    fun loadPositionFormat(): String =
+        preferences.getString(KEY_POSITION_FORMAT, null)
+            ?.takeIf { it in au.opendepth.app.util.CoordinateFormatter.MODES }
+            ?: au.opendepth.app.util.CoordinateFormatter.MODE_DDM
+
+    fun savePositionFormat(mode: String) {
+        preferences.edit().putString(KEY_POSITION_FORMAT, mode).apply()
     }
 
     fun loadCameraPosition(): CameraPosition = CameraPosition.Builder()
@@ -181,6 +226,7 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_LAST_BASEMAP = "last_basemap"
         const val KEY_CUSTOM_BASEMAP_URL = "custom_basemap_url"
         const val KEY_CUSTOM_BASEMAP_ATTRIBUTION = "custom_basemap_attribution"
+        const val KEY_SAVED_BASEMAPS = "saved_basemaps"
         const val KEY_CAMERA_LAT = "camera_lat"
         const val KEY_CAMERA_LNG = "camera_lng"
         const val KEY_CAMERA_ZOOM = "camera_zoom"
@@ -191,6 +237,8 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_SHOW_WAYPOINT_NAMES = "show_waypoint_names"
         const val KEY_RASTER_QUALITY = "raster_quality"
         const val KEY_SHOW_GRID = "show_grid"
+        const val KEY_SHOW_SCALE_BAR = "show_scale_bar"
+        const val KEY_POSITION_FORMAT = "position_format"
 
         // A first start shows the world: nobody's home water is special.
         const val DEFAULT_LAT = 15f

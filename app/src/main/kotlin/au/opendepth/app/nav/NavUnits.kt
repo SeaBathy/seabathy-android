@@ -48,14 +48,11 @@ enum class TemperatureUnit(val label: String) {
     fun ofDifference(celsius: Double): Double = if (this == FAHRENHEIT) celsius * 9 / 5 else celsius
 
     companion object {
-        /** Fahrenheit where people use it, Celsius everywhere else. */
-        fun defaultFor(country: String): TemperatureUnit =
-            if (country.uppercase(Locale.US) in setOf("US", "BS", "BZ", "KY", "PW", "FM", "MH", "LR")) FAHRENHEIT else CELSIUS
+        /** Celsius until the user picks otherwise, wherever the phone is set to. */
+        @Suppress("UNUSED_PARAMETER")
+        fun defaultFor(country: String): TemperatureUnit = CELSIUS
     }
 }
-
-/** Countries that use feet and Fahrenheit day to day. */
-private val IMPERIAL_COUNTRIES = setOf("US", "BS", "BZ", "KY", "PW", "FM", "MH", "LR")
 
 /** Heights at sea: tides, waves and swell. */
 enum class HeightUnit(val label: String, val perMetre: Double) {
@@ -67,9 +64,10 @@ enum class HeightUnit(val label: String, val perMetre: Double) {
     fun toMetres(value: Double): Double = value / perMetre
 
     companion object {
-        /** Feet for anyone already using feet or fathoms for depth, or where people use them. */
+        /** Metres, unless depths are already shown in feet or fathoms. */
+        @Suppress("UNUSED_PARAMETER")
         fun defaultFor(depth: DepthUnit, country: String): HeightUnit =
-            if (depth != DepthUnit.METRES || country.uppercase(Locale.US) in IMPERIAL_COUNTRIES) FEET else METRES
+            if (depth != DepthUnit.METRES) FEET else METRES
     }
 }
 
@@ -149,7 +147,6 @@ class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = Ti
         if (knots == null || !knots.isFinite()) "—"
         else String.format(Locale.US, "%.1f %s", knots * units.speed.perKnot, units.speed.label)
 
-    /** A depth below the surface, in metres (positive down). */
     /** A depth of water; below zero the bottom is above the water ("dries 0.4 m"). */
     fun depth(metres: Double?): String = when {
         metres == null || !metres.isFinite() -> "—"
@@ -202,6 +199,17 @@ class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = Ti
     fun seaLevel(cm: Double): String =
         if (units.tide == HeightUnit.FEET) String.format(Locale.US, "%+.1f in", cm / 2.54)
         else String.format(Locale.US, "%+.0f cm", cm)
+
+    /** Sea level against its long-term average: "6 cm above average". */
+    fun seaLevelVsAverage(cm: Double): String {
+        val amount = if (units.tide == HeightUnit.FEET) String.format(Locale.US, "%.1f in", kotlin.math.abs(cm) / 2.54)
+        else String.format(Locale.US, "%.0f cm", kotlin.math.abs(cm))
+        return when {
+            kotlin.math.abs(cm) < 0.5 -> "about average"
+            cm > 0 -> "$amount above average"
+            else -> "$amount below average"
+        }
+    }
 
     fun fuel(litres: Double?): String =
         if (litres == null || !litres.isFinite()) "—"

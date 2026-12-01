@@ -54,6 +54,15 @@ class ConditionsStore(private val dir: File) {
         runCatching { readSummary(file) }.getOrNull()
     }.sortedByDescending { it.fetchedMillis }.also { summaryCache = it }
 
+    /**
+     * Forgets the list, and the copies read of areas whose id starts with [idPrefix], so files
+     * written by the alert job while the app was away are read afresh. Then [summaries] rescans.
+     */
+    fun forget(idPrefix: String) {
+        summaryCache = null
+        synchronized(lock) { cache.keys.removeAll { it.startsWith(idPrefix) } }
+    }
+
     /** Off the main thread. */
     fun load(id: String): ConditionsArea? {
         synchronized(lock) { cache[id] }?.let { return it }
@@ -85,8 +94,7 @@ class ConditionsStore(private val dir: File) {
     /** Off the main thread. */
     fun rename(id: String, name: String): ConditionsArea? {
         val area = load(id) ?: return null
-        return ConditionsArea(area.id, name, area.south, area.west, area.north, area.east, area.fetchedMillis, area.forecast, area.satellites, area.belowDepthM)
-            .also { save(it) }
+        return area.copyWith(name = name).also { save(it) }
     }
 
     /** Off the main thread. */
@@ -170,8 +178,11 @@ class ConditionsStore(private val dir: File) {
                     out.writeLong(sat.dateMillis)
                     writeFloats(out, sat.values)
                 }
-                // After everything, so files from before this was kept still read.
+                // After everything, so files from before these were kept still read.
                 out.writeInt(area.belowDepthM)
+                out.writeInt(area.source)
+                // The source says outright whether the wind is the backup's (files before this: guessed when read).
+                out.writeBoolean(true)
             }
         }
 
@@ -212,7 +223,13 @@ class ConditionsStore(private val dir: File) {
                     satellites[kind] = SatelliteGrid(kind, grid, date, readFloats(input))
                 }
                 val belowDepth = runCatching { input.readInt() }.getOrDefault(ConditionsArea.DEFAULT_BELOW_DEPTH_M)
-                ConditionsArea(id, name, south, west, north, east, fetched, forecast, satellites, belowDepth)
+                var source = runCatching { input.readInt() }.getOrDefault(ConditionsArea.SOURCE_MAIN)
+                val windSaid = runCatching { input.readBoolean() }.getOrDefault(false)
+                // Saved before the backup's wind was marked: the main service's wind always has gusts, the backup's never.
+                if (!windSaid && source == ConditionsArea.SOURCE_MAIN && forecast != null &&
+                    forecast.has(ForecastField.WIND_U) && !forecast.has(ForecastField.GUST)
+                ) source = ConditionsArea.SOURCE_BACKUP_WIND
+                ConditionsArea(id, name, south, west, north, east, fetched, forecast, satellites, belowDepth, source)
             }
 
         private fun writeGrid(out: DataOutputStream, grid: GeoGrid) {

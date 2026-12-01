@@ -5,8 +5,10 @@ import android.content.Context
 import android.util.Log
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.geotiff.GeoTiffReader
+import au.opendepth.app.map.LayerUse
 import au.opendepth.app.map.OverlayLayerController
 import au.opendepth.app.model.GeoBounds
+import au.opendepth.app.model.OverlayLayer
 import au.opendepth.app.ui.ImportProgressDialog
 import au.opendepth.app.util.UserFacingErrors
 import android.net.Uri
@@ -69,9 +71,7 @@ class LayerImportCoordinator(
     fun importGeoTiff(uri: Uri) {
         // A file that is already loaded is shown again, not added a second time.
         overlays.layerWithSource(uri.toString())?.let { existing ->
-            if (!existing.visible) overlays.setVisible(existing.id, true)
-            overlays.boundsOf(existing.id)?.let(onShowArea)
-            onResult("${existing.name} is already loaded")
+            showAgain(existing)
             return
         }
         scope.launch {
@@ -113,8 +113,67 @@ class LayerImportCoordinator(
         }
     }
 
-    /** Downloads free depth data for [area] ([SeabedDownload]) and opens it as a layer. */
-    fun downloadSeabed(area: SeabedDownload.Area) {
+    /**
+     * Builds high-detail depths for [area] ([HighDetailDepths]) and opens them as a layer. Can
+     * take a few minutes for a big area; the dialog shows progress and can cancel.
+     */
+    fun downloadHighDetail(area: SeabedDownload.Area) {
+        var work: kotlinx.coroutines.Job? = null
+        val progress = importProgress.show("High-detail depths", "Starting…") { work?.cancel() }
+        work = scope.launch {
+            DiagnosticLog.log(TAG, "high-detail build: ${area.name}")
+            var note = ""
+            val importer = GeoTiffImporter(context, File(filesDir, OverlayLayerController.GEOTIFF_TILE_CACHE_DIR))
+            val result = try {
+                runCatchingCancellable {
+                    val built = withContext(Dispatchers.IO) {
+                        HighDetailDepths.build(context, area, File(filesDir, OverlayLayerController.SEABED_DIR)) { pct, stage ->
+                            progress.update(if (pct > 0) "$pct%  $stage" else stage)
+                        }
+                    }
+                    note = built.note
+                    val existing = overlays.layerWithSource(built.file.absolutePath)
+                    if (existing != null) {
+                        Triple(existing, null, built.credit)
+                    } else {
+                        progress.update("Opening the depths…")
+                        Triple(null, openOnIoClosingOnCancel({ importer.importFileOnDemand(built.file) }) { imported ->
+                            (imported as? GeoTiffImporter.ImportedGeoTiff.OnDemand)?.tileSource?.close()
+                        }, built.credit)
+                    }
+                }
+            } finally {
+                progress.dismiss()
+            }
+            result.onSuccess { (existing, imported, credit) ->
+                if (existing != null) {
+                    showAgain(existing)
+                } else if (imported != null) {
+                    // No camera move: the box was drawn where the user is looking.
+                    overlays.addGeoTiff(imported, credit)
+                    onResult(describe(imported) + if (note.isEmpty()) "" else ". $note")
+                }
+            }.onFailure { error ->
+                if (error is java.io.InterruptedIOException) {
+                    onResult("Stopped. Nothing was saved.")
+                } else if (HighDetailDepths.australian(area) && HighDetailDepths.serverDown(error)) {
+                    // IMAS's servers refusing or failing is no reason to leave the person with nothing:
+                    // the worldwide depths for the same box come from a different server.
+                    DiagnosticLog.logError(TAG, "high-detail build FAILED, IMAS down: getting the worldwide depths instead", error)
+                    downloadSeabed(area, "High detail isn't available right now (IMAS's server isn't working), so these are the worldwide depths.")
+                } else {
+                    DiagnosticLog.logError(TAG, "high-detail build FAILED", error)
+                    onError(error.readableMessage("Couldn't build the high-detail depths"))
+                }
+            }
+        }
+    }
+
+    /**
+     * Downloads free depth data for [area] ([SeabedDownload]) and opens it as a layer. [note] is
+     * added to the message shown when it is done.
+     */
+    fun downloadSeabed(area: SeabedDownload.Area, note: String = "") {
         scope.launch {
             val progress = importProgress.show("Seabed depths", "Asking for the depths… this can take a moment")
             DiagnosticLog.log(TAG, "seabed download: ${area.name} from ${SeabedDownload.url(area)}")
@@ -146,13 +205,11 @@ class LayerImportCoordinator(
             }
             result.onSuccess { (existing, imported) ->
                 if (existing != null) {
-                    if (!existing.visible) overlays.setVisible(existing.id, true)
-                    overlays.boundsOf(existing.id)?.let(onShowArea)
-                    onResult("${existing.name} is already loaded")
+                    showAgain(existing)
                 } else if (imported != null) {
                     val id = overlays.addGeoTiff(imported, SeabedDownload.CREDIT)
                     overlays.boundsOf(id)?.let(onShowArea)
-                    onResult(describe(imported))
+                    onResult(if (note.isEmpty()) describe(imported) else "$note ${describe(imported)}")
                 }
             }.onFailure { error ->
                 DiagnosticLog.logError(TAG, "seabed download FAILED", error)
@@ -205,6 +262,21 @@ class LayerImportCoordinator(
                 onError(error.readableMessage("Could not import the downloaded file"))
             }
         }
+    }
+
+    /**
+     * A file picked (or built) again that is already a layer: shown, if it
+     * was hidden, and the map moved to it. A layer hidden since before the
+     * app started has no known area until its file is open again, so the map
+     * moves once it is.
+     */
+    private fun showAgain(existing: OverlayLayer) {
+        if (!existing.visible) overlays.setVisible(existing.id, true)
+        overlays.whenAwake(existing.id, LayerUse.GO_TO) { layer, done ->
+            overlays.boundsOf(layer.id)?.let(onShowArea)
+            done()
+        }
+        onResult("${existing.name} is already loaded")
     }
 
     private fun describe(imported: GeoTiffImporter.ImportedGeoTiff): String = when (imported) {

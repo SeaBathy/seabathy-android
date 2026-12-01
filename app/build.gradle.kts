@@ -18,6 +18,13 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+// Phones and tablets are ARM. The Intel libraries (x86, x86_64) are only used by the
+// emulator and a few old devices, and they add about 40 MB, so the APK people download
+// (`assembleGithubPhone`) leaves them out. `-PallAbis` keeps them: that is the build to
+// run on this computer's emulator. The Google Play bundle always carries all four, since
+// Play sends each device only its own.
+val allAbis = project.hasProperty("allAbis")
+
 android {
     namespace = "au.opendepth.app"
     compileSdk = 36
@@ -27,27 +34,32 @@ android {
         // Google Play requires apps and updates to target Android 16 (API 36)
         // from 31 August 2026.
         targetSdk = 36
-        versionCode = 49
-        versionName = "1.1.1"
+        versionCode = 83
+        versionName = "1.5.2"
     }
-    // Three builds of the same app. "github" keeps the original application
-    // id, so the APKs already installed from GitHub keep updating. "play" is
-    // the Google Play listing, under SeaBathy's own id (it can never change
-    // once published there). "fdroid" is the same app as "play", built by
-    // F-Droid entirely from source (see tools/build-gdal.sh and
-    // fdroid/com.seabathy.app.yml); F-Droid signs it with its own key.
+    // Three builds of the same app. "github" keeps the original application id,
+    // so the APKs already installed from GitHub keep updating. "play" is the
+    // Google Play listing, under SeaBathy's own id (it can never change once
+    // published there). "fdroid" is the same app as "play", built by F-Droid
+    // entirely from source (see tools/build-gdal.sh and fdroid/com.seabathy.app.yml);
+    // F-Droid signs it with its own key.
     flavorDimensions += "store"
     productFlavors {
         create("github") {
             dimension = "store"
+            // Settings → About offers "Rate SeaBathy on Google Play" in the Play build only.
+            buildConfigField("boolean", "PLAY_STORE", "false")
         }
         create("play") {
             dimension = "store"
             applicationId = "com.seabathy.app"
+            buildConfigField("boolean", "PLAY_STORE", "true")
         }
         create("fdroid") {
             dimension = "store"
             applicationId = "com.seabathy.app"
+            // No Google Play links in the F-Droid build.
+            buildConfigField("boolean", "PLAY_STORE", "false")
         }
     }
     signingConfigs {
@@ -78,6 +90,9 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+            if (!allAbis) {
+                ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            }
         }
     }
     compileOptions {
@@ -125,18 +140,21 @@ dependencies {
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
+    // Good-weather alerts: a forecast check a few times a day, in the background.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.code.gson:gson:2.10.1")
     // Pure-Java TIFF reader: no native GDAL dependency, and it exposes the
     // GeoTIFF tags needed to georeference an imported raster.
     implementation("mil.nga:tiff:3.0.0")
     // Native GDAL, for BigTIFF / files too large for the Kotlin decode path.
-    // GDAL publishes no Android build, so app/libs/gdal-3.7.0.aar is built
-    // from the original source releases by tools/build-gdal.sh (Android NDK
-    // r28, so every library is 16 KB-aligned as Google Play requires). The
-    // copy in the repository was built the same way with GDAL4Android
-    // (https://github.com/kikitte/GDAL4Android, commit efebe20); F-Droid
-    // rebuilds it with the script.
+    // No Maven/JitPack coordinates are published for this project (see
+    // https://github.com/kikitte/GDAL4Android; F-Droid instead rebuilds it from the
+    // original source releases with tools/build-gdal.sh) -- the AAR is downloaded by
+    // hand and vendored at app/libs/gdal-3.7.0.aar: built from GDAL4Android
+    // commit efebe20 ("Enable 16kb page size support") with its
+    // docker/Dockerfile_16kb (Android NDK r28), so every library is 16 KB-aligned
+    // as Google Play requires.
     // It ships native libs for arm64-v8a and x86_64 only (not armeabi-v7a or
     // x86, both of which MapLibre above still covers), so the GDAL import
     // path is only reachable on those two architectures; see GdalSupport.kt.
@@ -148,6 +166,8 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     // HTTP client for XYZ tile downloads (download/TileFetchClient.kt).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Looking server names up over HTTPS when the phone's DNS can't answer (FallbackDns).
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     // Debug-build-only leak detector; installs itself via its own
     // ContentProvider. Never present in a release build.
     debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")

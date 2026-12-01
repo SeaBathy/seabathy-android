@@ -1,5 +1,6 @@
 package au.opendepth.app.nav
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.location.Location
@@ -201,10 +202,38 @@ class AnchorFeature(
             callbacks.requestNotifications()
         }
         monitor.set(activity, anchor, keepStats)
-        if (anchor != null && !wasWatching) callbacks.toast("Anchor alarm on — ${format().offset(anchor.radiusM)} circle")
+        if (anchor != null && !wasWatching) {
+            callbacks.toast("Anchor alarm on — ${format().offset(anchor.radiusM)} circle")
+            offerFullScreenSetting()
+        }
         if (anchor == null) callbacks.toast("Anchor alarm off")
         refreshMap()
         refresh()
+    }
+
+    /**
+     * Android 14 and later let an app open over the lock screen only when the person allows
+     * "full-screen notifications" for it. Without that the alarm still sounds and shows as a
+     * notification; this offers the setting so it can also wake the screen.
+     */
+    private fun offerFullScreenSetting() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val manager = activity.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (manager.canUseFullScreenIntent()) return
+        panels.confirm(
+            "Let the alarm wake the screen?",
+            "To show the anchor alarm over the lock screen, allow SeaBathy to use full-screen notifications. " +
+                "Without it the alarm still sounds and shows as a notification.",
+            confirmLabel = "Open setting",
+            destructive = false
+        ) {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                android.net.Uri.parse("package:${activity.packageName}")
+            )
+            runCatching { activity.startActivity(intent) }
+                .onFailure { callbacks.toast("Open Android Settings → Apps → SeaBathy → Full-screen notifications") }
+        }
     }
 
     /** The chip, and the in-app alert while the alarm sounds. */

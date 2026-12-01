@@ -1,5 +1,9 @@
 package au.opendepth.app.download
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Environment
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.model.DataSource
@@ -21,6 +25,8 @@ import java.util.Locale
  * [OfflineTileDownloadService]; no UI of its own.
  */
 class TileDownloadRunner(
+    /** The folder the map is written to: [offlineDownloadsDir]. */
+    private val downloadsDir: File,
     /** Whether the device has an internet connection right now (always true in tests). */
     private val isOnline: () -> Boolean = { true }
 ) {
@@ -42,11 +48,17 @@ class TileDownloadRunner(
     ): Result {
         fetchClient.resetLogBudget()
         fetchClient.resetCancellation()
-        deleteStaleDownloadParts(offlineDownloadsDir()).takeIf { it.isNotEmpty() }?.let { removed ->
+        fetchClient.resetPoliteness()
+        deleteStaleDownloadParts(downloadsDir).takeIf { it.isNotEmpty() }?.let { removed ->
             DiagnosticLog.log(TAG, "removed partial files left by an interrupted download: ${removed.joinToString { it.name }}")
         }
         val destination = destinationFile(source, bounds)
         val tiles = OfflineDownloadEstimator.tilesToFetch(bounds, zoomRange)
+        // The picker already keeps to this; checked again here so no path saves more.
+        val most = OfflineDetail.maxTiles(source.urlTemplate)
+        if (tiles.size > most) {
+            throw IOException("That area needs ${tiles.size} tiles; the most for this map is $most. Choose a smaller area.")
+        }
         // Written under a .part name and renamed only once complete, so a
         // download cut short by process death never leaves a file that
         // looks like a finished, importable .mbtiles.
@@ -127,6 +139,8 @@ class TileDownloadRunner(
                 // progress counts only saved tiles.
                 for (chunk in tiles.chunked(WRITE_BATCH_SIZE)) {
                     jobContext.ensureActive()
+                    // The server refused (blocked, or kept saying slow down): stop, don't keep knocking.
+                    fetchClient.refusal?.let { throw IOException("$it ${TileFetchClient.TRY_A_KEY}") }
                     // Signal drops at sea: wait for it to come back rather
                     // than burning every remaining tile as a failure.
                     if (!gaveUpWaiting && !waitForNetwork(onWaitingForNetwork)) gaveUpWaiting = true
@@ -217,6 +231,10 @@ class TileDownloadRunner(
                 "succeeded=$succeeded failed=$failed bytes=$bytesDone byZoom=[$byZoomSummary]"
         )
 
+        fetchClient.refusal?.let {
+            destination.delete()
+            throw IOException("$it ${TileFetchClient.TRY_A_KEY}")
+        }
         if (succeeded == 0L) {
             destination.delete()
             throw IOException("None of the $total tiles in this area could be downloaded")
@@ -246,17 +264,19 @@ class TileDownloadRunner(
     }
 
     /**
-     * `SeaBathy/OfflineDownloads/<source>_<lat>_<lng>_<yyyyMMdd>.mbtiles` in
-     * shared storage, where a file manager can find it (the app's own
-     * `Android/data` folder is hidden). A `_2`, `_3`… suffix is added when the
-     * name is taken, so a download only ever writes or deletes its own file.
+     * `<source>_<lat>_<lng>_<yyyyMMdd>.mbtiles` in [downloadsDir]. A `_2`, `_3` and so on is added
+     * when the name is taken, so a download only ever writes or deletes its own file.
      */
     private fun destinationFile(source: DataSource, bounds: GeoBounds): File {
-        val dir = offlineDownloadsDir()
+        val dir = downloadsDir
         if (!dir.mkdirs() && !dir.isDirectory) {
             throw IOException(
-                "Couldn't create the SeaBathy/OfflineDownloads folder. Allow SeaBathy \"All files access\" " +
-                    "in Android Settings, then try again."
+                if (dir == sharedDownloadsDir()) {
+                    "Couldn't create the SeaBathy/OfflineDownloads folder. Allow SeaBathy \"All files access\" " +
+                        "in Android Settings, then try again."
+                } else {
+                    "Couldn't create the folder for offline maps (${dir.path}). Check the phone's free space, then try again."
+                }
             )
         }
 
@@ -279,7 +299,11 @@ class TileDownloadRunner(
         const val WRITE_BATCH_SIZE = 200
         /** Never more than this many tile fetches in flight at once. */
         const val CONCURRENT_FETCH_LIMIT = 6
-        /** Written as the MBTiles metadata "format" — this app's own reader (OverlayLayerController.readMbtilesMetadata) only branches on "pbf"/"mvt" (vector) vs anything else (raster), so the exact raster format string only matters to other MBTiles consumers, not to this app reading its own file back. */
+        /**
+         * Written as the MBTiles metadata "format". This app's own reader only tells "pbf"/"mvt"
+         * (vector) from anything else (raster), so the exact raster format matters to other apps
+         * reading the file, not to this one.
+         */
         const val TILE_FORMAT = "jpg"
         /** How long a download waits for a lost connection before finishing with what it has. */
         const val NETWORK_WAIT_MS = 15 * 60_000L
@@ -314,15 +338,67 @@ private fun deletePart(partial: File) {
 
 private const val PART_SUFFIX = ".part"
 
-/** Shared-storage folder offline downloads are written to; see [TileDownloadRunner]'s destination doc. */
-fun offlineDownloadsDir(): File = File(Environment.getExternalStorageDirectory(), "SeaBathy/OfflineDownloads")
+/** Where a build saves its offline maps: see [offlineFolderFor]. */
+enum class OfflineFolder { SHARED, DOWNLOADS, APP }
+
+/**
+ * With "All files access" switched on (only the GitHub build can ask for it) offline maps go to
+ * `SeaBathy/OfflineDownloads` in shared storage. Without it (Google Play doesn't allow that
+ * permission for this, and on the GitHub build it may be off) they go to `Download/SeaBathy`, which
+ * Android 11 and later let any app write its own files to, and before Android 11 to the app's own
+ * folder under `Android/data`. A file manager can open all three.
+ */
+fun offlineFolderFor(hasAllFilesAccess: Boolean, sdk: Int): OfflineFolder = when {
+    hasAllFilesAccess -> OfflineFolder.SHARED
+    sdk >= Build.VERSION_CODES.R -> OfflineFolder.DOWNLOADS
+    else -> OfflineFolder.APP
+}
+
+/** The folder offline maps are written to and offered for loading from. */
+fun offlineDownloadsDir(context: Context): File = when (offlineFolder(context)) {
+    OfflineFolder.SHARED -> sharedDownloadsDir()
+    OfflineFolder.DOWNLOADS -> File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOWNLOADS + "/SeaBathy")
+    OfflineFolder.APP -> File(context.getExternalFilesDir(null) ?: context.filesDir, "OfflineDownloads")
+}
+
+/** [offlineDownloadsDir] as the user would look for it in a file manager. */
+fun offlineDownloadsLabel(context: Context): String = when (offlineFolder(context)) {
+    OfflineFolder.SHARED -> "SeaBathy/OfflineDownloads"
+    OfflineFolder.DOWNLOADS -> "Download/SeaBathy"
+    OfflineFolder.APP -> "Android/data/${context.packageName}/files/OfflineDownloads"
+}
+
+private fun sharedDownloadsDir(): File = File(Environment.getExternalStorageDirectory(), "SeaBathy/OfflineDownloads")
+
+private fun offlineFolder(context: Context): OfflineFolder =
+    offlineFolderFor(asksForSharedStorage(context) && hasSharedStorageAccess(context), Build.VERSION.SDK_INT)
+
+/**
+ * Whether shared storage can be written now. The `SeaBathy/OfflineDownloads` folder can be left
+ * over from an earlier install while the access is off, and then creating a file in it fails.
+ */
+private fun hasSharedStorageAccess(context: Context): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+}.getOrDefault(false)
+
+/** Whether this build's manifest asks for shared storage at all (only then can the user allow it). */
+@Suppress("DEPRECATION")
+private fun asksForSharedStorage(context: Context): Boolean = runCatching {
+    val asked = context.packageManager
+        .getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+    Manifest.permission.MANAGE_EXTERNAL_STORAGE in asked || Manifest.permission.WRITE_EXTERNAL_STORAGE in asked
+}.getOrDefault(false)
 
 /**
  * True only for an `.mbtiles` file directly inside [offlineDownloadsDir].
  * MainActivity is exported, so the path in an "import this download" intent
  * may come from another app, not from this app's own notification.
  */
-fun isOfflineDownload(path: String, downloadsDir: File = offlineDownloadsDir()): Boolean = runCatching {
+fun isOfflineDownload(path: String, downloadsDir: File): Boolean = runCatching {
     val file = File(path).canonicalFile
     file.extension.equals("mbtiles", ignoreCase = true) &&
         file.parentFile == downloadsDir.canonicalFile

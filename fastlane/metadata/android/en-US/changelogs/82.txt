@@ -1,0 +1,1 @@
+Offline downloads work again when "All files access" is off: maps then save to Download/SeaBathy. The online basemap now tries again by itself if it fails to load just after start-up.

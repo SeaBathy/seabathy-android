@@ -27,8 +27,12 @@ class LayerPanelBinder(
     private val panels: PanelDialogs,
     private val onEditDepthColours: (OverlayLayer) -> Unit,
     private val onOpen3d: ((OverlayLayer) -> Unit)? = null,
+    /** Contour lines for a depth layer: on or off, and how far apart. */
+    private val onEditContours: ((OverlayLayer) -> Unit)? = null,
     /** Tapping a layer's name goes to it on the map. */
-    private val onShowLayer: ((OverlayLayer) -> Unit)? = null
+    private val onShowLayer: ((OverlayLayer) -> Unit)? = null,
+    /** Looks for fishing structure in a depth layer's depths. */
+    private val onFindStructure: ((OverlayLayer) -> Unit)? = null
 ) {
     private val palette = AppTheme.palette
 
@@ -163,6 +167,10 @@ class LayerPanelBinder(
                 isChecked = layer.visible
                 contentDescription = "Show ${layer.name}"
                 setOnCheckedChangeListener { _, checked ->
+                    // A hidden survey's file is closed: it takes a moment to open before it shows.
+                    if (checked && controller.isAsleep(layer.id)) {
+                        android.widget.Toast.makeText(context, "Opening ${layer.name}", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                     controller.setVisible(layer.id, checked)
                 }
             }
@@ -209,16 +217,21 @@ class LayerPanelBinder(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
 
-            addView(chip("▲", "Move ${layer.name} up") { controller.move(layer.id, 1) })
-            addView(chip("▼", "Move ${layer.name} down") { controller.move(layer.id, -1) })
-            addView(chip("BOTTOM", "Send ${layer.name} to the bottom") {
-                controller.sendToBottom(layer.id)
-            })
+            // Up and down only when there's somewhere to go: none with one layer, and the top
+            // layer's ▲ and the bottom layer's ▼ are dimmed.
+            val stack = controller.stackTopFirst
+            if (stack.size > 1) {
+                val index = stack.indexOfFirst { it.id == layer.id }
+                addView(chip("▲", "Move ${layer.name} up") { controller.move(layer.id, 1) }.apply { setUsable(index > 0) })
+                addView(chip("▼", "Move ${layer.name} down") { controller.move(layer.id, -1) }.apply { setUsable(index < stack.size - 1) })
+            }
 
             addView(
                 View(context),
                 LinearLayout.LayoutParams(0, 1, 1f)
             )
+
+            addView(chip("RENAME", "Rename ${layer.name}") { renameLayer(layer) })
 
             addView(
                 chip("REMOVE", "Remove ${layer.name}", destructive = true) {
@@ -231,19 +244,61 @@ class LayerPanelBinder(
             )
         })
 
-        if (controller.depthSourceFor(layer.id) != null) {
+        // Depth layers: their own tools on a second row (a hidden one too, though its file is closed),
+        // and 3D VIEW on a row of its own, the biggest button.
+        if (controller.isDepthLayer(layer)) {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, context.dp(6), 0, 0)
                 addView(wideChip(chip("COLOURS", "Depth colours for ${layer.name}") {
                     onEditDepthColours(layer)
-                }))
-                onOpen3d?.let { open ->
-                    addView(wideChip(chip("3D VIEW", "Show ${layer.name} in 3D") { open(layer) }, last = true))
+                }, last = onEditContours == null && onFindStructure == null))
+                onEditContours?.let { edit ->
+                    addView(wideChip(chip("CONTOURS", "Contour lines for ${layer.name}") { edit(layer) }, last = onFindStructure == null))
+                }
+                onFindStructure?.let { find ->
+                    addView(wideChip(chip("STRUCTURE", "Find fishing structure in ${layer.name}") { find(layer) }, last = true))
                 }
             })
+            onOpen3d?.let { open ->
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, context.dp(6), 0, 0)
+                    addView(wideChip(chip("3D VIEW", "Show ${layer.name} in 3D") { open(layer) }, last = true))
+                })
+            }
         }
+    }
+
+    /** A chip that can't do anything right now: dimmed and not tappable. */
+    private fun TextView.setUsable(usable: Boolean) {
+        isEnabled = usable
+        alpha = if (usable) 1f else 0.35f
+    }
+
+    /**
+     * Gives a layer a name of the user's own. Only the name shown in the app changes: the file
+     * keeps its name, so nothing on the phone's storage is touched.
+     */
+    private fun renameLayer(layer: OverlayLayer) {
+        val body = panels.body()
+        val input = panels.input {
+            setText(layer.name)
+            setSingleLine(true)
+            selectAll()
+            hint = "Layer name"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_NAME_LENGTH))
+        }
+        panels.addRow(body, input)
+        lateinit var dialog: android.app.Dialog
+        dialog = panels.showPanel("Rename layer", body, actionLabel = "Save", onAction = {
+            val name = input.text.toString().trim()
+            if (name.isNotEmpty() && name != layer.name) controller.rename(layer.id, name)
+            dialog.dismiss()
+        })
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
 
     /** Stretches a depth-tool chip to share its row equally, for a bigger touch target. */
@@ -285,7 +340,7 @@ class LayerPanelBinder(
 
             LayerKind.GEOTIFF -> {
                 val ramp = layer.ramp
-                if (controller.depthSourceFor(layer.id) != null && ramp != null) {
+                if (controller.isDepthLayer(layer) && ramp != null) {
                     "Depth GeoTIFF • ${ramp.shallowMetres.roundToInt()} to " +
                         "${ramp.deepMetres.roundToInt()} m • $opacity"
                 } else {
@@ -299,6 +354,7 @@ class LayerPanelBinder(
 
     internal companion object {
         const val OPACITY_STEPS = 100
+        const val MAX_NAME_LENGTH = 60
 
         fun formatOpacity(fraction: Float): String =
             "${(fraction.coerceIn(0f, 1f) * 100).roundToInt()}%"

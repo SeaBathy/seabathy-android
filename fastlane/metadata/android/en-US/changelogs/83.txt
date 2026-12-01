@@ -1,0 +1,1 @@
+The anchor alarm asks to wake the screen on Android 14 and later. EOX's satellite map is saved in smaller areas. Pipelines and cables are removed from the buoys and beacons layer for now. Fuller data credits and licences.

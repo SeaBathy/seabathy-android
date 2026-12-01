@@ -3,10 +3,10 @@
 ## Requirements
 
 - JDK 21
-- Android SDK with platform 34 and build-tools 34.0.0
+- Android SDK with platform 36, NDK 28.1.13356709 and CMake 3.22.1
 - `local.properties` pointing at the SDK, for example `sdk.dir=/home/you/android-sdk`
 
-Gradle 8.4, the Android Gradle Plugin and Kotlin come with the wrapper.
+Gradle (8.14.3), the Android Gradle Plugin (8.13) and Kotlin come with the wrapper.
 
 ## Build and verify
 
@@ -31,7 +31,8 @@ The same steps one at a time:
 ./gradlew testGithubDebugUnitTest   # unit tests
 ./gradlew assembleGithubDebug       # debug APK
 ./gradlew lintGithubDebug           # Android lint
-./gradlew assembleGithubPhone       # the GitHub APK (release-fast, signed with this computer's debug key)
+./gradlew assembleGithubPhone       # the GitHub APK (release-fast, signed with this computer's debug key), ARM only
+./gradlew assembleGithubPhone -PallAbis   # the same with the Intel libraries too, for the emulator
 ./gradlew bundlePlayRelease         # the Google Play bundle (.aab), signed with the upload key, see below
 ```
 
@@ -63,6 +64,13 @@ keytool -genkeypair -v -keystore keystore/seabathy-release.jks \
 - **Back up the keystore.** Android only installs an update over an existing install when
   both are signed with the same key. A lost key means every user has to uninstall before
   installing the next release.
+- **The GitHub APK has its own key too.** `assembleGithubPhone` signs with this computer's
+  debug key, `~/.android/debug.keystore` (on Windows
+  `C:\Users\<you>\.android\debug.keystore`). Every GitHub release so far is signed with it
+  (certificate SHA-256 `9B:0E:DD:8A:AE:F5:D3:9A:C2:B4:78:73:53:47:B8:06:74:CF:72:FA:3B:0F:97:9E:4A:CD:E1:BB:AB:B0:8F:65`),
+  so it is the GitHub release key: back it up like the upload key, and only build GitHub
+  releases on a computer that has it. A build signed with any other key cannot update
+  the copies people already have.
 - **Debug and release builds don't mix.** Debug builds are signed with the SDK's shared
   debug key, so installing a release build over one fails with
   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Uninstall the debug build first.
@@ -93,3 +101,32 @@ screens need a device or emulator (`arm64-v8a` or `x86_64`):
 15. Turn GPS off and on, try locate and follow, and send the app to the background and back.
 16. Rotate the screen and check the layers and waypoints are restored.
 17. Open a depth layer in 3D and check it renders and rotates smoothly.
+18. Turn the GPS on: the boat should show within a couple of seconds. With Android's
+    Location switched off, the app should say so.
+19. **Settings → Depths → Get seabed depths**: draw a box, move it, resize it by a corner.
+20. Turn on **Sea conditions** and a layer (wind, say). The forecast should show within
+    seconds, the colours should stop at the shore (sharp once zoomed in), and the dot on the
+    box should be green. Play the time slider.
+21. **Sea conditions → Good-weather alert**: add a place on the map, then **Check now**.
+22. Turn on marine park zones (**Settings → Australia**) and tap a zone.
+
+## Releasing
+
+Version numbers have three parts and every release adds one to the last (1.3.2, 1.3.3 …
+1.3.9, then 1.4.0, 1.4.1, 1.4.2, 1.4.3, 1.4.4, 1.4.5, 1.4.6, 1.4.7, 1.4.8, 1.4.9, 1.5.0, 1.5.1, 1.5.2). The GitHub and Google Play builds share the number.
+
+1. In `app/build.gradle.kts` raise `versionCode` by one and set `versionName`.
+2. In `README.md` update the version badge and the download link's file name.
+3. In `CHANGELOG.md` turn `## Unreleased` into `## X.Y.Z — date`.
+4. Add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (under 500 characters).
+5. Run the unit tests, then `./gradlew assembleGithubPhone bundlePlayRelease`.
+6. Check the APK: `apksigner verify --print-certs` (the same certificate as the last
+   release, or phones can't update), `aapt2 dump badging` (version, not debuggable), a
+   virus scan, and the device smoke test above or a `monkey` run.
+7. Replace the APK in `download/` with the new one (`SeaBathy-X.Y.Z.apk`), commit as
+   `X.Y.Z`, push, and create the GitHub release `vX.Y.Z` from `main` with the APK attached
+   and the changelog section as its notes.
+8. Check the release's file matches the build (SHA-256), it's marked Latest, and the
+   README's download link works.
+
+The Google Play bundle (`.aab`) is never committed or attached to a GitHub release.

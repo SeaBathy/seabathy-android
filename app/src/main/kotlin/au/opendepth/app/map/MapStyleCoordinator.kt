@@ -1,6 +1,8 @@
 package au.opendepth.app.map
 
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.model.MapCredit
+import au.opendepth.app.model.MapCredits
 import au.opendepth.app.settings.AppSettingsRepository
 import au.opendepth.app.settings.BasemapType
 import org.maplibre.android.camera.CameraPosition
@@ -19,19 +21,22 @@ class MapStyleCoordinator(
     private val settings: AppSettingsRepository,
     private val overlays: OverlayLayerController,
     private val onStyleInstalled: () -> Unit,
-    private val onAttributionChanged: (String) -> Unit,
+    /** The credit line in full, and the short line it shrinks to ([MapCredits.compactLine]). */
+    private val onAttributionChanged: (full: String, short: String) -> Unit,
     private val onMessage: (String) -> Unit,
     /** Whether the phone has working internet now (checked, not just a network). */
     private val isOnline: () -> Boolean = { true },
-    /** Credits for data drawn outside the overlay stack (sea conditions). */
+    /** Credits for data drawn outside the overlay stack (sea conditions, buoys, zones), each saying what it is for. */
     private val extraAttributions: () -> List<String> = { emptyList() },
-    private val graticule: GraticuleController? = null
+    private val graticule: GraticuleController? = null,
+    private val navMarks: NavMarksController? = null,
+    private val zones: MarineZonesController? = null
 ) {
     /** Showing the blank offline canvas instead of the chosen online basemap. */
     var usingOfflineFallback = false
         private set
 
-    var currentType: String = BasemapType.DARK
+    var currentType: String = BasemapType.DEFAULT
         private set
 
     var customUrl: String = ""
@@ -42,6 +47,14 @@ class MapStyleCoordinator(
 
     val customBasemapConfigured: Boolean get() = customUrl.isNotBlank()
 
+    /** The person's own map links, newest first. */
+    var savedBasemaps: List<au.opendepth.app.settings.SavedBasemap> = emptyList()
+        private set
+
+    /** The saved map shown as the basemap now, if any. */
+    val savedInUse: au.opendepth.app.settings.SavedBasemap?
+        get() = if (currentType == BasemapType.CUSTOM) savedBasemaps.firstOrNull { it.url == customUrl } else null
+
     // Tracks the style fetch that [rebuild] is currently waiting on, so a
     // later report that it failed (from the map's own fail-loading listener)
     // can tell whether it's still relevant and whether it's worth falling
@@ -49,13 +62,26 @@ class MapStyleCoordinator(
     private var pendingGeneration: Int = -1
     private var pendingIsRemote: Boolean = false
 
+    // A style that failed while the phone was online (a DNS hiccup just after start-up, a busy
+    // server) is tried again a few times; the connectivity callback can't help, because nothing
+    // about the connection changes.
+    private val retryHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private var autoRetries = 0
+    private val retryBasemap = Runnable {
+        if (!usingOfflineFallback || !MapStyleFactory.requiresNetwork(currentType) || !isOnline()) return@Runnable
+        DiagnosticLog.log(TAG, "retrying the $currentType basemap (retry $autoRetries)")
+        rebuild(currentType)
+    }
+
     /** Loads the persisted basemap selection into memory. */
     fun loadSettings() {
         settings.loadBasemap().let { saved ->
             currentType = saved.current
             customUrl = saved.customUrl
-            customAttribution = saved.customAttribution
+            // The built-in satellite map chosen as the basemap by an older version was saved with its old credit.
+            customAttribution = MapCredits.current(saved.customAttribution)
         }
+        savedBasemaps = settings.loadSavedBasemaps()
     }
 
     fun saveCustomBasemap(url: String, attribution: String) {
@@ -64,12 +90,33 @@ class MapStyleCoordinator(
         settings.saveCustomBasemap(url, attribution)
     }
 
+    /** Keeps a link in the saved list (the same link again replaces its name and credit) and shows it. */
+    fun saveAndUseOwn(name: String, url: String, attribution: String) {
+        savedBasemaps = au.opendepth.app.settings.SavedBasemaps.upsert(savedBasemaps, au.opendepth.app.settings.SavedBasemap(name, url, attribution))
+        settings.saveSavedBasemaps(savedBasemaps)
+        val kept = savedBasemaps.first()
+        saveCustomBasemap(kept.url, kept.attribution)
+        rebuild(BasemapType.CUSTOM)
+    }
+
+    fun useSaved(map: au.opendepth.app.settings.SavedBasemap) {
+        saveCustomBasemap(map.url, map.attribution)
+        rebuild(BasemapType.CUSTOM)
+    }
+
+    /** Takes a link out of the list; if it is the basemap now, the default map takes its place. */
+    fun deleteSaved(map: au.opendepth.app.settings.SavedBasemap) {
+        savedBasemaps = au.opendepth.app.settings.SavedBasemaps.remove(savedBasemaps, map.url)
+        settings.saveSavedBasemaps(savedBasemaps)
+        if (customUrl == map.url) clearCustomBasemap()
+    }
+
     fun clearCustomBasemap() {
         customUrl = ""
         customAttribution = ""
         settings.clearCustomBasemap()
         if (currentType == BasemapType.CUSTOM) {
-            rebuild(BasemapType.DARK)
+            rebuild(BasemapType.DEFAULT)
         } else {
             refreshAttribution()
         }
@@ -81,6 +128,7 @@ class MapStyleCoordinator(
         settings.saveCurrentBasemap(type)
 
         val map = mapHolder.map ?: return
+        retryHandler.removeCallbacks(retryBasemap)
         // Some styles (dark-matter too) set their own centre and zoom when they load;
         // the camera is put back afterwards so the view doesn't jump.
         val preservedCamera = map.cameraPosition
@@ -138,7 +186,14 @@ class MapStyleCoordinator(
         }
         usingOfflineFallback = true
         DiagnosticLog.log(TAG, "handleStyleLoadFailure: falling back to offline style, generation=$generation")
-        onMessage("Couldn't load the online basemap (no internet, or the basemap address isn't working) — showing offline layers only")
+        if (isOnline() && autoRetries < RETRY_DELAYS_MS.size) {
+            val delayMs = RETRY_DELAYS_MS[autoRetries++]
+            DiagnosticLog.log(TAG, "online basemap failed while online: trying again in ${delayMs / 1000} s")
+            retryHandler.postDelayed(retryBasemap, delayMs)
+            if (autoRetries == 1) onMessage("Couldn't load the online basemap — trying again")
+        } else {
+            onMessage("Couldn't load the online basemap (no internet, or the basemap address isn't working) — showing offline layers only")
+        }
         val preservedCamera = map.cameraPosition
         map.setStyle(MapStyleFactory.offlineFallback()) { loadedStyle ->
             if (!mapHolder.isCurrent(generation)) {
@@ -164,10 +219,11 @@ class MapStyleCoordinator(
         path: String
     ) {
         DiagnosticLog.log(TAG, "finishStyleLoad: path=$path generation=$generation")
+        if (path.startsWith("primary:")) autoRetries = 0
         mapHolder.style = loadedStyle
         mapHolder.map?.cameraPosition = preservedCamera
 
-        BaseMapLayers.install(loadedStyle, graticule)
+        BaseMapLayers.install(loadedStyle, graticule, navMarks, zones)
         overlays.attachOrRestore(generation) {
             if (!mapHolder.isCurrent(generation)) return@attachOrRestore
             DiagnosticLog.log(TAG, "overlays ready: path=$path generation=$generation")
@@ -177,23 +233,29 @@ class MapStyleCoordinator(
         }
     }
 
+    /**
+     * Every credit for what is on the chart now, in the order of the credit
+     * line: the basemap, the layers on show, then the built-in data that is
+     * switched on. The line and the full list are both made from these.
+     */
+    fun credits(): List<MapCredit> = buildList {
+        baseAttribution()?.let { add(MapCredit(MapCredit.Group.BASEMAP, "", it)) }
+        addAll(overlays.visibleCredits())
+        // Each of these already says what it is the credit of ("Sea: ...", "Nav marks: ...").
+        extraAttributions().forEach { add(MapCredit(MapCredit.Group.BUILT_IN, "", it)) }
+    }
+
     /** Recomputes the credit line from the basemap and visible overlays. */
     fun refreshAttribution() {
-        val credits = buildList {
-            baseAttribution()?.let { add(it) }
-            addAll(overlays.visibleAttributions())
-            addAll(extraAttributions())
-        }
-        onAttributionChanged(credits.distinct().joinToString(SEPARATOR))
+        val all = credits()
+        onAttributionChanged(MapCredits.line(all), MapCredits.compactLine(all))
     }
 
     private fun baseAttribution(): String? = when {
         usingOfflineFallback -> null
         currentType == BasemapType.DARK || currentType == BasemapType.OSM -> "OpenFreeMap © OpenMapTiles • © OpenStreetMap contributors"
-        currentType == BasemapType.CUSTOM -> customAttribution.trim().ifBlank { "Custom online tiles" }.let {
-            // Esri's terms ask for "Powered by Esri" with any of its basemaps.
-            if (customUrl.contains("arcgis", ignoreCase = true) && !it.contains("Powered by Esri")) "$it · Powered by Esri" else it
-        }
+        // A map link somebody added shows the credit they typed, with nothing added to it.
+        currentType == BasemapType.CUSTOM -> MapCredits.current(customAttribution.trim()).ifBlank { savedInUse?.name ?: "Custom online tiles" }
 
         else -> null
     }
@@ -204,11 +266,12 @@ class MapStyleCoordinator(
             return requestedType
         }
         onMessage("Set a custom basemap link in Settings first")
-        return if (currentType == BasemapType.CUSTOM) BasemapType.DARK else currentType
+        return if (currentType == BasemapType.CUSTOM) BasemapType.DEFAULT else currentType
     }
 
     private companion object {
-        const val SEPARATOR = " • "
         const val TAG = "SeaBathyStyle"
+        /** Waits before each automatic retry of a basemap that failed while online. */
+        val RETRY_DELAYS_MS = longArrayOf(2_000L, 6_000L, 20_000L)
     }
 }
