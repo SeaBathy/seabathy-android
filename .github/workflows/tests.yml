@@ -1,0 +1,24 @@
+# Runs the unit tests on every push and pull request, so a change that breaks
+# something shows up on GitHub before a release. It builds nothing that ships.
+name: Unit tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Unit tests
+        run: bash ./gradlew testGithubDebugUnitTest --stacktrace

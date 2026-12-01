@@ -1,0 +1,1 @@
+Your own map links are kept: give a link a name and it stays in Layers → Basemap → Custom under "Your saved maps", to use again with one tap or delete. Choosing Custom again now reopens that panel.

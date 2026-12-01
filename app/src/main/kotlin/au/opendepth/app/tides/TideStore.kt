@@ -1,0 +1,776 @@
+package au.opendepth.app.tides
+
+import android.content.Context
+import android.content.SharedPreferences
+import au.opendepth.app.BuildConfig
+import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.nav.NavGeo
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+enum class TideMode { OFF, MODEL, MANUAL }
+
+/** What the survey's depths are measured from. */
+enum class TideDatum { MEAN_SEA_LEVEL, CHART_DATUM }
+
+/**
+ * How tides are applied. Heights are shown above chart datum (the lowest
+ * tide, LAT) like a tide table: worked out from the tide model, unless
+ * [chartDatumAuto] is off and [chartDatumBelowMslM] is typed in. [placeId]
+ * null means "follow me": tides for where the boat is, refreshed as it travels.
+ */
+data class TideSettings(
+    val mode: TideMode = TideMode.MODEL,
+    val datum: TideDatum = TideDatum.MEAN_SEA_LEVEL,
+    val chartDatumAuto: Boolean = true,
+    val chartDatumBelowMslM: Double = 0.0,
+    val manualHeightM: Double = 0.0,
+    val showChip: Boolean = true,
+    /** Add the tide to depth readouts (crosshair, navigation, alarms). */
+    val correctDepths: Boolean = true,
+    val placeId: String? = null,
+    /** Set once the user has chosen where tides come from. */
+    val locationChosen: Boolean = false
+)
+
+/** Chart datum below mean sea level, metres: the biggest tides on Earth put it about 8 m down. */
+fun validChartDatum(m: Double): Boolean = m.isFinite() && m in 0.0..MAX_CHART_DATUM_M
+
+/** A tide height above chart datum, metres: a little below it in odd weather, up to the biggest tides. */
+fun validTideHeight(m: Double): Boolean = m.isFinite() && m in -2.0..MAX_TIDE_HEIGHT_M
+
+const val MAX_CHART_DATUM_M = 10.0
+const val MAX_TIDE_HEIGHT_M = 17.0
+
+class TideSettingsRepository(private val preferences: SharedPreferences) {
+    fun load(): TideSettings {
+        val d = TideSettings()
+        return TideSettings(
+            mode = runCatching { TideMode.valueOf(preferences.getString(K_MODE, null) ?: "") }.getOrDefault(d.mode),
+            datum = runCatching { TideDatum.valueOf(preferences.getString(K_DATUM, null) ?: "") }.getOrDefault(d.datum),
+            chartDatumBelowMslM = preferences.getString(K_OFFSET, null)?.toDoubleOrNull()?.takeIf(::validChartDatum) ?: d.chartDatumBelowMslM,
+            // In older builds the offset was always typed in; a sensible typed one is kept.
+            chartDatumAuto = if (preferences.contains(K_AUTO)) {
+                preferences.getBoolean(K_AUTO, true)
+            } else {
+                preferences.getString(K_OFFSET, null)?.toDoubleOrNull()?.takeIf { it != 0.0 && validChartDatum(it) } == null
+            },
+            manualHeightM = preferences.getString(K_MANUAL, null)?.toDoubleOrNull()?.takeIf(::validTideHeight) ?: d.manualHeightM,
+            showChip = preferences.getBoolean(K_CHIP, d.showChip),
+            correctDepths = preferences.getBoolean(K_CORRECT, d.correctDepths),
+            placeId = preferences.getString(K_PLACE, null),
+            locationChosen = preferences.getBoolean(K_CHOSEN, d.locationChosen)
+        )
+    }
+
+    fun save(s: TideSettings) {
+        preferences.edit()
+            .putString(K_MODE, s.mode.name)
+            .putString(K_DATUM, s.datum.name)
+            .putString(K_OFFSET, s.chartDatumBelowMslM.toString())
+            .putBoolean(K_AUTO, s.chartDatumAuto)
+            .putString(K_MANUAL, s.manualHeightM.toString())
+            .putBoolean(K_CHIP, s.showChip)
+            .putBoolean(K_CORRECT, s.correctDepths)
+            .putString(K_PLACE, s.placeId)
+            .putBoolean(K_CHOSEN, s.locationChosen)
+            .apply()
+    }
+
+    private companion object {
+        const val K_MODE = "tide_mode"
+        const val K_DATUM = "tide_datum"
+        const val K_OFFSET = "tide_datum_offset_m"
+        const val K_AUTO = "tide_datum_auto"
+        const val K_MANUAL = "tide_manual_m"
+        const val K_CHIP = "tide_show_chip"
+        const val K_CORRECT = "tide_correct_depths"
+        const val K_PLACE = "tide_place_id"
+        const val K_CHOSEN = "tide_location_chosen"
+    }
+}
+
+/** A downloaded tide forecast for one place. */
+class TideForecast(
+    val requestLat: Double,
+    val requestLng: Double,
+    val modelLat: Double,
+    val modelLng: Double,
+    val fetchedMillis: Long,
+    val curve: TideCurve,
+    /** End of the tides saved for offline use, or null if none are. */
+    val savedUntilMillis: Long? = null,
+    /** Space the place's tide files take, bytes. */
+    val storedBytes: Long = 0,
+    /** The lowest tide here (LAT), metres from mean sea level (negative), once worked out. */
+    val lowestTideM: Double? = null,
+    /**
+     * The Maritime Safety Queensland station when these are its official predictions
+     * ([modelLat]/[modelLng] are then the gauge's position), or null for the model.
+     */
+    val station: MsqStation? = null,
+    /** Official tides drawn from MSQ's 10-minute predictions (not half cosines between highs and lows). */
+    val tenMinute: Boolean = false
+) {
+    /** How far the model's nearest ocean point (or the official station) is from the spot asked for. */
+    val modelDistanceM: Double get() = NavGeo.distanceM(requestLat, requestLng, modelLat, modelLng)
+}
+
+/** How far ahead tides are saved for offline use. */
+enum class SavePeriod(val label: String, private val days: Long = 0, private val months: Long = 0) {
+    WEEK("1 week", days = 7),
+    TWO_WEEKS("2 weeks", days = 14),
+    MONTH("1 month", months = 1),
+    THREE_MONTHS("3 months", months = 3),
+    SIX_MONTHS("6 months", months = 6),
+    YEAR("1 year", months = 12),
+    TWO_YEARS("2 years", months = 24);
+
+    /** The end of the period, at the end of that day. */
+    fun endFrom(now: java.time.ZonedDateTime): java.time.ZonedDateTime =
+        now.plusDays(days).plusMonths(months).toLocalDate().plusDays(1).atStartOfDay(now.zone).minusSeconds(1)
+}
+
+/** A town or place found by name. */
+data class PlaceResult(val name: String, val detail: String, val lat: Double, val lng: Double)
+
+/**
+ * Modelled sea level from the Open-Meteo marine API (free, no key), one
+ * forecast per place (or "follow me"), each cached to a file so it keeps
+ * working offline for the days it covers (about nine). The API picks the nearest ocean
+ * cell to the spot asked for, so a town or a point on land still gets the
+ * tide just offshore. This is a global model, not an official tide table.
+ * Near a Maritime Safety Queensland station its official predictions are used
+ * instead ([official]), whenever they are saved.
+ */
+class TideStore(context: Context) {
+
+    private val cacheDir = File(context.filesDir, CACHE_DIR).apply { mkdirs() }
+    private val client by lazy {
+        OkHttpClient.Builder().dns(au.opendepth.app.util.FallbackDns).connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    }
+    private val assets = context.applicationContext.assets
+
+    /** Official Queensland predictions: the station list is read on first use. */
+    private val official: OfficialTides by lazy {
+        val index = runCatching { MsqStationIndex.parse(assets.open(MsqStationIndex.ASSET).use { it.readBytes().decodeToString() }) }
+            .onFailure { DiagnosticLog.logError(TAG, "tide station list unreadable", it) }
+            .getOrElse { MsqStationIndex(emptyList(), emptyList()) }
+        OfficialTides(File(cacheDir, OFFICIAL_DIR), index, ::getOfficial)
+    }
+    /** Short-range model forecasts, as downloaded. */
+    private val forecasts = mutableMapOf<String, TideForecast>()
+
+    /** Long-range tides (harmonic fits) saved for offline use. */
+    private class Saved(
+        val harmonics: TideHarmonics,
+        val untilMillis: Long,
+        val requestLat: Double,
+        val requestLng: Double,
+        val modelLat: Double,
+        val modelLng: Double,
+        val savedMillis: Long
+    )
+    private val saved = mutableMapOf<String, Saved>()
+
+    /** The lowest tide (LAT) worked out for a place, metres from mean sea level. */
+    private class Lowest(val metres: Double, val requestLat: Double, val requestLng: Double)
+    private val lowest = mutableMapOf<String, Lowest>()
+
+    /** Forecast and saved tides joined into one curve, rebuilt as time moves on. */
+    private val merged = mutableMapOf<String, Pair<Long, TideForecast>>()
+
+    init {
+        // Before places, there was one cache file for wherever the user was.
+        val legacy = File(context.filesDir, "tide_forecast.json")
+        if (legacy.isFile) legacy.renameTo(File(cacheDir, "$FOLLOW_KEY.json"))
+    }
+
+    /**
+     * Tides for a place: the model forecast while it lasts, then the saved
+     * long-range prediction. Null when neither has been downloaded.
+     */
+    fun forecast(key: String): TideForecast? {
+        val now = System.currentTimeMillis()
+        merged[key]?.let { (builtAt, value) ->
+            // Kept while fresh, unless official tides have run out, or have just come to cover now.
+            val stillRight = if (value.station == null) !official.covers(key, now) else value.curve.covers(now)
+            if (now - builtAt < REBUILD_MS && stillRight) return value
+        }
+        // Official predictions, where they apply and are saved, come before the model.
+        official.forecast(key, now)?.let {
+            merged[key] = now to it
+            return it
+        }
+        val raw = forecasts[key]
+        val long = saved[key]
+        val result = when {
+            // Saved tides that have run out are left for the user to renew or delete.
+            long == null || long.untilMillis < now -> raw
+            else -> {
+                val from = minOf(raw?.curve?.startMillis ?: now, now - 2 * DAY_MS)
+                val to = maxOf(long.untilMillis, raw?.curve?.endMillis ?: 0L)
+                val start = from - from % TideCurve.HOUR_MS
+                val count = ((to - start) / TideCurve.HOUR_MS).toInt() + 1
+                val times = LongArray(count) { start + it * TideCurve.HOUR_MS }
+                val predicted = long.harmonics.heights(start, count)
+                // Where the forecast ends, ease from its last level into the prediction
+                // instead of jumping (the two differ by the day's weather, often 5-15 cm).
+                val rawEnd = raw?.curve?.endMillis
+                val step = if (raw != null && rawEnd != null) {
+                    (raw.curve.heightAt(rawEnd) ?: 0.0) - long.harmonics.heightAt(rawEnd)
+                } else {
+                    0.0
+                }
+                val heights = DoubleArray(count) { i ->
+                    raw?.curve?.heightAt(times[i]) ?: run {
+                        val fade = if (rawEnd == null) 0.0 else (1.0 - (times[i] - rawEnd).toDouble() / SEAM_MS).coerceIn(0.0, 1.0)
+                        predicted[i] + step * fade
+                    }
+                }
+                TideForecast(
+                    requestLat = raw?.requestLat ?: long.requestLat,
+                    requestLng = raw?.requestLng ?: long.requestLng,
+                    modelLat = raw?.modelLat ?: long.modelLat,
+                    modelLng = raw?.modelLng ?: long.modelLng,
+                    fetchedMillis = raw?.fetchedMillis ?: long.savedMillis,
+                    curve = TideCurve(times, heights),
+                    savedUntilMillis = long.untilMillis
+                )
+            }
+        }?.let {
+            TideForecast(
+                it.requestLat, it.requestLng, it.modelLat, it.modelLng, it.fetchedMillis, it.curve, it.savedUntilMillis,
+                storedBytes(key), lowest[key]?.metres
+            )
+        }
+        if (result == null) merged.remove(key) else merged[key] = now to result
+        return result
+    }
+
+    /** Loads a place's downloaded and saved tides from disk. */
+    suspend fun load(key: String): TideForecast? = withContext(Dispatchers.IO) {
+        // Reads the tide station list here, off the main thread.
+        if (official.index.stations.isEmpty()) DiagnosticLog.log(TAG, "no official tide stations")
+        if (key !in forecasts) {
+            val file = file(key)
+            if (file.isFile) {
+                runCatching { parse(file.readText(), file.lastModified()) }
+                    .onFailure { DiagnosticLog.logError(TAG, "tide cache unreadable; ignoring it", it) }
+                    .getOrNull()
+                    ?.let { forecasts[key] = it }
+            }
+        }
+        if (key !in saved) {
+            val file = savedFile(key)
+            if (file.isFile) {
+                runCatching { parseSaved(file.readText()) }
+                    .onFailure { DiagnosticLog.logError(TAG, "saved tides unreadable; ignoring them", it) }
+                    .getOrNull()
+                    ?.let { saved[key] = it }
+            }
+        }
+        if (key !in lowest) {
+            val file = lowestFile(key)
+            if (file.isFile) {
+                runCatching {
+                    val o = JsonParser.parseString(file.readText()).asJsonObject
+                    Lowest(o.get("lowest").asDouble, o.get("requestLat").asDouble, o.get("requestLng").asDouble)
+                }.getOrNull()?.let { lowest[key] = it }
+            }
+        }
+        merged.remove(key)
+        forecast(key)
+    }
+
+    /**
+     * Downloads the past year of tides for [lat]/[lng], fits the tidal
+     * harmonics and keeps them, so the tides are known offline for [period].
+     * Takes a few seconds; the saved file is a few KB whatever the period.
+     */
+    suspend fun saveOffline(key: String, lat: Double, lng: Double, period: SavePeriod): TideForecast = withContext(Dispatchers.IO) {
+        val (harmonics, root) = fitYear(lat, lng)
+        val low = lowestFrom(key, harmonics, lat, lng)
+        val now = System.currentTimeMillis()
+        val until = period.endFrom(java.time.ZonedDateTime.now()).toInstant().toEpochMilli()
+        val entry = Saved(
+            harmonics = harmonics,
+            untilMillis = until,
+            requestLat = lat,
+            requestLng = lng,
+            modelLat = root.get("latitude")?.asDouble ?: lat,
+            modelLng = root.get("longitude")?.asDouble ?: lng,
+            savedMillis = now
+        )
+        savedFile(key).writeText(savedJson(entry))
+        saved[key] = entry
+        lowest[key] = low
+        merged.remove(key)
+        forecast(key)!!
+    }
+
+    /** True when the place's lowest tide (chart datum) isn't known yet, or was worked out somewhere else. */
+    fun needsLowest(key: String, lat: Double, lng: Double): Boolean {
+        val l = lowest[key] ?: return true
+        return NavGeo.distanceM(lat, lng, l.requestLat, l.requestLng) > REFRESH_DISTANCE_M
+    }
+
+    /**
+     * Works out the lowest tide (LAT) for a place, so heights can be shown
+     * above chart datum like a tide table: from its saved tides if it has
+     * them, otherwise from a year of the model downloaded for it (once).
+     */
+    suspend fun findLowest(key: String, lat: Double, lng: Double): Double {
+        val s = saved[key]?.takeIf { it.harmonics.nodal && NavGeo.distanceM(lat, lng, it.requestLat, it.requestLng) <= REFRESH_DISTANCE_M }
+        val entry = withContext(Dispatchers.IO) { lowestFrom(key, s?.harmonics ?: fitYear(lat, lng).first, lat, lng) }
+        lowest[key] = entry
+        merged.remove(key)
+        return entry.metres
+    }
+
+    /** Computes and saves the lowest tide from a place's harmonics; slow-ish, off the main thread. */
+    private fun lowestFrom(key: String, harmonics: TideHarmonics, lat: Double, lng: Double): Lowest {
+        val entry = Lowest(harmonics.lowestAstronomical(System.currentTimeMillis()), lat, lng)
+        lowestFile(key).writeText(com.google.gson.JsonObject().apply {
+            addProperty("lowest", entry.metres)
+            addProperty("requestLat", lat)
+            addProperty("requestLng", lng)
+        }.toString())
+        return entry
+    }
+
+    /** Downloads the past year of modelled tides here and fits the harmonics to it. */
+    private fun fitYear(lat: Double, lng: Double): Pair<TideHarmonics, com.google.gson.JsonObject> {
+        val end = java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(2)
+        val start = end.minusDays(365)
+        val root = atSea(lat, lng) { sLat, sLng ->
+            val url = String.format(
+                Locale.US,
+                "https://marine-api.open-meteo.com/v1/marine?latitude=%.4f&longitude=%.4f" +
+                    "&hourly=sea_level_height_msl&timeformat=unixtime&cell_selection=sea&start_date=%s&end_date=%s",
+                sLat, sLng, start, end
+            )
+            JsonParser.parseString(get(url, "Tide service")).asJsonObject.also { parseHourly(it) }
+        }
+        val year = parseHourly(root)
+        if (year.first.size < 24 * 60) throw IOException("Not enough tide history here to save tides offline.")
+        return TideHarmonics.fit(year.first, year.second) to root
+    }
+
+    /** Removes the place's downloaded and saved tides. */
+    fun deleteSaved(key: String) {
+        forecasts.remove(key)
+        saved.remove(key)
+        merged.remove(key)
+        file(key).delete()
+        savedFile(key).delete()
+    }
+
+    fun storedBytes(key: String): Long = file(key).length() + savedFile(key).length()
+
+    /** When a place's saved tides run out, without loading them all; null if none are saved. */
+    fun savedUntil(key: String): Long? = saved[key]?.untilMillis
+        ?: runCatching { JsonParser.parseString(savedFile(key).readText()).asJsonObject.get("until").asLong }.getOrNull()
+
+    /**
+     * The nearest town or suburb to a spot (OpenStreetMap Nominatim, free), to
+     * suggest a name. Null offshore or without a connection.
+     */
+    suspend fun nearbyName(lat: Double, lng: Double): String? = withContext(Dispatchers.IO) {
+        val url = String.format(Locale.US, "https://nominatim.openstreetmap.org/reverse?lat=%.4f&lon=%.4f&format=json&zoom=14", lat, lng)
+        val body = client.newCall(
+            Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android tide places)").build()
+        ).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return@withContext null
+        val root = JsonParser.parseString(body).asJsonObject
+        // A country or state means the spot is out at sea: no useful name.
+        if (root.get("addresstype")?.asString in setOf("country", "state", "region")) return@withContext null
+        val address = root.getAsJsonObject("address")
+        listOf("suburb", "town", "village", "city_district", "city", "hamlet", "locality", "bay", "island")
+            .firstNotNullOfOrNull { address?.get(it)?.asString }
+            ?: root.get("name")?.asString?.takeIf { it.isNotBlank() }
+    }
+
+    /** True when the forecast is missing, far from [lat]/[lng], old, or runs out within a day. */
+    fun needsRefresh(key: String, lat: Double, lng: Double, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val f = forecasts[key] ?: return true
+        val far = NavGeo.distanceM(lat, lng, f.requestLat, f.requestLng) > REFRESH_DISTANCE_M
+        val old = nowMillis - f.fetchedMillis > REFRESH_AGE_MS
+        val runningOut = !f.curve.covers(nowMillis + TideCurve.HOUR_MS * 24)
+        return far || old || runningOut
+    }
+
+    /** Downloads a fresh forecast for [lat]/[lng] and caches it under [key]. */
+    suspend fun refresh(key: String, lat: Double, lng: Double): TideForecast = withContext(Dispatchers.IO) {
+        val body = atSea(lat, lng) { sLat, sLng ->
+            val url = String.format(
+                Locale.US,
+                "https://marine-api.open-meteo.com/v1/marine?latitude=%.4f&longitude=%.4f" +
+                    "&hourly=sea_level_height_msl&timeformat=unixtime&past_days=1&forecast_days=16&cell_selection=sea",
+                sLat,
+                sLng
+            )
+            get(url, "Tide service").also { parseHourly(JsonParser.parseString(it).asJsonObject) }
+        }
+        // Kept against where the user is (not the sea point), so moving on re-checks from there.
+        val json = JsonParser.parseString(body).asJsonObject.apply {
+            addProperty(REQUEST_LAT, lat)
+            addProperty(REQUEST_LNG, lng)
+        }.toString()
+        val forecast = parse(json, System.currentTimeMillis())
+        file(key).writeText(json)
+        forecasts[key] = forecast
+        merged.remove(key)
+        forecast(key)!!
+    }
+
+    /** Removes everything kept for a place, its chart datum too. */
+    fun forget(key: String) {
+        deleteSaved(key)
+        lowest.remove(key)
+        lowestFile(key).delete()
+        official.forget(key)
+    }
+
+    // Official predictions (Maritime Safety Queensland) -------------------------------
+
+    /** The Queensland tide station whose official predictions hold at [lat]/[lng], or null. */
+    fun officialStationAt(lat: Double, lng: Double): MsqStation? = official.stationAt(lat, lng)
+
+    /** The waters with tides of their own that [lat]/[lng] is in (no station is used there), if any. */
+    fun separateAreaAt(lat: Double, lng: Double): String? = official.index.separateAt(lat, lng)?.name
+
+    /** The station whose official predictions [key] uses, if any. */
+    fun officialStationFor(key: String): MsqStation? = official.chosenStation(key)
+
+    /** True when [key] already uses [station], chosen near [lat]/[lng]. */
+    fun usesOfficial(key: String, station: MsqStation, lat: Double, lng: Double): Boolean =
+        official.isChosen(key, station, lat, lng, OFFICIAL_MOVE_M)
+
+    /** Points [key] at the station near [lat]/[lng] (or back to the model), reading its saved predictions. */
+    suspend fun useOfficial(key: String, lat: Double, lng: Double): MsqStation? {
+        val station = withContext(Dispatchers.IO) { official.choose(key, lat, lng) }
+        merged.remove(key)
+        return station
+    }
+
+    /** Back to the model for [key]. */
+    fun dropOfficial(key: String) {
+        if (official.chosenStation(key) == null) return
+        official.forget(key)
+        merged.remove(key)
+    }
+
+    /** When the official tides saved for a spot run out, or null without any. */
+    fun officialSavedUntil(lat: Double, lng: Double): Long? = official.savedUntilAt(lat, lng, System.currentTimeMillis())
+
+    /** True when [key] has official predictions for now. */
+    fun hasOfficial(key: String): Boolean = official.covers(key, System.currentTimeMillis())
+
+    fun officialNeedsDownload(station: MsqStation, ignoreWait: Boolean = false): Boolean =
+        official.needsDownload(station, System.currentTimeMillis(), ignoreWait)
+
+    /** Downloads [station]'s missing years from data.qld.gov.au. */
+    suspend fun downloadOfficial(station: MsqStation) {
+        withContext(Dispatchers.IO) { official.download(station, System.currentTimeMillis()) }
+        merged.clear()
+    }
+
+    /** Official tides at [lat]/[lng] from what is saved, without changing which tides a place uses. */
+    suspend fun officialAt(lat: Double, lng: Double): TideForecast? = withContext(Dispatchers.IO) {
+        official.forecastAt(lat, lng, System.currentTimeMillis())
+    }
+
+    /** Official tide files: data.qld.gov.au, CC BY 4.0; not counted against the tide model's calls. */
+    private fun getOfficial(url: String): String =
+        try {
+            client.newCall(
+                Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android tides)").build()
+            ).execute().use { response ->
+                // Redirects are followed: the answer must still come from data.qld.gov.au.
+                if (!OfficialTides.isDataQld(response.request.url.toString())) {
+                    throw IOException("Tide predictions came from somewhere else (${response.request.url.host})")
+                }
+                if (response.code == 404) throw OfficialTides.NotFound(url)
+                if (!response.isSuccessful) throw IOException("Tide predictions returned an error (HTTP ${response.code})")
+                val body = response.body ?: throw IOException("Tide predictions sent an empty reply")
+                // A year of highs and lows is about 50 KB; anything far bigger isn't one. Read with a
+                // limit, as a reply sent in chunks doesn't say its length.
+                if (body.contentLength() > OFFICIAL_MAX_BYTES) throw IOException("Tide predictions file is too big")
+                body.byteStream().use { OfficialTides.readCapped(it, OFFICIAL_MAX_BYTES) }.decodeToString()
+            }
+        } catch (error: java.net.UnknownHostException) {
+            throw IOException("No internet connection. Tides already downloaded keep working offline.")
+        } catch (error: java.net.SocketTimeoutException) {
+            throw IOException("data.qld.gov.au didn't answer — check the connection and try again.")
+        }
+
+    /** Towns and places matching [query] (Open-Meteo geocoding, free). */
+    suspend fun search(query: String): List<PlaceResult> = withContext(Dispatchers.IO) {
+        val url = "https://geocoding-api.open-meteo.com/v1/search".toHttpUrl().newBuilder()
+            .addQueryParameter("name", query.trim())
+            .addQueryParameter("count", "10")
+            .addQueryParameter("language", "en")
+            .addQueryParameter("format", "json")
+            .build()
+            .toString()
+        val root = JsonParser.parseString(get(url, "Place search")).asJsonObject
+        val results = root.getAsJsonArray("results") ?: return@withContext emptyList()
+        results.mapNotNull { element ->
+            val o = element.asJsonObject
+            val lat = o.get("latitude")?.asDouble ?: return@mapNotNull null
+            val lng = o.get("longitude")?.asDouble ?: return@mapNotNull null
+            val detail = listOfNotNull(o.get("admin1")?.asString, o.get("country")?.asString).joinToString(", ")
+            PlaceResult(o.get("name")?.asString ?: "Place", detail, lat, lng)
+        }
+    }
+
+    private fun get(url: String, what: String): String =
+        try {
+            // The tides come from the sea forecast's service: counted with its calls (a call a
+            // point), so its downloads are paced by what the app as a whole has asked.
+            val budget = au.opendepth.app.conditions.CallBudget
+            val seaService = "//marine-api." in url
+            if (seaService) budget.shared.count(url.substringAfter("latitude=", "").substringBefore('&').count { it == ',' } + 1, budget.MARINE)
+            client.newCall(
+                Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android tides)").build()
+            ).execute().use { response ->
+                // "Too many requests": the forecast's downloads leave the service alone as well until that passes.
+                if (response.code == 429 && seaService) budget.shared.limited(budget.kindOf(response.body?.string()), budget.MARINE)
+                if (!response.isSuccessful) throw IOException("$what returned an error (HTTP ${response.code})")
+                response.body?.string() ?: throw IOException("$what sent an empty reply")
+            }
+        } catch (error: java.net.UnknownHostException) {
+            throw IOException("No internet connection. Tides already downloaded keep working offline.")
+        } catch (error: java.net.SocketTimeoutException) {
+            throw IOException("$what didn't answer — check the connection and try again.")
+        }
+
+    /** The marine model has no sea at the point asked for (it only looks in the grid cells next to it). */
+    class TooFarFromSea : IOException("No tides here — too far from the sea. Pick a spot on the water.")
+
+    /**
+     * Runs [fetch] at [lat]/[lng]; if that's too far inland for the model, runs it again at the
+     * nearest point that has tides ([nearestSea]), so following the GPS inland still gives the
+     * tides at the nearest coast. The tide screen shows how far away that point is.
+     */
+    private fun <T> atSea(lat: Double, lng: Double, fetch: (Double, Double) -> T): T =
+        try {
+            fetch(lat, lng)
+        } catch (inland: TooFarFromSea) {
+            val (sLat, sLng) = nearestSea(lat, lng)
+                ?: throw IOException("No tides within about ${SEA_SEARCH_KM.last().toInt()} km of here. Pick a spot on the water.")
+            fetch(sLat, sLng)
+        }
+
+    /** Sea points found for inland spots, by spot rounded to about 5 km, so moving about inland doesn't search again. */
+    private val seaPoints = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
+
+    /**
+     * The nearest point with modelled tides: asks the model about rings of points round
+     * [lat]/[lng] (16 directions, 15 km out to [SEA_SEARCH_KM]'s last ring), a few rings per
+     * request, and takes the closest that has tides. Null when there's none in range.
+     */
+    private fun nearestSea(lat: Double, lng: Double): Pair<Double, Double>? {
+        val cacheKey = String.format(Locale.US, "%.2f,%.2f", Math.round(lat * 20) / 20.0, Math.round(lng * 20) / 20.0)
+        seaPoints[cacheKey]?.let { return it }
+        for (rings in SEA_SEARCH_KM.chunked(2)) {
+            val points = rings.flatMap { km ->
+                (0 until SEA_SEARCH_BEARINGS).map { i ->
+                    val bearing = Math.toRadians(i * 360.0 / SEA_SEARCH_BEARINGS)
+                    val pLat = lat + km / 111.32 * Math.cos(bearing)
+                    val pLng = lng + km / (111.32 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.05)) * Math.sin(bearing)
+                    pLat.coerceIn(-89.0, 89.0) to ((pLng + 540.0) % 360.0 - 180.0)
+                }
+            }
+            val url = "https://marine-api.open-meteo.com/v1/marine?latitude=" +
+                points.joinToString(",") { String.format(Locale.US, "%.4f", it.first) } +
+                "&longitude=" + points.joinToString(",") { String.format(Locale.US, "%.4f", it.second) } +
+                "&hourly=sea_level_height_msl&forecast_days=1&timeformat=unixtime&cell_selection=sea"
+            val reply = JsonParser.parseString(get(url, "Tide service"))
+            val results = if (reply.isJsonArray) reply.asJsonArray.map { it.asJsonObject } else listOf(reply.asJsonObject)
+            val best = results.mapNotNull { r ->
+                val heights = r.getAsJsonObject("hourly")?.getAsJsonArray("sea_level_height_msl") ?: return@mapNotNull null
+                if (heights.count { !it.isJsonNull } < 6) return@mapNotNull null
+                val gLat = r.get("latitude")?.asDouble ?: return@mapNotNull null
+                val gLng = r.get("longitude")?.asDouble ?: return@mapNotNull null
+                Triple(gLat, gLng, NavGeo.distanceM(lat, lng, gLat, gLng))
+            }.minByOrNull { it.third }
+            if (best != null) {
+                DiagnosticLog.log(TAG, String.format(Locale.US, "inland spot: nearest tides %.0f km away", best.third / 1000))
+                return (best.first to best.second).also { seaPoints[cacheKey] = it }
+            }
+        }
+        return null
+    }
+
+    /** Hourly times (ms) and heights from a marine API reply, skipping gaps. */
+    private fun parseHourly(root: com.google.gson.JsonObject): Pair<LongArray, DoubleArray> {
+        val hourly = root.getAsJsonObject("hourly") ?: throw IOException("No tide data in the reply")
+        val times = hourly.getAsJsonArray("time")
+        val heights = hourly.getAsJsonArray("sea_level_height_msl")
+        val t = ArrayList<Long>(times.size())
+        val h = ArrayList<Double>(times.size())
+        for (i in 0 until minOf(times.size(), heights.size())) {
+            val value = heights[i]
+            if (value == null || value.isJsonNull) continue
+            t += times[i].asLong * 1000
+            h += value.asDouble
+        }
+        if (t.size < 6) throw TooFarFromSea()
+        return t.toLongArray() to h.toDoubleArray()
+    }
+
+    private fun savedJson(e: Saved): String = com.google.gson.JsonObject().apply {
+        addProperty("mean", e.harmonics.mean)
+        add("cos", com.google.gson.JsonArray().apply { e.harmonics.cosines.forEach { add(it) } })
+        add("sin", com.google.gson.JsonArray().apply { e.harmonics.sines.forEach { add(it) } })
+        addProperty("epoch", e.harmonics.epochMillis)
+        addProperty("until", e.untilMillis)
+        addProperty("requestLat", e.requestLat)
+        addProperty("requestLng", e.requestLng)
+        addProperty("modelLat", e.modelLat)
+        addProperty("modelLng", e.modelLng)
+        addProperty("saved", e.savedMillis)
+        addProperty("constituents", TideHarmonics.CONSTITUENTS.joinToString(",") { it.name })
+        addProperty("nodal", e.harmonics.nodal)
+    }.toString()
+
+    private fun parseSaved(json: String): Saved {
+        val o = JsonParser.parseString(json).asJsonObject
+        // Saved with a different constituent list (an older version): can't be used.
+        val names = TideHarmonics.CONSTITUENTS.joinToString(",") { it.name }
+        if (o.get("constituents")?.asString != names) throw IOException("saved tides from another version")
+        return Saved(
+            harmonics = TideHarmonics(
+                mean = o.get("mean").asDouble,
+                cosines = o.getAsJsonArray("cos").map { it.asDouble }.toDoubleArray(),
+                sines = o.getAsJsonArray("sin").map { it.asDouble }.toDoubleArray(),
+                epochMillis = o.get("epoch").asLong,
+                nodal = o.get("nodal")?.asBoolean ?: false
+            ),
+            untilMillis = o.get("until").asLong,
+            requestLat = o.get("requestLat").asDouble,
+            requestLng = o.get("requestLng").asDouble,
+            modelLat = o.get("modelLat").asDouble,
+            modelLng = o.get("modelLng").asDouble,
+            savedMillis = o.get("saved").asLong
+        )
+    }
+
+    private fun parse(json: String, fetched: Long): TideForecast {
+        val root = JsonParser.parseString(json).asJsonObject
+        val (t, h) = parseHourly(root)
+        val requestLat = root.get(REQUEST_LAT)?.asDouble ?: 0.0
+        val requestLng = root.get(REQUEST_LNG)?.asDouble ?: 0.0
+        return TideForecast(
+            requestLat = requestLat,
+            requestLng = requestLng,
+            modelLat = root.get("latitude")?.asDouble ?: requestLat,
+            modelLng = root.get("longitude")?.asDouble ?: requestLng,
+            fetchedMillis = fetched,
+            curve = TideCurve(t, h)
+        )
+    }
+
+    private fun safe(key: String) = key.filter { it.isLetterOrDigit() || it == '-' }
+    private fun file(key: String) = File(cacheDir, safe(key) + ".json")
+    private fun savedFile(key: String) = File(cacheDir, safe(key) + ".saved.json")
+    private fun lowestFile(key: String) = File(cacheDir, safe(key) + ".lat.json")
+
+    companion object {
+        /** Cache key for "follow me". */
+        const val FOLLOW_KEY = "follow"
+        private const val TAG = "TideStore"
+        private const val CACHE_DIR = "tides"
+        private const val OFFICIAL_DIR = "official"
+        /** Following the boat, the official tides' spot moves along every this far. */
+        private const val OFFICIAL_MOVE_M = 1_000.0
+        private const val OFFICIAL_MAX_BYTES = 4 * 1024 * 1024
+        private const val REQUEST_LAT = "seabathy_request_lat"
+        private const val REQUEST_LNG = "seabathy_request_lng"
+        private const val REFRESH_DISTANCE_M = 15_000.0
+        /** Rings searched for the nearest tides from an inland spot, in km; two rings per request. */
+        private val SEA_SEARCH_KM = listOf(15.0, 30.0, 50.0, 75.0, 100.0, 140.0, 200.0, 260.0)
+        private const val SEA_SEARCH_BEARINGS = 16
+        private const val REFRESH_AGE_MS = 12 * TideCurve.HOUR_MS
+        private const val DAY_MS = 24 * TideCurve.HOUR_MS
+        /** The joined curve starts two days back, so rebuild it now and then. */
+        private const val REBUILD_MS = 6 * TideCurve.HOUR_MS
+        /** How long the forecast's last level takes to ease into the saved prediction. */
+        private const val SEAM_MS = 24 * TideCurve.HOUR_MS
+    }
+}
+
+/**
+ * How far chart datum (LAT) is below mean sea level here: typed in, or from the tide
+ * model; null until known. Official predictions are published above LAT, so while
+ * they are the tides shown (Forecast), theirs is used (the station's mean sea level
+ * above LAT), whatever is typed. With a manual height, a typed value counts as before.
+ */
+fun TideSettings.chartDatumBelowMsl(forecast: TideForecast?): Double? = when {
+    forecast?.station != null && mode == TideMode.MODEL -> forecast.lowestTideM?.let { -it }
+    !chartDatumAuto -> chartDatumBelowMslM
+    else -> forecast?.lowestTideM?.let { -it }
+}
+
+/** How far a place's tides are used from where they're for, metres: beyond this the tide is someone else's. */
+const val TIDE_REACH_M = 50_000.0
+
+/**
+ * True when these tides are the ones to add to depths at [lat]/[lng]: within [TIDE_REACH_M]
+ * of where they're for. Official predictions count there too, beyond their own station's
+ * reach, as the model's do: they are the nearest tides there are, and adding none would read
+ * depths at mean sea level, metres too deep at a spring low. (A route's tide window is
+ * stricter, with [holdsAt], and says when it has no tides.)
+ */
+fun TideForecast.addsTideAt(lat: Double, lng: Double): Boolean =
+    NavGeo.distanceM(lat, lng, requestLat, requestLng) <= TIDE_REACH_M
+
+/**
+ * True when these tides (the tide screen's) hold at [lat]/[lng]: within [TIDE_REACH_M] of
+ * where they're for, and, for official predictions, only where their own station is the
+ * one that applies ([stationThere], from [MsqStationIndex.nearest]); not near another
+ * station, nor in waters with tides of their own. Modelled tides say they're modelled,
+ * so they hold anywhere within reach.
+ */
+fun TideForecast.holdsAt(lat: Double, lng: Double, stationThere: MsqStation?): Boolean {
+    if (NavGeo.distanceM(lat, lng, requestLat, requestLng) > TIDE_REACH_M) return false
+    val own = station ?: return true
+    return stationThere?.id == own.id
+}
+
+/**
+ * The tide to add to survey depths at [timeMillis]: its height above the
+ * survey's datum. Null when off or unknown — and, for a chart-datum survey,
+ * until chart datum is known here, so depths stay as charted (the least
+ * water there normally is) rather than being guessed.
+ */
+fun TideSettings.heightAboveDatum(forecast: TideForecast?, timeMillis: Long): Double? = when (mode) {
+    TideMode.OFF -> null
+    // A tide table's height is above chart datum.
+    TideMode.MANUAL -> if (datum == TideDatum.CHART_DATUM) manualHeightM else manualHeightM - (chartDatumBelowMsl(forecast) ?: 0.0)
+    TideMode.MODEL -> forecast?.curve?.heightAt(timeMillis)?.let { msl ->
+        if (datum == TideDatum.MEAN_SEA_LEVEL) msl else chartDatumBelowMsl(forecast)?.let { msl + it }
+    }
+}
+
+/** What shown heights are measured from: true for chart datum (LAT), false for mean sea level until that is known. */
+fun TideSettings.showsChartDatum(forecast: TideForecast?): Boolean = mode == TideMode.MANUAL || chartDatumBelowMsl(forecast) != null
+
+/** Added to the model's heights (from mean sea level) to show them above chart datum. */
+fun TideSettings.shownOffset(forecast: TideForecast?): Double = chartDatumBelowMsl(forecast) ?: 0.0
+
+/** The tide as a tide table gives it at [timeMillis]: metres above chart datum (or mean sea level until known). */
+fun TideSettings.shownHeight(forecast: TideForecast?, timeMillis: Long): Double? = when (mode) {
+    TideMode.OFF -> null
+    TideMode.MANUAL -> manualHeightM
+    TideMode.MODEL -> forecast?.curve?.heightAt(timeMillis)?.let { it + shownOffset(forecast) }
+}

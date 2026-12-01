@@ -1,0 +1,15 @@
+SeaBathy is free, open-source offline bathymetry for boats.
+
+• Your own depth surveys: GeoTIFF files, even multi-gigabyte ones, coloured by depth or slope with relief shading and contour lines, and the depth under the crosshair as you pan
+• Shallow water marked in red below a depth you pick
+• MBTiles charts and map packs, raster or vector
+• Free seabed depths for an area you draw, anywhere in the world
+• The seabed in 3D: rotate, fly in, tap for depth and slope, contours, satellite or offline maps draped over the terrain
+• Offline maps: draw the area and download it for use with no signal
+• Tides: heights, highs and lows, sunrise, sunset and moon, saved for offline use
+• Sea conditions: wind, waves, swell, currents, sea temperature, chlorophyll, sea level and salinity, with moving flow lines and a time slider
+• Waypoints, routes with depth checks against your draft, tracks, anchor and depth alarms, GPX import and export
+• Your choice of units for depth, distance, speed, tides, wind, waves and temperature
+• No account, ads or tracking
+
+Not for navigation. SeaBathy is not a nautical chart and must not be used for navigation or safety-of-life decisions. Depths, tides, forecasts and zones come from public data and can be wrong or out of date. Always use official charts.
