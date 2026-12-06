@@ -492,8 +492,10 @@ object FishingInfo {
     /** Every layer's credit, for the tests that check each one has one. */
     val ALL_CREDITS = listOf(WRECKS_CREDIT, REEFS_CREDIT, SHARK_CREDIT, CLOSURES_CREDIT, NSW_REEF_CREDIT)
 
-    const val WRECK_NOTE = "Positions are often approximate, and some wrecks are in rivers or ashore. Many wrecks are protected " +
-        "(Underwater Cultural Heritage Act 2018), including all lost 75 or more years ago: don't disturb them or take anything from them."
+    /** The warning on every wreck card, before what its record says of its position. */
+    const val WRECK_HAZARD = "Hazard: the depth over it isn't known, and it may lie close to the surface."
+    const val WRECK_PROTECTED = "Don't disturb it or take anything: many wrecks are protected by law."
+    const val WRECK_LINK_LABEL = "History"
     const val CHECK_RULES = "A guide only, not the law: check the current rules before you fish or anchor here."
     const val SHARK_NOTE = "Queensland Shark Control Program gear. Keep clear and don't touch it: interfering with shark " +
         "control gear is against the law."
@@ -507,18 +509,28 @@ object FishingInfo {
 
     private fun colour(hex: String): Int = Color.parseColor(hex)
 
-    /** What a wreck record says of how its position was found ([code] as built), or null. */
-    fun positionNote(code: String?): String? = when (code) {
-        "p1" -> "Rough: to about 10 km"
-        "p2" -> "Approximate: to about 1 km"
-        "p3" -> "To about 100 m, and may still be approximate"
-        "f" -> "From the wreck site, which has been found"
-        "nf" -> "Not found: where it was reported lost"
-        "g" -> "GPS fix on the wreck"
-        "ae" -> "From an aerial photo"
-        "ch" -> "From a chart or old map"
-        "chk" -> "Needs checking"
-        else -> null
+    /**
+     * How far out a wreck's position may be, from how its record says it was found ([code] as
+     * built); null when it was fixed on the wreck itself.
+     */
+    fun positionWarning(code: String?): String? = when (code) {
+        "p1" -> "Its position may be out by 10 km or more."
+        "p2" -> "Its position may be out by about 1 km."
+        "p3" -> "Its position may be out by 100 m or more."
+        "nf" -> "It has never been found: this is only where it was reported lost."
+        "ch" -> "Its position is from an old chart and may be out."
+        "f", "g", "ae" -> null
+        else -> "Its position may be out."
+    }
+
+    /**
+     * The web page with the wreck's history: the WA Museum's record for its wrecks ("w"), else the
+     * national database's ("k"); null when the record has neither (some SA-only records).
+     */
+    fun historyUrl(p: JsonObject): String? {
+        p.number("w")?.toLong()?.takeIf { it > 0 }?.let { return "https://museum.wa.gov.au/maritime-archaeology-db/wrecks/id-$it/" }
+        p.number("k")?.toLong()?.takeIf { it > 0 }?.let { return "https://www.environment.gov.au/shipwreck/public/wreck/wreck.do?key=$it" }
+        return null
     }
 
     /** A depth range in metres: "20 m", or "12 to 18 m". */
@@ -530,25 +542,18 @@ object FishingInfo {
 
     private fun metres(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(java.util.Locale.US, "%.1f", v)
 
+    /** A wreck: a short warning, and a link to its history where its record has a page. */
     fun wreck(p: JsonObject): MapInfo {
         val aircraft = p.has("air")
         val badge = if (aircraft) "Aircraft wreck" else "Shipwreck"
-        val record = when (p.text("s")) {
-            "W" -> "WA Museum"
-            "S" -> "SA Department for Environment and Water"
-            else -> "Australasian Underwater Cultural Heritage Database"
-        } + if (p.has("also")) ", and the national database" else ""
         return MapInfo(
             badge = badge, badgeColour = colour(FishingLayersController.WRECK_COLOUR),
             title = p.text("n") ?: if (aircraft) "Unnamed aircraft" else "Unnamed wreck",
             subtitle = listOfNotNull(p.number("y")?.toInt()?.let { "Lost $it" }, p.text("t")).joinToString(" · ").ifEmpty { null },
-            rows = listOfNotNull(
-                p.text("l")?.let { InfoCard.Row("Where", it) },
-                depthText(p.number("d0"), p.number("d1"))?.let { InfoCard.Row("Depth", it) },
-                positionNote(p.text("a"))?.let { InfoCard.Row("Position", it) },
-                InfoCard.Row("Record", record)
-            ),
-            fine = "$WRECK_NOTE\n$WRECKS_CREDIT"
+            rows = listOfNotNull(depthText(p.number("d0"), p.number("d1"))?.let { InfoCard.Row("Seabed depth", it) }),
+            paragraphs = listOf(listOfNotNull(WRECK_HAZARD, positionWarning(p.text("a")), WRECK_PROTECTED).joinToString(" ")),
+            fine = WRECKS_CREDIT,
+            link = historyUrl(p)?.let { MapInfo.Link(WRECK_LINK_LABEL, it) }
         )
     }
 

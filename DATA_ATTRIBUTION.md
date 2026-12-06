@@ -199,7 +199,8 @@ the chart and kept on the phone. This project doesn't host or proxy any of them.
   (data.sa.gov.au). The WA and SA records replace the national record of the same wreck (same
   name, close enough for how rough the national position is, years agreeing); wrecks in New
   Zealand and national positions given only to the whole degree are left out. Positions are often
-  approximate; the tap card says how each was found.
+  approximate; the tap card warns how far out each may be and links to the wreck's own page (the national
+  database's, or the WA Museum's for its wrecks) for its history.
 - Artificial reefs: Artificial reef sites - Queensland, © State of Queensland (Department of the
   Environment, Tourism, Science and Innovation), CC BY 4.0; Artificial Reefs (Narrowneck), City of
   Gold Coast, CC BY 3.0 AU (data.gov.au). Port Phillip Bay's reefs (DataVic) are not included yet:

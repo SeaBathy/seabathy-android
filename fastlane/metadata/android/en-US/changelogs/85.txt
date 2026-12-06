@@ -1,0 +1,1 @@
+Wreck cards are short: a one-line warning that the depth over the wreck isn't known and how far out its position may be, and a History button that opens the wreck's own page in the national shipwreck database or the WA Museum's. South Australia's corrected positions for 27 wrecks.

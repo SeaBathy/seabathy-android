@@ -29,8 +29,12 @@ data class MapInfo(
     val subtitle: String? = null,
     val rows: List<au.opendepth.app.ui.InfoCard.Row> = emptyList(),
     val paragraphs: List<String> = emptyList(),
-    val fine: String? = null
-)
+    val fine: String? = null,
+    /** A web page with more about it (a wreck's history), shown as a button on the card. */
+    val link: Link? = null
+) {
+    data class Link(val label: String, val url: String)
+}
 
 /** Which marine park zones are drawn. */
 enum class ZoneMode(val label: String) {

@@ -1666,6 +1666,12 @@ class MainActivity : AppCompatActivity() {
             rows += info.rows
             paragraphs += info.paragraphs
             fine = info.fine
+            info.link?.let { link ->
+                actions += au.opendepth.app.ui.InfoCard.Action(link.label) {
+                    runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link.url))) }
+                        .onFailure { toastLong("No web browser to open it") }
+                }
+            }
             actions += au.opendepth.app.ui.InfoCard.Action("Close", primary = true)
         }.show()
     }

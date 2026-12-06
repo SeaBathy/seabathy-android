@@ -14,36 +14,51 @@ class FishingInfoTest {
     private fun MapInfo.row(label: String) = rows.firstOrNull { it.label == label }?.value
 
     @Test
-    fun `a wreck card says what is known and that positions may be approximate`() {
-        val info = FishingInfo.wreck(props("""{"n":"Admella","y":1859,"t":"Screw steamer","l":"Carpenters Rocks","a":"f","s":"S","also":"A"}"""))
+    fun `a wreck card is a short warning with a link to its history`() {
+        val info = FishingInfo.wreck(props("""{"n":"Admella","y":1859,"t":"Screw steamer","l":"Carpenters Rocks","a":"f","s":"S","also":"A","k":95}"""))
         assertEquals("Shipwreck", info.badge)
         assertEquals("Admella", info.title)
         assertEquals("Lost 1859 · Screw steamer", info.subtitle)
-        assertEquals("Carpenters Rocks", info.row("Where"))
-        assertEquals("From the wreck site, which has been found", info.row("Position"))
-        assertEquals("SA Department for Environment and Water, and the national database", info.row("Record"))
-        assertTrue(info.fine!!.contains("Positions are often approximate"))
-        assertTrue(info.fine!!.contains(FishingInfo.WRECKS_CREDIT))
+        assertTrue(info.rows.isEmpty())
+        assertEquals(listOf("${FishingInfo.WRECK_HAZARD} ${FishingInfo.WRECK_PROTECTED}"), info.paragraphs)
+        assertEquals(FishingInfo.WRECKS_CREDIT, info.fine)
+        assertEquals(MapInfo.Link("History", "https://www.environment.gov.au/shipwreck/public/wreck/wreck.do?key=95"), info.link)
     }
 
     @Test
-    fun `a wreck with little known still gets a card`() {
+    fun `a wreck with little known still gets a card, warning how far out it may be`() {
         val info = FishingInfo.wreck(props("""{"a":"p1"}"""))
         assertEquals("Unnamed wreck", info.title)
         assertNull(info.subtitle)
-        assertEquals("Rough: to about 10 km", info.row("Position"))
-        assertEquals("Australasian Underwater Cultural Heritage Database", info.row("Record"))
-        assertNull(info.row("Depth"))
+        assertTrue(info.paragraphs.single().contains("out by 10 km or more"))
+        assertTrue(info.paragraphs.single().startsWith(FishingInfo.WRECK_HAZARD))
+        assertNull(info.link)
+        assertNull(info.row("Seabed depth"))
         assertEquals("Aircraft wreck", FishingInfo.wreck(props("""{"n":"Catalina","air":1,"s":"W"}""")).badge)
     }
 
     @Test
+    fun `WA Museum wrecks link to the museum's page, others to the national database`() {
+        assertEquals("https://museum.wa.gov.au/maritime-archaeology-db/wrecks/id-227/", FishingInfo.historyUrl(props("""{"s":"W","w":227,"k":5}""")))
+        assertEquals("https://www.environment.gov.au/shipwreck/public/wreck/wreck.do?key=3016", FishingInfo.historyUrl(props("""{"k":3016}""")))
+        assertNull(FishingInfo.historyUrl(props("""{"s":"S"}""")))
+        assertNull(FishingInfo.historyUrl(props("""{"k":0}""")))
+    }
+
+    @Test
     fun `every position code reads plainly`() {
-        listOf("p1", "p2", "p3", "f", "nf", "g", "ae", "ch", "chk").forEach { code ->
-            assertTrue(code, !FishingInfo.positionNote(code).isNullOrBlank())
+        listOf("p1", "p2", "p3", "nf", "ch", "chk", null).forEach { code ->
+            assertTrue(code.toString(), !FishingInfo.positionWarning(code).isNullOrBlank())
         }
-        assertNull(FishingInfo.positionNote(null))
-        assertNull(FishingInfo.positionNote("zz"))
+        listOf("f", "g", "ae").forEach { assertNull(it, FishingInfo.positionWarning(it)) }
+    }
+
+    @Test
+    fun `nearly every bundled wreck links to its history`() {
+        val file = listOf(java.io.File("src/main/assets/fishing/wrecks.geojson"), java.io.File("app/src/main/assets/fishing/wrecks.geojson")).first { it.exists() }
+        val features = JsonParser.parseString(file.readText()).asJsonObject.getAsJsonArray("features").map { it.asJsonObject.getAsJsonObject("properties") }
+        val linked = features.count { FishingInfo.historyUrl(it) != null }
+        assertTrue("$linked of ${features.size}", linked >= features.size * 0.98)
     }
 
     @Test
@@ -53,7 +68,7 @@ class FishingInfoTest {
         assertEquals("18 m", FishingInfo.depthText(0.0, 18.0))
         assertNull(FishingInfo.depthText(0.0, 0.0))
         assertNull(FishingInfo.depthText(null, null))
-        assertEquals("Depth", FishingInfo.wreck(props("""{"n":"Omeo","d0":3,"d1":6,"s":"W"}""")).rows.first { it.value == "3 to 6 m" }.label)
+        assertEquals("Seabed depth", FishingInfo.wreck(props("""{"n":"Omeo","d0":3,"d1":6,"s":"W"}""")).rows.first { it.value == "3 to 6 m" }.label)
     }
 
     @Test

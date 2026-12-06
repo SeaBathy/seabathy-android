@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.4 — 2026-12-07
+
+- **Wreck cards are short, with a History button.** Tapping a wreck shows its name, when it was
+  lost, a one-line warning (the depth over it isn't known, how far out its position may be, and
+  not to disturb it) and a **History** button that opens the wreck's own page in the national
+  shipwreck database, or the WA Museum's for its wrecks. 5,613 of the 5,668 wrecks have a page.
+- South Australia's corrected positions for 27 wrecks.
+
 ## 1.5.3 — 2026-12-07
 
 - **The anchor alarm asks about battery savers.** Turning the alarm on offers the battery setting

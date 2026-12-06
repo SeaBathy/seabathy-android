@@ -7,7 +7,8 @@ a rebuild only fetches what is missing; delete it to fetch everything again.
 
 Writes:
   wrecks.geojson    shipwrecks: the national database (AUCHD, via IMAS Seamap), the WA Museum's
-                    and SA DEW's own records, merged and de-duplicated
+                    and SA DEW's own records, merged and de-duplicated; "k" is the record's AUCHD
+                    number and "w" its WA Museum number, for the link to its page
   sites.geojson     artificial reefs (Qld, Gold Coast) and Queensland Shark Control Program gear
   closures.geojson  fishing closures and management areas: GBRMPA special management areas and
                     no-anchoring areas, Queensland Fish Habitat Areas, WA DPIRD fishing orders
@@ -205,6 +206,15 @@ def same_wreck(state, national):
     return years_agree(state.get("y"), national.get("y")) and d <= MATCH_KM.get(national["a"], 8.0)
 
 
+def record_id(v):
+    """A record's number in its database (for the link to its page), or None."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 def auchd_records(features):
     out = []
     for f in features:
@@ -217,7 +227,7 @@ def auchd_records(features):
         prec = max(decimals(lon), decimals(lat))
         if prec == 0:
             continue  # whole degrees only: "Gulf of Carpentaria", far too rough to plot
-        out.append({"src": "A", "n": tidy_text(p.get("NAME"), 60), "y": year_of(p.get("Year")),
+        out.append({"src": "A", "k": record_id(p.get("ID")), "n": tidy_text(p.get("NAME"), 60), "y": year_of(p.get("Year")),
                     "t": sentence_case(p.get("Type")), "l": tidy_text(p.get("Location"), 60),
                     "a": "p%d" % min(prec, 3), "pos": (lon, lat), "state": p.get("State")})
     return out
@@ -232,7 +242,7 @@ def wa_records(features):
         lon, lat = g["coordinates"][:2]
         kind = p.get("type_of_si") or ""
         t = "Aircraft" if kind == "Aircraft" else sentence_case(p.get("rig")) or sentence_case(kind)
-        rec = {"src": "W", "n": tidy_text(p.get("name"), 60), "y": year_of(p.get("when_lost")), "t": t,
+        rec = {"src": "W", "w": record_id(p.get("unique_num")), "n": tidy_text(p.get("name"), 60), "y": year_of(p.get("when_lost")), "t": t,
                "l": tidy_text(p.get("where_lost"), 60), "a": wa_position(p.get("position_i")), "pos": (lon, lat)}
         lo, hi = p.get("min_depth") or 0, p.get("max_depth") or 0
         if hi and hi > 0:
@@ -286,6 +296,7 @@ def merge_wrecks(national, state_lists):
             s["y"] = s.get("y") or n.get("y")
             s["t"] = s.get("t") or n.get("t")
             s["l"] = s.get("l") or n.get("l")
+            s["k"] = n.get("k")
             s["also"] = "A"
         merged.append(s)
     # Second copies: a national record left over that is still the same wreck as a state record.
@@ -322,7 +333,7 @@ RANK = {"f": 0, "g": 0, "ae": 1, "ch": 1, "p3": 1, "chk": 2, "p2": 2, None: 2, "
 def wreck_features(records):
     feats = []
     for r in records:
-        props = {k: r[k] for k in ("n", "y", "t", "l", "a", "d0", "d1", "air", "also") if r.get(k) is not None}
+        props = {k: r[k] for k in ("n", "y", "t", "l", "a", "d0", "d1", "air", "also", "k", "w") if r.get(k) is not None}
         if r["src"] != "A":
             props["s"] = r["src"]  # the national database unless it says otherwise
         feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(r["pos"][0], 5), round(r["pos"][1], 5)]},
@@ -690,6 +701,7 @@ def write(name, feats):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", default="fishing_raw", help="download cache folder (outside the repo)")
+    ap.add_argument("--only-wrecks", action="store_true", help="rebuild wrecks.geojson only")
     args = ap.parse_args()
     os.makedirs(args.raw, exist_ok=True)
 
@@ -701,6 +713,8 @@ def main():
     print(f"wrecks: national {len(national)}, WA Museum {len(wa)}, SA {len(sa)} -> {len(wrecks)} "
           f"({sum(1 for r in wrecks if r.get('also'))} state records matched a national one)")
     write("wrecks.geojson", wreck_features(wrecks))
+    if args.only_wrecks:
+        return
 
     qld = arcgis(args.raw, "qld_ar.json", f"{QLD_PARKS}/4")
     gold_coast = fetch(args.raw, "gold_coast_reef.json", GOLD_COAST)["features"]
