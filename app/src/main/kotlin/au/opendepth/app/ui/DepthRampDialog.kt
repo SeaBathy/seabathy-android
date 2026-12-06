@@ -218,12 +218,20 @@ class DepthRampDialog(
             if (histogram != null) {
                 val share = histogram.fractionWithin(ramp.shallowMetres, ramp.deepMetres)
                 val percent = (share * 100).let { if (it > 0 && it < 1) "under 1" else "%.0f".format(java.util.Locale.US, it) }
-                coverage.text = when {
+                val shallowHidden = shallowWaterHidden(histogram, ramp.shallowMetres, ramp.deepMetres, ramp.showOutside)
+                val base = when {
                     ramp.showOutside -> "$percent% of this layer is in this range; the rest is shown in the end colours."
                     share < NEARLY_NONE -> "Only $percent% of this layer is in this range, so it will look almost empty. Depths outside are hidden."
                     else -> "Shows $percent% of this layer. Depths outside the range are hidden."
                 }
-                coverage.setTextColor(if (!ramp.showOutside && share < NEARLY_NONE) palette.destructive else palette.secondaryText)
+                coverage.text = if (shallowHidden) {
+                    "$base Some water shallower than ${formatDepth(maxOf(ramp.shallowMetres, ramp.deepMetres))} is hidden."
+                } else {
+                    base
+                }
+                coverage.setTextColor(
+                    if (!ramp.showOutside && (share < NEARLY_NONE || shallowHidden)) palette.destructive else palette.secondaryText
+                )
             }
 
             if (syncSliders) {
@@ -579,10 +587,28 @@ class DepthRampDialog(
             RangePreset("Fit to this layer's depths") { shallowest, deepest, histogram ->
                 au.opendepth.app.map.OverlayLayerController.fitRange(shallowest, deepest, histogram)
             },
-            RangePreset("Reef and shallows: -1 m to -15 m") { _, _, _ -> -1.0 to -15.0 },
+            RangePreset("Reef and shallows: 0 m to -15 m") { _, _, _ -> 0.0 to -15.0 },
             RangePreset("Inshore detail: -10 m to -30 m") { _, _, _ -> -10.0 to -30.0 },
             RangePreset("Coastal: -6 m to -100 m") { _, _, _ -> -6.0 to -100.0 },
             RangePreset("Offshore: -20 m to -500 m") { _, _, _ -> -20.0 to -500.0 }
         )
     }
+}
+
+/**
+ * True when the range hides water shallower than its shallow end: with
+ * "Outside the range" off, reef tops and shoals above the range are drawn
+ * see-through, which reads like deep water or no data.
+ */
+internal fun shallowWaterHidden(
+    histogram: au.opendepth.app.geotiff.DepthHistogram,
+    shallowMetres: Double,
+    deepMetres: Double,
+    showOutside: Boolean
+): Boolean {
+    if (showOutside || histogram.isEmpty) return false
+    val shallowEnd = maxOf(shallowMetres, deepMetres)
+    val surface = minOf(histogram.highest, 0.0)
+    if (shallowEnd >= surface) return false
+    return histogram.fractionWithin(shallowEnd, surface) > 0.0
 }

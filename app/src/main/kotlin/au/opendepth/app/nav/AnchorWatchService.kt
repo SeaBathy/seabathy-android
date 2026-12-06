@@ -39,7 +39,7 @@ class AnchorWatchService : Service() {
     private var listener: LocationListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNotifiedAt = 0L
-    private var lastAlarm: AnchorMonitor.Alarm? = null
+    private var lastAlarm: AnchorAlarm? = null
     private var lastSilenced = false
 
     private val handler = Handler(Looper.getMainLooper())
@@ -172,8 +172,10 @@ class AnchorWatchService : Service() {
         val anchor = AnchorMonitor.anchor(this)
         val status = AnchorMonitor.status
         val text = when {
-            AnchorMonitor.alarm == AnchorMonitor.Alarm.NO_GPS -> "No GPS — can't see the boat"
+            AnchorMonitor.alarm == AnchorAlarm.NO_GPS -> "No GPS — can't see the boat"
+            AnchorMonitor.alarm == AnchorAlarm.GPS_ROUGH -> "GPS too rough to watch the anchor"
             status == null -> "Waiting for GPS…"
+            !status.usable -> "GPS rough — boat about ${f.offset(status.distanceM)} from anchor, can't judge yet"
             else -> "Boat ${f.offset(status.distanceM)} from anchor · ${anchor?.let { f.offset(it.radiusM) } ?: "—"} circle"
         }
         return NotificationCompat.Builder(this, CHANNEL_WATCH)
@@ -187,11 +189,12 @@ class AnchorWatchService : Service() {
             .build()
     }
 
-    private fun alarmNotification(alarm: AnchorMonitor.Alarm): Notification {
+    private fun alarmNotification(alarm: AnchorAlarm): Notification {
         val f = format()
         val (title, text) = when (alarm) {
-            AnchorMonitor.Alarm.DRAGGING -> "Anchor dragging" to AnchorMonitor.draggingText(this, f)
-            AnchorMonitor.Alarm.NO_GPS -> "No GPS" to "SeaBathy lost GPS for over a minute, so it couldn't watch the anchor."
+            AnchorAlarm.DRAGGING -> "Anchor dragging" to AnchorMonitor.draggingText(this, f)
+            AnchorAlarm.NO_GPS -> "No GPS" to "SeaBathy lost GPS for over a minute, so it couldn't watch the anchor."
+            AnchorAlarm.GPS_ROUGH -> "GPS too rough" to "GPS has been too rough for over a minute for SeaBathy to watch the anchor."
         }
         val silence = PendingIntent.getService(
             this,

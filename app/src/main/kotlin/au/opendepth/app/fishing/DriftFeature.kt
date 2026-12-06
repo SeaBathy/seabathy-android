@@ -327,6 +327,14 @@ class DriftFeature(
                 "a rough estimate, as every boat drifts differently in the wind.",
             topPaddingDp = 0
         ))
+        // Too slow to plan from: say so, rather than a button that clears what's shown and plans nothing.
+        if (!(estimate.speedMs >= DriftPlan.MIN_SPEED_MS)) {
+            content.addView(panels.caption(
+                "The forecast drift at the mark is too slow to plan with (under 0.05 kn). Do a test drift on the spot instead.",
+                topPaddingDp = 2
+            ))
+            return
+        }
         content.addView(button("Plan from the forecast") {
             measurement = null
             drift = estimate

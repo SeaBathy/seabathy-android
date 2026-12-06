@@ -702,7 +702,9 @@ class WeatherEngine(
         }
         val result = area.takeIf { savedAny || upToDate }
         events.finished(result, problems.toList(), userAsked, note, upToDate && !keepForecast)
-        if (savedAny) {
+        // OpenFreeMap allows downloads the user starts, not ones the app makes by itself: automatic
+        // updates keep the built-in outline until the user asks (a picture then fetches it too).
+        if (savedAny && userAsked) {
             // The shore, for the cut: after everything else, and never holding it up.
             scope.launch {
                 val ok = withContext(io) { runCatching { net.coastline(b[0], b[1], b[2], b[3]) }.isSuccess }

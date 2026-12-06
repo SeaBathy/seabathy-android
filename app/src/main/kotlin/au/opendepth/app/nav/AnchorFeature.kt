@@ -55,6 +55,11 @@ class AnchorFeature(
 
     /** The app's own latest fix, for dropping the anchor at the boat. */
     private var lastFix: Location? = null
+    /** "Drop anchor at the boat" waiting for a good enough fix: the circle size, and the waiting dialog. */
+    private var pendingDropRadiusM: Double? = null
+    private var waiting: android.app.Dialog? = null
+    /** Notifications are asked for once location is allowed (Android drops a second request while the first shows). */
+    private var askNotificationsOnFix = false
     private var alert: android.app.Dialog? = null
     private var panel: android.app.Dialog? = null
     private val listener = AnchorMonitor.Listener { refresh() }
@@ -103,12 +108,59 @@ class AnchorFeature(
     fun release() {
         onPause()
         dismissAlert()
+        pendingDropRadiusM = null
+        val dialog = waiting
+        waiting = null
+        dialog?.takeIf { it.isShowing }?.dismiss()
     }
 
     fun onLocation(location: Location) {
         lastFix = location
+        pendingDropRadiusM?.let { radius ->
+            if (goodForAnchor(location, radius)) {
+                pendingDropRadiusM = null
+                val dialog = waiting
+                waiting = null
+                dialog?.takeIf { it.isShowing }?.dismiss()
+                setAnchor(Anchor(location.latitude, location.longitude, radius, System.currentTimeMillis()))
+            }
+        }
         // Location may only now be allowed (anchored at the centre dot before GPS was on).
+        if (askNotificationsOnFix && isWatching) {
+            askNotificationsOnFix = false
+            callbacks.requestNotifications()
+        }
         monitor.ensureService(activity)
+    }
+
+    /** Recent and accurate enough to put the anchor at. */
+    private fun goodForAnchor(fix: Location, radiusM: Double): Boolean =
+        AnchorWatch.usableForAnchor(monitor.fixAgeMs(fix), if (fix.hasAccuracy()) fix.accuracy else null, radiusM)
+
+    /** No good fix yet: GPS on, and the anchor goes in at the first fix good enough. */
+    private fun waitForFix(radiusM: Double) {
+        callbacks.startGps()
+        val f = format()
+        val previous = waiting
+        pendingDropRadiusM = radiusM
+        val dialog = panels.confirm(
+            "Waiting for GPS",
+            "The anchor goes in at the boat once GPS is within ${f.offset(AnchorWatch.dropAccuracyM(radiusM))}.",
+            confirmLabel = "Use it anyway",
+            destructive = false
+        ) {
+            val fix = lastFix?.takeIf { monitor.fixAgeMs(it) in 0..AnchorWatch.DROP_MAX_AGE_MS }
+            if (fix == null) callbacks.toast("No GPS fix yet — try again in a moment")
+            else setAnchor(Anchor(fix.latitude, fix.longitude, radiusM, System.currentTimeMillis()))
+        }
+        dialog.setOnDismissListener {
+            if (waiting === dialog) {
+                waiting = null
+                pendingDropRadiusM = null
+            }
+        }
+        waiting = dialog
+        previous?.takeIf { it.isShowing }?.dismiss()
     }
 
     fun refreshMap() {
@@ -127,13 +179,15 @@ class AnchorFeature(
         val f = format()
         if (w == null) {
             body.addView(panels.caption(
-                "Sounds an alarm if the boat swings outside the circle or GPS stops. Keeps watching with the screen off or another app open.",
+                "Sounds an alarm if the boat swings outside the circle, or GPS stops or stays too rough. Keeps watching with the screen off or another app open. " +
+                    "An aid only: it can't sound if the phone is off or flat, or if a battery saver stops SeaBathy. Keep an anchor watch.",
                 topPaddingDp = 0
             ))
         } else {
             val s = monitor.status
             val line = when {
-                monitor.alarm == AnchorMonitor.Alarm.NO_GPS -> "No GPS for over a minute"
+                monitor.alarm == AnchorAlarm.NO_GPS -> "No GPS for over a minute"
+                monitor.alarm == AnchorAlarm.GPS_ROUGH -> "GPS too rough for over a minute"
                 s == null -> "Waiting for GPS…"
                 s.gpsPoor -> "GPS is rough right now (${f.offset(s.distanceM)} from anchor)"
                 else -> "Boat ${f.offset(s.distanceM)} from anchor · furthest ${f.offset(w.maxDistanceM)}"
@@ -163,14 +217,11 @@ class AnchorFeature(
 
         val buttons = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         buttons.addView(button(if (w == null) "Drop anchor at the boat" else "Move anchor to the boat", primary = w == null) {
-            val fix = lastFix
-            if (fix == null) {
-                callbacks.startGps()
-                callbacks.toast("Waiting for GPS — try again in a moment")
-                return@button
-            }
-            setAnchor(Anchor(fix.latitude, fix.longitude, radius, System.currentTimeMillis()))
+            // Only a fresh, accurate fix: a cached or phone-mast position can be far from the boat.
+            val fix = lastFix?.takeIf { goodForAnchor(it, radius) }
             panel?.dismiss()
+            if (fix == null) waitForFix(radius)
+            else setAnchor(Anchor(fix.latitude, fix.longitude, radius, System.currentTimeMillis()))
         })
         buttons.addView(button("Use the centre dot") {
             val (lat, lng) = callbacks.mapCentre() ?: return@button
@@ -199,12 +250,17 @@ class AnchorFeature(
         val wasWatching = isWatching
         if (anchor != null) {
             callbacks.startGps()
-            callbacks.requestNotifications()
+            // Without location allowed, startGps() has just asked for it, and Android cancels a
+            // second permission request while that one shows: ask for notifications at the first fix.
+            val located = androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            askNotificationsOnFix = !located
+            if (located) callbacks.requestNotifications()
         }
         monitor.set(activity, anchor, keepStats)
         if (anchor != null && !wasWatching) {
             callbacks.toast("Anchor alarm on — ${format().offset(anchor.radiusM)} circle")
-            offerFullScreenSetting()
+            offerFullScreenSetting { offerBatterySetting() }
         }
         if (anchor == null) callbacks.toast("Anchor alarm off")
         refreshMap()
@@ -214,13 +270,19 @@ class AnchorFeature(
     /**
      * Android 14 and later let an app open over the lock screen only when the person allows
      * "full-screen notifications" for it. Without that the alarm still sounds and shows as a
-     * notification; this offers the setting so it can also wake the screen.
+     * notification; this offers the setting so it can also wake the screen. [then] runs once
+     * this is done with (straight away when there is nothing to offer), so the next offer
+     * doesn't open on top of this one.
      */
-    private fun offerFullScreenSetting() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val manager = activity.getSystemService(android.app.NotificationManager::class.java) ?: return
-        if (manager.canUseFullScreenIntent()) return
-        panels.confirm(
+    private fun offerFullScreenSetting(then: () -> Unit) {
+        val manager = activity.getSystemService(android.app.NotificationManager::class.java)
+        val blocked = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            manager != null && !manager.canUseFullScreenIntent()
+        if (!blocked) {
+            then()
+            return
+        }
+        val dialog = panels.confirm(
             "Let the alarm wake the screen?",
             "To show the anchor alarm over the lock screen, allow SeaBathy to use full-screen notifications. " +
                 "Without it the alarm still sounds and shows as a notification.",
@@ -233,6 +295,34 @@ class AnchorFeature(
             )
             runCatching { activity.startActivity(intent) }
                 .onFailure { callbacks.toast("Open Android Settings → Apps → SeaBathy → Full-screen notifications") }
+        }
+        dialog.setOnDismissListener { then() }
+    }
+
+    /**
+     * Some phones' battery savers stop apps overnight, and then the alarm can't sound. When
+     * SeaBathy isn't exempt, this opens SeaBathy's own App info page, where the battery setting
+     * is (not Android's optimisation list, which opens filtered so SeaBathy isn't in it; asking
+     * for the exemption directly needs a permission Google Play restricts).
+     */
+    private fun offerBatterySetting() {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val power = activity.getSystemService(android.os.PowerManager::class.java) ?: return
+        if (power.isIgnoringBatteryOptimizations(activity.packageName)) return
+        panels.confirm(
+            "Keep the alarm running overnight?",
+            "Some phones' battery savers stop apps overnight, and then the anchor alarm can't sound. " +
+                "In SeaBathy's app settings, tap Battery (or App battery usage) and choose Unrestricted. " +
+                "On older phones: Battery optimisation → All apps → SeaBathy → Don't optimise.",
+            confirmLabel = "Open app settings",
+            destructive = false
+        ) {
+            val intent = Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", activity.packageName, null)
+            )
+            runCatching { activity.startActivity(intent) }
+                .onFailure { callbacks.toast("Open Android Settings → Apps → SeaBathy → Battery → Unrestricted") }
         }
     }
 
@@ -254,7 +344,8 @@ class AnchorFeature(
         val s = monitor.status
         val f = format()
         chipText.text = when {
-            alarm == AnchorMonitor.Alarm.NO_GPS -> "Anchor · no GPS"
+            alarm == AnchorAlarm.NO_GPS -> "Anchor · no GPS"
+            alarm == AnchorAlarm.GPS_ROUGH -> "Anchor · GPS too rough"
             s == null -> "Anchor · waiting for GPS"
             s.gpsPoor -> "Anchor · GPS rough"
             else -> "Anchor ${f.offset(s.distanceM)} / ${f.offset(w.anchor.radiusM)}"
@@ -264,13 +355,15 @@ class AnchorFeature(
         chip.visibility = View.VISIBLE
     }
 
-    private fun showAlert(alarm: AnchorMonitor.Alarm) {
+    private fun showAlert(alarm: AnchorAlarm) {
         if (alert?.isShowing == true) return
         val f = format()
         val (title, message) = when (alarm) {
-            AnchorMonitor.Alarm.DRAGGING -> "Anchor dragging" to monitor.draggingText(activity, f)
-            AnchorMonitor.Alarm.NO_GPS -> "No GPS" to
+            AnchorAlarm.DRAGGING -> "Anchor dragging" to monitor.draggingText(activity, f)
+            AnchorAlarm.NO_GPS -> "No GPS" to
                 "SeaBathy lost GPS for over a minute, so it couldn't watch the anchor. Check GPS is on."
+            AnchorAlarm.GPS_ROUGH -> "GPS too rough" to
+                "GPS has been too rough for over a minute for SeaBathy to watch the anchor. Move the phone where it can see more sky."
         }
         alert = panels.confirm(title, message, confirmLabel = "Silence") { monitor.silence() }
     }

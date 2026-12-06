@@ -40,12 +40,15 @@ object PredictorEncodedGeoTiff {
         pixelSizeX: Double,
         pixelSizeY: Double,
         rowsPerStrip: Int = height,
+        /** The RowsPerStrip value written to the tag, when it should differ (TIFF's "whole image" 2^32-1 is -1 here). */
+        rowsPerStripTag: Int? = null,
         sample: (column: Int, row: Int) -> Float
     ): File = write(
         file = file,
         width = width,
         height = height,
         rowsPerStrip = rowsPerStrip,
+        rowsPerStripTag = rowsPerStripTag,
         bitsPerSample = 32,
         sampleFormat = SAMPLE_FORMAT_FLOAT,
         predictor = PREDICTOR_FLOATING_POINT,
@@ -106,6 +109,7 @@ object PredictorEncodedGeoTiff {
         originY: Double,
         pixelSizeX: Double,
         pixelSizeY: Double,
+        rowsPerStripTag: Int? = null,
         rowBytes: (row: Int) -> ByteArray
     ): File {
         val bytesPerSample = bitsPerSample / 8
@@ -131,7 +135,7 @@ object PredictorEncodedGeoTiff {
             file = file,
             width = width,
             height = height,
-            rowsPerStrip = rowsPerStrip,
+            rowsPerStrip = rowsPerStripTag ?: rowsPerStrip,
             bitsPerSample = bitsPerSample,
             sampleFormat = sampleFormat,
             predictor = predictor,

@@ -89,11 +89,17 @@ object GdalSupport {
         }
         DiagnosticLog.log(TAG, "proj asset dir found: names=${names.joinToString()}")
 
+        // Copied by another version of the app: PROJ refuses a proj.db made
+        // for another PROJ, so every asset is copied again once.
+        val stampFile = File(projDir, PROJ_STAMP_FILE)
+        val current = runCatching { stampFile.takeIf { it.isFile }?.readText()?.trim() }.getOrNull() == PROJ_DB_STAMP
+        if (!current) DiagnosticLog.log(TAG, "proj assets stamp missing or old: copying them again")
+
         var copied = 0
         var alreadyPresent = 0
         for (name in names) {
             val destination = File(projDir, name)
-            if (destination.exists() && destination.length() > 0L) {
+            if (current && destination.exists() && destination.length() > 0L) {
                 alreadyPresent++
                 continue
             }
@@ -114,6 +120,11 @@ object GdalSupport {
                     "sizeBytes=${destination.length()}"
             )
         }
+        // Only once every copy succeeded (a failure above throws first).
+        if (!current) {
+            runCatching { stampFile.writeText(PROJ_DB_STAMP) }
+                .onFailure { DiagnosticLog.logError(TAG, "proj assets stamp write FAILED", it) }
+        }
         DiagnosticLog.log(TAG, "proj asset copy summary: copied=$copied alreadyPresent=$alreadyPresent")
         return copied
     }
@@ -121,6 +132,14 @@ object GdalSupport {
     private const val TAG = "GdalSupport"
     private const val PROJ_DIR_NAME = "proj"
     private const val PROJ_ASSET_DIR = "proj"
+
+    /**
+     * Names the bundled proj.db. Change it whenever `assets/proj/proj.db` or
+     * the GDAL aar changes, so phones updating from an older version copy
+     * the new one over their old copy.
+     */
+    private const val PROJ_DB_STAMP = "proj-9.2.1"
+    private const val PROJ_STAMP_FILE = "proj.stamp"
 
     /** About a twentieth of the phone's RAM, between 64 and 192 MB. */
     private fun blockCacheMb(context: Context): Int {

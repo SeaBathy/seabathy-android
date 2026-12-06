@@ -70,6 +70,16 @@ public final class Planner {
         public double capBytes;
         /** What changed after planning (a survey the warehouse didn't send, and the detail chosen again), for the user. */
         public final List<String> notes = new ArrayList<>();
+        /**
+         * A layer shrunk onto the output keeps the shallowest value under each pixel, whatever the
+         * resampling (as "auto" does): for the AusSeabed build, which enlarges with "cubic".
+         */
+        public boolean shoalest;
+        /**
+         * Layers (survey ids) whose cells far deeper than the layers under them are dropped before
+         * blending (Builder.falseDepth): AusSeabed's surveys and compilations.
+         */
+        public final java.util.Set<String> dropFalseDepths = new java.util.HashSet<>();
     }
 
     /** A bottom layer read through its own projection: GMRT under the overseas sources. */

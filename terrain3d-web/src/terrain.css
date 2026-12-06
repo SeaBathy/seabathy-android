@@ -146,7 +146,7 @@ label.inline { display: flex; align-items: center; gap: 6px; color: var(--muted)
   border-left: 3px solid var(--accent); color: var(--text); font-size: 12px; }
 .map-status.warn { border-left-color: #e0a526; }
 button.wide { width: 100%; margin: 6px 0 10px; }
-/* The chosen map's credit, as its provider asks, just above the options sheet. */
+/* The chosen map's credit, as its provider asks, just above the options sheet: wrapped in full, never cut short. */
 #map-credit { position: fixed; left: 8px; bottom: calc(var(--sheet-h, 0px) + 6px); max-width: calc(100% - 150px);
   padding: 3px 8px; border-radius: 6px; background: rgba(7, 17, 28, 0.75); color: #cbd5e1; font-size: 10px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.25; pointer-events: none; }

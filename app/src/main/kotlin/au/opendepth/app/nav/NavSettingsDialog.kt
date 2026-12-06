@@ -130,6 +130,7 @@ class NavSettingsDialog(
         val shallowAlarm = check(body, "Shallow water (draft + margin)", initial.shallowAlarm)
         val sound = check(body, "Sound", initial.alarmSound)
         val vibrate = check(body, "Vibrate", initial.alarmVibrate)
+        body.addView(panels.caption("Sound and Vibrate are for route alarms. The anchor alarm sounds and vibrates whatever these are set to.", topPaddingDp = 0))
         val screenOn = check(body, "Keep screen on while navigating", initial.keepScreenOn)
 
         // Display ---------------------------------------------------------------
@@ -138,7 +139,8 @@ class NavSettingsDialog(
         val night = check(body, "Night red filter", initial.nightFilter)
         body.addView(
             panels.caption(
-                "Alarms work while SeaBathy is open. Shallow checks use your surveys plus the tide.",
+                "Alarms work while SeaBathy is open. Shallow checks use your surveys plus the tide. " +
+                    "They can miss shallows the surveys don't show.",
                 topPaddingDp = 4
             )
         )

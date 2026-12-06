@@ -738,7 +738,7 @@
    "updated": "2023-12-18",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": "Differs from IMAS here by -3.5 m; IMAS may not be on sea level at this spot."
   },
@@ -5487,7 +5487,7 @@
    "updated": "2023-12-17",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -5566,7 +5566,7 @@
    "updated": "2023-12-14",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": true,
    "note": "Lowest-tide datum; the shift to sea level is an estimate."
   },
@@ -10785,7 +10785,7 @@
    "updated": "2023-11-15",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -18225,7 +18225,7 @@
    "updated": "2023-11-15",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -20112,7 +20112,7 @@
    "updated": "2024-03-27",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": "Differs from IMAS here by -4.2 m; IMAS may not be on sea level at this spot."
   },
@@ -20298,7 +20298,7 @@
    "updated": "2024-03-27",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": true,
    "note": "Lowest-tide datum; the shift to sea level is an estimate."
   },
@@ -20377,7 +20377,7 @@
    "updated": "2024-03-27",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -25802,7 +25802,7 @@
    "updated": "2023-11-17",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": "Differs from IMAS here by -1.0 m; IMAS may not be on sea level at this spot."
   },
@@ -26616,7 +26616,7 @@
    "updated": "2023-11-17",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -26716,7 +26716,7 @@
    "updated": "2023-11-17",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },
@@ -26953,7 +26953,7 @@
    "updated": "2023-11-15",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": "Differs from IMAS here by -5.8 m; IMAS may not be on sea level at this spot."
   },
@@ -38853,7 +38853,7 @@
    "updated": "2023-11-15",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": "Differs from IMAS here by +1.7 m; IMAS may not be on sea level at this spot."
   },
@@ -39868,7 +39868,7 @@
    "updated": "2023-11-15",
    "source": "AusSeabed (Geoscience Australia)",
    "licence": "CC BY 4.0",
-   "credit": "\u00a9 Commonwealth of Australia (Geoscience Australia). AusSeabed bathymetry data, CC BY 4.0.",
+   "credit": "\u00a9 Commonwealth of Australia (Australian Hydrographic Office). AusSeabed bathymetry data, CC BY 4.0.",
    "default_off": false,
    "note": ""
   },

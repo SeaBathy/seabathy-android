@@ -21,29 +21,20 @@ object AnchorMonitor {
         fun anchorChanged()
     }
 
-    /** Why the alarm is sounding, if it is. */
-    enum class Alarm { DRAGGING, NO_GPS }
-
     private val listeners = mutableSetOf<Listener>()
     private var loaded = false
     private var alarms: NavAlarms? = null
     private var siren: AnchorSiren? = null
+    /** Decides when the alarm sounds; this object only feeds it and makes the noise. */
+    private val logic = AnchorAlarmLogic(SystemClock.elapsedRealtime())
 
-    var watch: AnchorWatch? = null
-        private set
-    var status: AnchorStatus? = null
-        private set
-    var alarm: Alarm? = null
-        private set
-    /**
-     * Silenced for this alarm; it can sound again once the boat is back
-     * inside (or GPS is back). Until then the alarm keeps sounding, even if
-     * the boat swings back inside: dragging once is worth waking up for.
-     */
-    var silenced = false
-        private set
+    val watch: AnchorWatch? get() = logic.watch
+    val status: AnchorStatus? get() = logic.status
+    /** Why the alarm is sounding, if it is. */
+    val alarm: AnchorAlarm? get() = logic.alarm
+    /** Silenced for this alarm (see [AnchorAlarmLogic.silenced]). */
+    val silenced: Boolean get() = logic.silenced
     private var lastFix: Location? = null
-    private var lastFixAt = 0L
 
     private fun repository(context: Context) =
         AnchorRepository(context.applicationContext.getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE))
@@ -51,9 +42,13 @@ object AnchorMonitor {
     private fun load(context: Context) {
         if (loaded) return
         loaded = true
-        watch = repository(context).load()?.let { AnchorWatch(it) }
-        lastFixAt = SystemClock.elapsedRealtime()
+        logic.setWatch(repository(context).load()?.let { AnchorWatch(it) }, keepStats = false, nowMs = SystemClock.elapsedRealtime())
     }
+
+    /** How old [location] is, in milliseconds. */
+    fun fixAgeMs(location: Location): Long =
+        if (location.elapsedRealtimeNanos > 0L) (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+        else System.currentTimeMillis() - location.time
 
     fun isWatching(context: Context): Boolean {
         load(context)
@@ -86,19 +81,16 @@ object AnchorMonitor {
     fun set(context: Context, anchor: Anchor?, keepStats: Boolean = false) {
         load(context)
         repository(context).save(anchor)
-        val previous = watch
-        watch = anchor?.let { next ->
-            AnchorWatch(next).also { w -> if (keepStats && previous != null) w.carryOver(previous) }
-        }
-        if (anchor == null || !keepStats || previous == null) status = null
-        calm()
+        logic.setWatch(anchor?.let { AnchorWatch(it) }, keepStats, SystemClock.elapsedRealtime())
         if (anchor != null) {
-            lastFixAt = SystemClock.elapsedRealtime()
-            lastFix?.let { evaluate(context, it) }
+            // Only a fresh fix: an old one (from the last anchorage, say) would count against the new anchor.
+            lastFix?.takeIf { fixAgeMs(it) in 0..FRESH_FIX_MS }?.let { evaluate(it) }
             ensureService(context)
         } else {
+            lastFix = null
             context.stopService(Intent(context, AnchorWatchService::class.java))
         }
+        updateSound(context)
         notifyListeners()
     }
 
@@ -114,60 +106,51 @@ object AnchorMonitor {
     /** A GPS fix from the service. */
     fun onFix(context: Context, location: Location) {
         lastFix = location
-        lastFixAt = SystemClock.elapsedRealtime()
-        evaluate(context, location)
+        evaluate(location)
+        updateSound(context)
+        notifyListeners()
     }
 
     /**
-     * Run every few seconds: GPS silent for a minute is an alarm too, and
-     * a boat sitting outside the circle keeps sounding even if fixes stop changing.
+     * Run every few seconds: GPS silent (or too rough to judge by) for a minute is an alarm
+     * too, and an alarm not yet silenced keeps sounding even if fixes stop coming.
      */
     fun tick(context: Context) {
         if (!isWatching(context)) return
-        if (SystemClock.elapsedRealtime() - lastFixAt > GPS_QUIET_MS) {
-            raise(context, Alarm.NO_GPS)
-            notifyListeners()
-        } else {
-            lastFix?.let { evaluate(context, it) }
-        }
+        logic.tick(SystemClock.elapsedRealtime())
+        updateSound(context)
+        notifyListeners()
     }
 
     /** Stops the sound until the alarm clears and comes back. */
     fun silence() {
-        if (alarm == null) return
-        silenced = true
-        siren?.stop()
+        if (!logic.silence()) return
+        hush()
         notifyListeners()
     }
 
-    private fun evaluate(context: Context, location: Location) {
-        val w = watch ?: return
-        val s = w.update(location.latitude, location.longitude, if (location.hasAccuracy()) location.accuracy.toDouble() else null)
-        status = s
-        when {
-            s.dragging -> raise(context, Alarm.DRAGGING)
-            // Not acknowledged yet: keep ringing although the boat is back inside (or GPS is back).
-            alarm != null && !silenced -> raise(context, alarm!!)
-            !s.gpsPoor -> calm()
-            // A rough fix still proves GPS is alive.
-            alarm == Alarm.NO_GPS -> calm()
-        }
-        notifyListeners()
+    private fun evaluate(location: Location) {
+        logic.onFix(
+            location.latitude,
+            location.longitude,
+            if (location.hasAccuracy()) location.accuracy.toDouble() else null,
+            location.elapsedRealtimeNanos,
+            SystemClock.elapsedRealtime()
+        )
     }
 
-    private fun raise(context: Context, why: Alarm) {
-        if (alarm != why) {
-            alarm = why
-            silenced = false
-        }
-        if (silenced) {
-            siren?.stop()
+    /**
+     * Rings while an alarm is sounding and not silenced, otherwise stays quiet. It always
+     * sounds and vibrates: the route alarms' Sound and Vibrate boxes don't apply to it.
+     */
+    private fun updateSound(context: Context) {
+        if (!logic.ringing) {
+            hush()
             return
         }
-        val settings = NavSettingsRepository(context.applicationContext.getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE)).load()
         val ringer = siren ?: AnchorSiren(context).also { siren = it }
-        ringer.start(sound = settings.alarmSound, vibrate = settings.alarmVibrate)
-        if (settings.alarmSound && !ringer.isRinging) {
+        ringer.start(sound = true, vibrate = true)
+        if (!ringer.isRinging) {
             // No alarm tone on this phone: beep instead.
             val sounder = alarms ?: NavAlarms(context.applicationContext).also { alarms = it }
             sounder.soundOn = true
@@ -176,9 +159,7 @@ object AnchorMonitor {
         }
     }
 
-    private fun calm() {
-        alarm = null
-        silenced = false
+    private fun hush() {
         siren?.stop()
         alarms?.clear(NavAlarm.ANCHOR)
     }
@@ -203,5 +184,7 @@ object AnchorMonitor {
     private fun notifyListeners() = listeners.toList().forEach { it.anchorChanged() }
 
     private const val TAG = "AnchorMonitor"
-    const val GPS_QUIET_MS = 60_000L
+    const val GPS_QUIET_MS = AnchorAlarmLogic.GPS_QUIET_MS
+    /** A remembered fix this recent is checked against a newly set anchor. */
+    private const val FRESH_FIX_MS = 10_000L
 }

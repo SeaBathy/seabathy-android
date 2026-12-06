@@ -119,8 +119,15 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
             return notFound()
         }
 
-        val mimeType = if (mbtilesIsVector[request.layerId] == true) MIME_PBF else MIME_PNG
-        return newFixedLengthResponse(Response.Status.OK, mimeType, ByteArrayInputStream(blob), blob.size.toLong())
+        if (mbtilesIsVector[request.layerId] != true) {
+            return newFixedLengthResponse(Response.Status.OK, MIME_PNG, ByteArrayInputStream(blob), blob.size.toLong())
+        }
+        // Vector packs store tiles gzipped (the MBTiles spec), and MapLibre
+        // only unzips them in its own mbtiles:// reader, not over HTTP.
+        val tile = runCatching { unpackVectorTile(blob) }
+            .onFailure { error -> logTileError("mbtiles vector tile unzip FAILED", request, error) }
+            .getOrNull() ?: return notFound()
+        return newFixedLengthResponse(Response.Status.OK, MIME_PBF, ByteArrayInputStream(tile), tile.size.toLong())
     }
 
     private fun serveGdal(request: TileRequest): Response {
@@ -216,6 +223,36 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
             DiagnosticLog.log(TAG, "started: port=${server.listeningPort}")
             return server
         }
+    }
+}
+
+/** A vector tile bigger than this once unzipped is refused (a damaged or hostile pack). */
+internal const val MAX_VECTOR_TILE_BYTES = 32 * 1024 * 1024
+
+/**
+ * A stored vector tile as plain protobuf: gzip and zlib data (both allowed
+ * in MBTiles) are unzipped, anything else is passed through. Throws on
+ * damaged data or a tile over [MAX_VECTOR_TILE_BYTES]. A plain function, so
+ * it's unit tested without a server.
+ */
+internal fun unpackVectorTile(blob: ByteArray): ByteArray {
+    val b0 = if (blob.isNotEmpty()) blob[0].toInt() and 0xFF else -1
+    val b1 = if (blob.size > 1) blob[1].toInt() and 0xFF else -1
+    val stream: java.io.InputStream = when {
+        b0 == 0x1F && b1 == 0x8B -> java.util.zip.GZIPInputStream(ByteArrayInputStream(blob))
+        b0 == 0x78 && b1 >= 0 && (b0 * 256 + b1) % 31 == 0 -> java.util.zip.InflaterInputStream(ByteArrayInputStream(blob))
+        else -> return blob
+    }
+    return stream.use { input ->
+        val out = java.io.ByteArrayOutputStream((blob.size * 4).coerceIn(64, 1 shl 20))
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(chunk)
+            if (n < 0) break
+            out.write(chunk, 0, n)
+            if (out.size() > MAX_VECTOR_TILE_BYTES) throw java.io.IOException("vector tile too large once unzipped")
+        }
+        out.toByteArray()
     }
 }
 

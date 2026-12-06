@@ -158,10 +158,13 @@ class TrackFeature(
     }
 
     private fun stopRecording() {
-        val saved = TrackRecorder.stop(activity)
         callbacks.toast(
-            if (saved == null) "Track discarded — the boat didn't move"
-            else "Track saved: ${saved.name}, ${format().distance(saved.distanceM / METRES_PER_NM)}"
+            when (val result = TrackRecorder.stop(activity)) {
+                is TrackRecorder.StopResult.Saved ->
+                    "Track saved: ${result.summary.name}, ${format().distance(result.summary.distanceM / METRES_PER_NM)}"
+                TrackRecorder.StopResult.Empty -> "Track discarded — the boat didn't move"
+                TrackRecorder.StopResult.Failed -> "Couldn't save the track: the phone may be full. It is still recording; free some space and stop it again."
+            }
         )
         refreshChip()
         drawNow()

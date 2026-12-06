@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import au.opendepth.app.BuildConfig
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.nav.AnchorMonitor
 import au.opendepth.app.ui.PanelDialogs
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -102,25 +103,51 @@ class BackupFeature(
     }
 
     private fun restoreFrom(uri: Uri) {
-        val summary = runCatching {
-            activity.contentResolver.openInputStream(uri)?.use { AppBackup.stage(it, activity.filesDir) }
-        }.onFailure { DiagnosticLog.logError(TAG, "reading backup FAILED", it) }.getOrNull()
-        if (summary == null) {
-            toast("That isn't a SeaBathy backup")
-            return
-        }
+        // Off the main thread: a backup on a cloud drive is downloaded while it is read.
+        toast("Reading the backup…")
+        Thread {
+            val summary = runCatching {
+                activity.contentResolver.openInputStream(uri)?.use { AppBackup.stage(it, activity.filesDir) }
+            }.onFailure { DiagnosticLog.logError(TAG, "reading backup FAILED", it) }.getOrNull()
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) {
+                    AppBackup.discardStaged(activity.filesDir)
+                } else if (summary == null) {
+                    toast("That isn't a SeaBathy backup")
+                } else {
+                    confirmRestore(summary)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Asks before restoring. Only Restore makes the checked backup the one applied at the next
+     * start; Cancel, Back or the screen closing drop it, so a refused backup can never come back.
+     */
+    private fun confirmRestore(summary: AppBackup.Summary) {
         fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
         val what = count(summary.waypoints, "waypoint") + ", " + count(summary.routes, "route") +
             (if (summary.app == "android") ", " + count(summary.tracks, "track") + ", " + count(summary.photos, "photo") else "")
-        val message = if (summary.app == "desktop") {
+        val restored = if (summary.app == "desktop") {
             "A SeaBathy Desktop backup from ${day(summary.createdMillis)}: $what. They are added to the ones on this phone. The app restarts."
         } else {
             "From ${day(summary.createdMillis)}: $what, and settings. This replaces the waypoints, routes, tracks and settings on this phone. The app restarts."
         }
-        panels.confirm("Restore this backup?", message, confirmLabel = "Restore", destructive = summary.app != "desktop", onConfirm = {
-            dialog?.dismiss()
-            restart()
+        // The live anchor isn't in backups: a set anchor is kept through the restore.
+        val anchorSet = runCatching { AnchorMonitor.isWatching(activity) }.getOrDefault(false)
+        val message = if (anchorSet) "$restored The anchor alarm stays set." else restored
+        var confirmed = false
+        val confirm = panels.confirm("Restore this backup?", message, confirmLabel = "Restore", destructive = summary.app != "desktop", onConfirm = {
+            confirmed = true
+            if (AppBackup.commitStaged(activity.filesDir)) {
+                dialog?.dismiss()
+                restart()
+            } else {
+                toast("Couldn't restore the backup: pick it again")
+            }
         })
+        confirm.setOnDismissListener { if (!confirmed) AppBackup.discardStaged(activity.filesDir) }
     }
 
     /** Restarts the app; [AppBackup.applyPending] runs first thing at the next start. */

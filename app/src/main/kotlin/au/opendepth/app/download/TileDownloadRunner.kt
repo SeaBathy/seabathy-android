@@ -271,8 +271,11 @@ class TileDownloadRunner(
         val dir = downloadsDir
         if (!dir.mkdirs() && !dir.isDirectory) {
             throw IOException(
-                if (dir == sharedDownloadsDir()) {
+                if (dir == sharedDownloadsDir() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     "Couldn't create the SeaBathy/OfflineDownloads folder. Allow SeaBathy \"All files access\" " +
+                        "in Android Settings, then try again."
+                } else if (dir == sharedDownloadsDir()) {
+                    "Couldn't create the SeaBathy/OfflineDownloads folder. Allow SeaBathy the Storage permission " +
                         "in Android Settings, then try again."
                 } else {
                     "Couldn't create the folder for offline maps (${dir.path}). Check the phone's free space, then try again."
@@ -378,12 +381,26 @@ private fun offlineFolder(context: Context): OfflineFolder =
  * over from an earlier install while the access is off, and then creating a file in it fails.
  */
 private fun hasSharedStorageAccess(context: Context): Boolean = runCatching {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    }
+    sharedAccessFor(
+        sdk = Build.VERSION.SDK_INT,
+        isManager = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager(),
+        isLegacy = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Environment.isExternalStorageLegacy(),
+        writeGranted = context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    )
 }.getOrDefault(false)
+
+/**
+ * Whether shared storage outside the app's own folders can be written. From Android 11 that
+ * takes "All files access". On Android 10 the storage permission only counts in legacy storage
+ * mode, which this app (targeting a newer Android, without requestLegacyExternalStorage) never
+ * gets: a grant left from an older version still can't create the shared folder. Before that,
+ * the storage permission is enough.
+ */
+fun sharedAccessFor(sdk: Int, isManager: Boolean, isLegacy: Boolean, writeGranted: Boolean): Boolean = when {
+    sdk >= Build.VERSION_CODES.R -> isManager
+    sdk == Build.VERSION_CODES.Q -> isLegacy && writeGranted
+    else -> writeGranted
+}
 
 /** Whether this build's manifest asks for shared storage at all (only then can the user allow it). */
 @Suppress("DEPRECATION")

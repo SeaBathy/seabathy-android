@@ -84,6 +84,8 @@ class NavigationFeature(
          * depth layers take the shallow-water mark.
          */
         fun unitsChanged()
+        /** A credit shown on the map (e.g. the tide source) changed. */
+        fun creditsChanged() {}
     }
 
     private val navRepository = NavSettingsRepository(preferences)
@@ -101,6 +103,7 @@ class NavigationFeature(
         }
         override fun closePanels() = callbacks.closePanels()
         override fun toast(message: String) = callbacks.toast(message)
+        override fun creditsChanged() = callbacks.creditsChanged()
     })
 
     val anchor = AnchorFeature(activity, panels, mapHolder, settings = { settings }, callbacks = object : AnchorFeature.Callbacks {

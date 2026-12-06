@@ -1,6 +1,7 @@
 package au.opendepth.app.conditions
 
 import android.app.Dialog
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -276,6 +278,12 @@ class ConditionsFeature(
     private var maskCache: Pair<String, Bitmap?>? = null
     private var coastFetching = false
     private var coastTriedAt = 0L
+    /**
+     * The user has asked for sea conditions this run (a download, or the layer turned on): only
+     * then is the detailed coastline fetched for a picture. OpenFreeMap allows downloads the user
+     * starts, not ones the app makes by itself; meanwhile the built-in outline cuts the shore.
+     */
+    private var coastAsked = false
     private var lastPictureKey: String? = null
     /** What the drawing under way is of. */
     private var drawingKey: String? = null
@@ -290,6 +298,7 @@ class ConditionsFeature(
     private val ticker = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
+            if (released) return
             if (shown && live) redraw() else updateBox()
             engine.checkRun()
             engine.setSpot(spotTarget())
@@ -392,6 +401,14 @@ class ConditionsFeature(
         setTextColor(palette.secondaryText)
     }
     private val boxWarning = warningText()
+    /** Who the box's values come from, next to them (Open-Meteo asks for a link there). */
+    private val boxSource = TextView(activity).apply {
+        textSize = 10f
+        setTextColor(palette.secondaryText)
+        setPadding(0, activity.dp(2), 0, 0)
+        visibility = View.GONE
+        setOnClickListener { runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))) } }
+    }
     /** Green: the latest forecast. Amber: updating. Red: out of date (tap to update). */
     private val boxDot = View(activity).apply {
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(FRESH_COLOUR) }
@@ -440,6 +457,7 @@ class ConditionsFeature(
         })
         boxRows.forEach { addView(it.view) }
         addView(boxWarning)
+        addView(boxSource)
     }
 
     /** The box's size, for keeping the map's compass clear of it. */
@@ -677,6 +695,7 @@ class ConditionsFeature(
     private var startupDone = false
 
     fun onResume() {
+        if (released) return
         ticker.removeCallbacks(tick)
         ticker.postDelayed(tick, TICK_MS)
         if (shown) redraw() else updateBox()
@@ -712,7 +731,11 @@ class ConditionsFeature(
         if (shown) redraw()
     }
 
+    /** Set once the screen is gone, so nothing restarts the timer afterwards. */
+    private var released = false
+
     fun release() {
+        released = true
         work.close()
         downloads.close()
         ticker.removeCallbacks(tick)
@@ -775,6 +798,16 @@ class ConditionsFeature(
         }
     }
 
+    /** The values box's short credit for [a]'s forecast: the main service, or the backup when that was used. */
+    private fun boxSourceOf(a: ConditionsArea): String? {
+        val f = a.forecast ?: return null
+        val names = buildList {
+            if (!a.isBackup || f.has(ForecastField.GUST)) add("Open-Meteo.com (CC BY 4.0)")
+            if (a.isBackup) add("NOAA GFS, WaveWatch III (PacIOOS)") else if (a.windFromBackup) add("NOAA GFS (PacIOOS)")
+        }
+        return "Data: " + names.joinToString(", ")
+    }
+
     /** The credits for whatever is shown, for the attribution line. */
     fun credits(): List<String> {
         val a = area ?: return emptyList()
@@ -797,7 +830,8 @@ class ConditionsFeature(
 
     // Showing ----------------------------------------------------------------------
 
-    private fun setShown(value: Boolean) {
+    private fun setShown(value: Boolean, byUser: Boolean = true) {
+        if (value && byUser) coastAsked = true
         shown = value
         preferences.edit().putBoolean(KEY_SHOWN, value).apply()
         if (value) redraw() else clearMap()
@@ -1041,7 +1075,7 @@ class ConditionsFeature(
         val (saved, needed) = coastline.saved(region[0], region[1], region[2], region[3])
         val key = "${regionKey(region)}:${width}x$height:$saved"
         maskCache?.takeIf { it.first == key }?.let { return it.second }
-        if (!coastline.covers(a.south, a.west, a.north, a.east)) scope.launch { fetchCoastline(a) }
+        if (coastAsked && !coastline.covers(a.south, a.west, a.north, a.east)) scope.launch { fetchCoastline(a) }
         val started = System.nanoTime()
         val mask = runCatching { coastline.maskBitmap(region[0], region[1], region[2], region[3], width, height) }
             .onFailure { DiagnosticLog.logError(TAG, "coastline mask FAILED", it) }.getOrNull()
@@ -1458,10 +1492,14 @@ class ConditionsFeature(
             }
             boxRows.forEach { it.view.visibility = View.GONE }
             boxWarning.visibility = View.GONE
+            boxSource.visibility = View.GONE
             showFreshness(null)
             return
         }
         val a = reading.area
+        val source = boxSourceOf(a)
+        boxSource.text = source
+        boxSource.visibility = if (source == null) View.GONE else View.VISIBLE
         val lat = reading.lat
         val lng = reading.lng
         val wanted: Set<String>?
@@ -1601,7 +1639,7 @@ class ConditionsFeature(
             }
             area = saved
             areaId = saved.id
-            setShown(true)
+            setShown(true, byUser = false)
         }
         val current = area
         // The map shows it when it's what's on the map, or the spot's and nothing else is shown.
@@ -1627,6 +1665,7 @@ class ConditionsFeature(
             return
         }
         if (userAsked) {
+            coastAsked = true
             val where = if (result.id == SPOT_ID) SPOT_NAME else result.name
             val saved = when {
                 // Nothing newer was out: no download was spent on the same forecast.
@@ -2176,7 +2215,7 @@ class ConditionsFeature(
                             place.name + "\n" + if (good.isEmpty()) "Nothing inside your limits in the next ${found.first.daysAhead} days"
                             else good.joinToString("\n") { ConditionsAlerts.line(it, u) }
                         }
-                        panels.confirm("Good days coming up", text + "\n\nThe worst of the forecast across each place. Check it before you go.",
+                        panels.confirm("Good days coming up", text + "\n\nThe worst of the forecast across each place. Check it before you go.\n" + ConditionsAlerts.FORECAST_CREDIT,
                             confirmLabel = "OK", destructive = false) {}
                     }
                 }

@@ -181,7 +181,7 @@ class TideStore(context: Context) {
     )
     private val saved = mutableMapOf<String, Saved>()
 
-    /** The lowest tide (LAT) worked out for a place, metres from mean sea level. */
+    /** The lowest tide (LAT) worked out for a place, metres from mean sea level, and where (its forecast's spot). */
     private class Lowest(val metres: Double, val requestLat: Double, val requestLng: Double)
     private val lowest = mutableMapOf<String, Lowest>()
 
@@ -247,9 +247,12 @@ class TideStore(context: Context) {
                 )
             }
         }?.let {
+            // Only a lowest tide worked out near these tides' spot: after "follow me" moves on, the
+            // last place's stays out until this one's is worked out (chart datum unknown meanwhile).
+            val low = lowest[key]?.takeIf { l -> lowestTideHolds(it.requestLat, it.requestLng, l.requestLat, l.requestLng) }
             TideForecast(
                 it.requestLat, it.requestLng, it.modelLat, it.modelLng, it.fetchedMillis, it.curve, it.savedUntilMillis,
-                storedBytes(key), lowest[key]?.metres
+                storedBytes(key), low?.metres
             )
         }
         if (result == null) merged.remove(key) else merged[key] = now to result
@@ -297,7 +300,7 @@ class TideStore(context: Context) {
      * Takes a few seconds; the saved file is a few KB whatever the period.
      */
     suspend fun saveOffline(key: String, lat: Double, lng: Double, period: SavePeriod): TideForecast = withContext(Dispatchers.IO) {
-        val (harmonics, root) = fitYear(lat, lng)
+        val (harmonics, root) = fitYear(lat, lng, userAsked = true)
         val low = lowestFrom(key, harmonics, lat, lng)
         val now = System.currentTimeMillis()
         val until = period.endFrom(java.time.ZonedDateTime.now()).toInstant().toEpochMilli()
@@ -317,20 +320,30 @@ class TideStore(context: Context) {
         forecast(key)!!
     }
 
+    /**
+     * Where the place's lowest tide is worked out: the spot its downloaded forecast is for, so
+     * the two always match ([forecast] attaches it only then); [lat]/[lng] until there is one.
+     */
+    private fun lowestSpot(key: String, lat: Double, lng: Double): Pair<Double, Double> =
+        forecasts[key]?.let { it.requestLat to it.requestLng } ?: (lat to lng)
+
     /** True when the place's lowest tide (chart datum) isn't known yet, or was worked out somewhere else. */
     fun needsLowest(key: String, lat: Double, lng: Double): Boolean {
         val l = lowest[key] ?: return true
-        return NavGeo.distanceM(lat, lng, l.requestLat, l.requestLng) > REFRESH_DISTANCE_M
+        val (sLat, sLng) = lowestSpot(key, lat, lng)
+        return !lowestTideHolds(sLat, sLng, l.requestLat, l.requestLng)
     }
 
     /**
      * Works out the lowest tide (LAT) for a place, so heights can be shown
      * above chart datum like a tide table: from its saved tides if it has
      * them, otherwise from a year of the model downloaded for it (once).
+     * Automatic, so it stops short of the forecast service's limits.
      */
     suspend fun findLowest(key: String, lat: Double, lng: Double): Double {
-        val s = saved[key]?.takeIf { it.harmonics.nodal && NavGeo.distanceM(lat, lng, it.requestLat, it.requestLng) <= REFRESH_DISTANCE_M }
-        val entry = withContext(Dispatchers.IO) { lowestFrom(key, s?.harmonics ?: fitYear(lat, lng).first, lat, lng) }
+        val (sLat, sLng) = lowestSpot(key, lat, lng)
+        val s = saved[key]?.takeIf { it.harmonics.nodal && lowestTideHolds(sLat, sLng, it.requestLat, it.requestLng) }
+        val entry = withContext(Dispatchers.IO) { lowestFrom(key, s?.harmonics ?: fitYear(sLat, sLng, userAsked = false).first, sLat, sLng) }
         lowest[key] = entry
         merged.remove(key)
         return entry.metres
@@ -348,9 +361,10 @@ class TideStore(context: Context) {
     }
 
     /** Downloads the past year of modelled tides here and fits the harmonics to it. */
-    private fun fitYear(lat: Double, lng: Double): Pair<TideHarmonics, com.google.gson.JsonObject> {
+    private fun fitYear(lat: Double, lng: Double, userAsked: Boolean): Pair<TideHarmonics, com.google.gson.JsonObject> {
         val end = java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(2)
         val start = end.minusDays(365)
+        val calls = openMeteoCalls(1, java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1)
         val root = atSea(lat, lng) { sLat, sLng ->
             val url = String.format(
                 Locale.US,
@@ -358,7 +372,7 @@ class TideStore(context: Context) {
                     "&hourly=sea_level_height_msl&timeformat=unixtime&cell_selection=sea&start_date=%s&end_date=%s",
                 sLat, sLng, start, end
             )
-            JsonParser.parseString(get(url, "Tide service")).asJsonObject.also { parseHourly(it) }
+            JsonParser.parseString(get(url, "Tide service", calls, userAsked)).asJsonObject.also { parseHourly(it) }
         }
         val year = parseHourly(root)
         if (year.first.size < 24 * 60) throw IOException("Not enough tide history here to save tides offline.")
@@ -381,21 +395,13 @@ class TideStore(context: Context) {
         ?: runCatching { JsonParser.parseString(savedFile(key).readText()).asJsonObject.get("until").asLong }.getOrNull()
 
     /**
-     * The nearest town or suburb to a spot (OpenStreetMap Nominatim, free), to
-     * suggest a name. Null offshore or without a connection.
+     * The nearest town, bay, reef, island or point to a spot, from the built-in list
+     * ([PlaceNames], GeoNames), to suggest a name. Offline; null far from any named place.
      */
     suspend fun nearbyName(lat: Double, lng: Double): String? = withContext(Dispatchers.IO) {
-        val url = String.format(Locale.US, "https://nominatim.openstreetmap.org/reverse?lat=%.4f&lon=%.4f&format=json&zoom=14", lat, lng)
-        val body = client.newCall(
-            Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android tide places)").build()
-        ).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return@withContext null
-        val root = JsonParser.parseString(body).asJsonObject
-        // A country or state means the spot is out at sea: no useful name.
-        if (root.get("addresstype")?.asString in setOf("country", "state", "region")) return@withContext null
-        val address = root.getAsJsonObject("address")
-        listOf("suburb", "town", "village", "city_district", "city", "hamlet", "locality", "bay", "island")
-            .firstNotNullOfOrNull { address?.get(it)?.asString }
-            ?: root.get("name")?.asString?.takeIf { it.isNotBlank() }
+        runCatching { PlaceNames.nearest(assets.open(PlaceNames.ASSET), lat, lng) }
+            .onFailure { DiagnosticLog.logError(TAG, "place name list unreadable", it) }
+            .getOrNull()
     }
 
     /** True when the forecast is missing, far from [lat]/[lng], old, or runs out within a day. */
@@ -417,7 +423,7 @@ class TideStore(context: Context) {
                 sLat,
                 sLng
             )
-            get(url, "Tide service").also { parseHourly(JsonParser.parseString(it).asJsonObject) }
+            get(url, "Tide service", openMeteoCalls(1, 1L + 16)).also { parseHourly(JsonParser.parseString(it).asJsonObject) }
         }
         // Kept against where the user is (not the sea point), so moving on re-checks from there.
         val json = JsonParser.parseString(body).asJsonObject.apply {
@@ -532,13 +538,26 @@ class TideStore(context: Context) {
         }
     }
 
-    private fun get(url: String, what: String): String =
+    /**
+     * One request. To the sea forecast's service it is counted with that service's [calls] (a
+     * call a point, per two weeks of data: [openMeteoCalls]), so its downloads are paced by what
+     * the app as a whole has asked. With [userAsked] given, it is first checked to fit in what is
+     * left of the hour and the day (less for an automatic one), as the forecast's downloads are.
+     */
+    private fun get(url: String, what: String, calls: Int = 1, userAsked: Boolean? = null): String =
         try {
-            // The tides come from the sea forecast's service: counted with its calls (a call a
-            // point), so its downloads are paced by what the app as a whole has asked.
             val budget = au.opendepth.app.conditions.CallBudget
             val seaService = "//marine-api." in url
-            if (seaService) budget.shared.count(url.substringAfter("latitude=", "").substringBefore('&').count { it == ',' } + 1, budget.MARINE)
+            if (seaService) {
+                if (userAsked != null) {
+                    try {
+                        budget.shared.check(calls, userAsked, budget.MARINE)
+                    } catch (limit: au.opendepth.app.conditions.LimitReachedException) {
+                        throw IOException("Tides not downloaded: ${limit.message}. Try again later; tides already saved keep working.")
+                    }
+                }
+                budget.shared.count(calls, budget.MARINE)
+            }
             client.newCall(
                 Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android tides)").build()
             ).execute().use { response ->
@@ -594,7 +613,7 @@ class TideStore(context: Context) {
                 points.joinToString(",") { String.format(Locale.US, "%.4f", it.first) } +
                 "&longitude=" + points.joinToString(",") { String.format(Locale.US, "%.4f", it.second) } +
                 "&hourly=sea_level_height_msl&forecast_days=1&timeformat=unixtime&cell_selection=sea"
-            val reply = JsonParser.parseString(get(url, "Tide service"))
+            val reply = JsonParser.parseString(get(url, "Tide service", openMeteoCalls(points.size, 1)))
             val results = if (reply.isJsonArray) reply.asJsonArray.map { it.asJsonObject } else listOf(reply.asJsonObject)
             val best = results.mapNotNull { r ->
                 val heights = r.getAsJsonObject("hourly")?.getAsJsonArray("sea_level_height_msl") ?: return@mapNotNull null
@@ -747,16 +766,42 @@ fun TideForecast.holdsAt(lat: Double, lng: Double, stationThere: MsqStation?): B
     return stationThere?.id == own.id
 }
 
+/** How far a lowest tide (chart datum) is used from where it was worked out: beyond this it is another place's. */
+const val LOWEST_TIDE_REACH_M = 15_000.0
+
+/** True when a lowest tide worked out at [lowLat]/[lowLng] is the one for tides at [lat]/[lng]. */
+fun lowestTideHolds(lat: Double, lng: Double, lowLat: Double, lowLng: Double): Boolean =
+    NavGeo.distanceM(lat, lng, lowLat, lowLng) <= LOWEST_TIDE_REACH_M
+
+/**
+ * What the forecast service counts a request as: a call a point, per two weeks of data (more
+ * is counted in part calls; rounded up here). A year of tides at one point is 27, not 1.
+ */
+fun openMeteoCalls(points: Int, days: Long): Int = points * ((days + 13) / 14).toInt().coerceAtLeast(1)
+
+/**
+ * True when a typed (manual) tide is added to depths at [lat]/[lng]. A tide table's height is
+ * above chart datum, so a mean-sea-level survey needs chart datum for here: typed in, or worked
+ * out for tides within [TIDE_REACH_M]. Otherwise nothing is added, rather than the whole
+ * tide-table height, which would read metres more water than there is.
+ */
+fun TideSettings.manualTideAppliesAt(forecast: TideForecast?, lat: Double, lng: Double): Boolean = when {
+    datum == TideDatum.CHART_DATUM || !chartDatumAuto -> true
+    forecast == null || chartDatumBelowMsl(forecast) == null -> false
+    else -> forecast.addsTideAt(lat, lng)
+}
+
 /**
  * The tide to add to survey depths at [timeMillis]: its height above the
  * survey's datum. Null when off or unknown — and, for a chart-datum survey,
  * until chart datum is known here, so depths stay as charted (the least
- * water there normally is) rather than being guessed.
+ * water there normally is) rather than being guessed. A manual (tide-table)
+ * height on a mean-sea-level survey is null too until chart datum is known.
  */
 fun TideSettings.heightAboveDatum(forecast: TideForecast?, timeMillis: Long): Double? = when (mode) {
     TideMode.OFF -> null
-    // A tide table's height is above chart datum.
-    TideMode.MANUAL -> if (datum == TideDatum.CHART_DATUM) manualHeightM else manualHeightM - (chartDatumBelowMsl(forecast) ?: 0.0)
+    // A tide table's height is above chart datum; never added whole to mean-sea-level depths.
+    TideMode.MANUAL -> if (datum == TideDatum.CHART_DATUM) manualHeightM else chartDatumBelowMsl(forecast)?.let { manualHeightM - it }
     TideMode.MODEL -> forecast?.curve?.heightAt(timeMillis)?.let { msl ->
         if (datum == TideDatum.MEAN_SEA_LEVEL) msl else chartDatumBelowMsl(forecast)?.let { msl + it }
     }

@@ -79,6 +79,7 @@ class OfflineTileDownloadService : Service() {
         )
 
         isRunning = true
+        stoppedByTimeout = false
         downloadJob = serviceScope.launch {
             runCatching {
                 runner.download(
@@ -120,7 +121,9 @@ class OfflineTileDownloadService : Service() {
             }.onFailure { error ->
                 if (error is CancellationException) {
                     DiagnosticLog.log(TAG, "download job cancelled: ${error.message}")
-                    notify(buildSimpleNotification("Download cancelled", source.name))
+                    // The only final notice: posted from onTimeout, the bare "cancelled"
+                    // that follows once the download stops would hide why.
+                    notify(if (stoppedByTimeout) timeLimitNotification() else buildSimpleNotification("Download cancelled", source.name))
                 } else {
                     DiagnosticLog.logError(TAG, "service download failed", error)
                     notify(
@@ -160,17 +163,26 @@ class OfflineTileDownloadService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         DiagnosticLog.log(TAG, "download reached Android's foreground-service time limit; stopping")
+        if (downloadJob?.isActive == true) {
+            // The job says so itself once it has stopped (see its cancel branch).
+            stoppedByTimeout = true
+        } else {
+            notify(timeLimitNotification())
+        }
         downloadJob?.cancel()
         runner.cancelInFlight()
-        notify(
-            buildSimpleNotification(
-                "Download stopped",
-                "Android's daily time limit for background downloads was reached. Start it again later to carry on."
-            )
-        )
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         stopSelf(startId)
     }
+
+    /** Set by [onTimeout]: the download was stopped by Android's time limit, not by the user. */
+    @Volatile
+    private var stoppedByTimeout = false
+
+    private fun timeLimitNotification(): Notification = buildSimpleNotification(
+        "Download stopped",
+        "Android's daily time limit for background downloads was reached. Start it again later to carry on."
+    )
 
     private fun notify(notification: Notification) {
         runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }

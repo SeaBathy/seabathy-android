@@ -95,6 +95,45 @@ class NavigationEngineTest {
     }
 
     @Test
+    fun `previous point just passed is reached again only on the way back`() {
+        val engine = NavigationEngine(route, settings)
+        engine.update(fix(0.0, 0.0))
+        val passed = fix(0.1005, 0.00135)
+        assertEquals("Turn", engine.update(passed).arrivedLabel)
+        assertEquals(2, engine.targetIndex)
+        // Back to Turn: not announced again straight away, and no bounce on to End.
+        engine.previous(passed)
+        val same = engine.update(passed)
+        assertNull(same.arrivedLabel)
+        assertEquals(1, same.targetIndex)
+        val further = engine.update(fix(0.1006, 0.0015))
+        assertNull(further.arrivedLabel)
+        assertEquals(1, further.targetIndex)
+        // Into Turn's circle: announced, and on to End.
+        val back = engine.update(fix(0.1, 0.0002))
+        assertEquals("Turn", back.arrivedLabel)
+        assertEquals(2, back.targetIndex)
+    }
+
+    @Test
+    fun `previous point from inside its circle counts after leaving and coming back`() {
+        val engine = NavigationEngine(route, settings)
+        engine.update(fix(0.0, 0.0))
+        val inside = fix(0.0999, 0.0)
+        assertEquals("Turn", engine.update(inside).arrivedLabel)
+        engine.previous(inside)
+        assertNull(engine.update(fix(0.0999, 0.0001)).arrivedLabel)
+        assertEquals(1, engine.targetIndex)
+        // ~110 m south of Turn: out of its circle.
+        val away = engine.update(fix(0.099, 0.0))
+        assertNull(away.arrivedLabel)
+        assertEquals(1, away.targetIndex)
+        val back = engine.update(fix(0.09995, 0.0))
+        assertEquals("Turn", back.arrivedLabel)
+        assertEquals(2, back.targetIndex)
+    }
+
+    @Test
     fun `reaching the last point finishes the route`() {
         val engine = NavigationEngine(route, settings, startTargetIndex = 2)
         val state = engine.update(fix(0.1, 0.0999))

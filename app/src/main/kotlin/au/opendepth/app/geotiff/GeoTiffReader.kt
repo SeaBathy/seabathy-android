@@ -144,7 +144,9 @@ object GeoTiffReader {
                 "samplesPerPixel=${directory.samplesPerPixel}"
         )
 
-        val transform = PixelTransform.from(directory)
+        // GTRasterTypeGeoKey: a PixelIsPoint file's tie point is a pixel's centre, not its corner.
+        val pixelIsPoint = readGeoKeys(directory)[RASTER_TYPE_KEY] == RASTER_PIXEL_IS_POINT
+        val transform = PixelTransform.from(directory, pixelIsPoint)
         val projection = resolveProjection(directory, transform, sourceWidth, sourceHeight)
         val fullBounds = geographicBounds(transform, projection, sourceWidth, sourceHeight)
         if (!fullBounds.isValid) {
@@ -210,22 +212,55 @@ object GeoTiffReader {
     ): Result.Depth {
         val noData = readNoDataValue(directory)
         val values = FloatArray(cols * rows) { DepthGrid.NO_DATA }
+        // A grid smaller than the file keeps, in each cell, the shallowest depth of every source
+        // pixel under it (not just the pixel under its centre), so a small shoal is never thinned
+        // away from the depth readout, the route check or the shallow-water marks. Which end is
+        // shallow depends on the sign convention, known only once every pixel has been seen, so
+        // both the highest (values) and the lowest (lows) raw value are kept until then.
+        val reduced = cols < sourceWidth || rows < sourceHeight
+        val lows = if (reduced) FloatArray(cols * rows) { DepthGrid.NO_DATA } else null
 
         var covered = 0
         var minValue = Double.POSITIVE_INFINITY
         var maxValue = Double.NEGATIVE_INFINITY
 
         TiffBlockReader(channel, directory, intArrayOf(0), byteOrder).use { reader ->
-            forEachOutputCell(
-                bounds, projection, transform, cols, rows,
-                sourceWidth, sourceHeight
-            ) { outputIndex, sourceCol, sourceRow ->
-                val raw = reader.sample(sourceCol, sourceRow, 0)
-                if (raw != null && !isNoData(raw, noData)) {
-                    values[outputIndex] = raw.toFloat()
-                    covered++
-                    if (raw < minValue) minValue = raw
-                    if (raw > maxValue) maxValue = raw
+            if (lows == null) {
+                forEachOutputCell(
+                    bounds, projection, transform, cols, rows,
+                    sourceWidth, sourceHeight
+                ) { outputIndex, sourceCol, sourceRow ->
+                    val raw = reader.sample(sourceCol, sourceRow, 0)
+                    if (raw != null && !isNoData(raw, noData)) {
+                        values[outputIndex] = raw.toFloat()
+                        covered++
+                        if (raw < minValue) minValue = raw
+                        if (raw > maxValue) maxValue = raw
+                    }
+                }
+            } else {
+                forEachOutputFootprint(
+                    bounds, projection, transform, cols, rows,
+                    sourceWidth, sourceHeight
+                ) { outputIndex, colFrom, colTo, rowFrom, rowTo ->
+                    var high = Float.NEGATIVE_INFINITY
+                    var low = Float.POSITIVE_INFINITY
+                    for (sourceRow in rowFrom until rowTo) {
+                        for (sourceCol in colFrom until colTo) {
+                            val raw = reader.sample(sourceCol, sourceRow, 0) ?: continue
+                            if (isNoData(raw, noData)) continue
+                            if (raw < minValue) minValue = raw
+                            if (raw > maxValue) maxValue = raw
+                            val v = raw.toFloat()
+                            if (v > high) high = v
+                            if (v < low) low = v
+                        }
+                    }
+                    if (high >= low) {
+                        values[outputIndex] = high
+                        lows[outputIndex] = low
+                        covered++
+                    }
                 }
             }
         }
@@ -241,8 +276,10 @@ object GeoTiffReader {
         // negative-down form the rest of the app assumes.
         val positiveDown = minValue >= 0.0 && maxValue > 0.0
         if (positiveDown) {
+            // Positive-down: the shallowest source pixel is the lowest raw value.
+            val source = lows ?: values
             for (index in values.indices) {
-                if (!values[index].isNaN()) values[index] = -values[index]
+                if (!source[index].isNaN()) values[index] = -source[index]
             }
             val flippedMin = -maxValue
             maxValue = -minValue
@@ -403,6 +440,87 @@ object GeoTiffReader {
         }
     }
 
+    /**
+     * Like [forEachOutputCell], but gives each output cell the whole block of
+     * source pixels its footprint touches: columns [colFrom, colTo) and rows
+     * [rowFrom, rowTo), clipped to the image. The footprint is the bounding
+     * box of the cell's four corners in source pixels, rounded outwards, so a
+     * pixel only partly under the cell still counts (it errs towards keeping
+     * a shoal, never towards dropping one).
+     */
+    private inline fun forEachOutputFootprint(
+        bounds: GeoBounds,
+        projection: MapProjection,
+        transform: PixelTransform,
+        cols: Int,
+        rows: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        onCell: (outputIndex: Int, colFrom: Int, colTo: Int, rowFrom: Int, rowTo: Int) -> Unit
+    ) {
+        var topX = DoubleArray(cols + 1)
+        var topY = DoubleArray(cols + 1)
+        var bottomX = DoubleArray(cols + 1)
+        var bottomY = DoubleArray(cols + 1)
+        edgePixels(bounds, projection, transform, cols, rows, 0, topX, topY)
+
+        for (row in 0 until rows) {
+            edgePixels(bounds, projection, transform, cols, rows, row + 1, bottomX, bottomY)
+            val outputRowOffset = row * cols
+            for (col in 0 until cols) {
+                var minX = Double.POSITIVE_INFINITY
+                var maxX = Double.NEGATIVE_INFINITY
+                var minY = Double.POSITIVE_INFINITY
+                var maxY = Double.NEGATIVE_INFINITY
+                for (corner in 0 until 4) {
+                    val i = col + (corner and 1)
+                    val x = if (corner < 2) topX[i] else bottomX[i]
+                    val y = if (corner < 2) topY[i] else bottomY[i]
+                    if (!x.isFinite() || !y.isFinite()) continue
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+                if (minX > maxX || minY > maxY) continue
+                val colFrom = kotlin.math.floor(minX).toInt().coerceAtLeast(0)
+                val colTo = kotlin.math.ceil(maxX).toInt().coerceAtMost(sourceWidth)
+                val rowFrom = kotlin.math.floor(minY).toInt().coerceAtLeast(0)
+                val rowTo = kotlin.math.ceil(maxY).toInt().coerceAtMost(sourceHeight)
+                if (colFrom < colTo && rowFrom < rowTo) {
+                    onCell(outputRowOffset + col, colFrom, colTo, rowFrom, rowTo)
+                }
+            }
+            val swapX = topX
+            topX = bottomX
+            bottomX = swapX
+            val swapY = topY
+            topY = bottomY
+            bottomY = swapY
+        }
+    }
+
+    /** Source pixel positions of the output grid's corner points along row edge [edge] (0 is the north edge). */
+    private fun edgePixels(
+        bounds: GeoBounds,
+        projection: MapProjection,
+        transform: PixelTransform,
+        cols: Int,
+        rows: Int,
+        edge: Int,
+        xs: DoubleArray,
+        ys: DoubleArray
+    ) {
+        val lat = bounds.north - edge.toDouble() / rows * (bounds.north - bounds.south)
+        for (col in 0..cols) {
+            val lng = bounds.west + col.toDouble() / cols * (bounds.east - bounds.west)
+            val projected = projection.forward(lat, lng)
+            val pixel = transform.toPixel(projected[0], projected[1])
+            xs[col] = pixel[0]
+            ys[col] = pixel[1]
+        }
+    }
+
     // Georeferencing --------------------------------------------------------
 
     /** Affine mapping between raster pixel indices and projected units. */
@@ -423,7 +541,18 @@ object GeoTiffReader {
         )
 
         companion object {
-            fun from(directory: FileDirectory): PixelTransform {
+            /**
+             * [pixelIsPoint]: the file declares RasterPixelIsPoint, so the origin moves half a
+             * pixel up and left to the corner, as GDAL (and the high-detail engine) read it.
+             */
+            fun from(directory: FileDirectory, pixelIsPoint: Boolean = false): PixelTransform =
+                corner(fromTags(directory), pixelIsPoint)
+
+            private fun corner(t: PixelTransform, pixelIsPoint: Boolean): PixelTransform =
+                if (!pixelIsPoint) t
+                else PixelTransform(t.originX - t.scaleX / 2, t.originY - t.scaleY / 2, t.scaleX, t.scaleY)
+
+            private fun fromTags(directory: FileDirectory): PixelTransform {
                 val matrix = directory.doubleListOrNull(FieldTagType.ModelTransformation)
                 if (matrix != null && matrix.size >= MODEL_TRANSFORM_SIZE) {
                     if (abs(matrix[1]) > ROTATION_EPSILON ||
@@ -614,6 +743,8 @@ object GeoTiffReader {
     private const val MODEL_TYPE_KEY = 1024
     private const val GEOGRAPHIC_TYPE_KEY = 2048
     private const val PROJECTED_CS_TYPE_KEY = 3072
+    private const val RASTER_TYPE_KEY = 1025
+    private const val RASTER_PIXEL_IS_POINT = 2
     private const val MODEL_TYPE_GEOGRAPHIC = 2
     private const val UNDEFINED_CODE = 32767
     private const val PHOTOMETRIC_PALETTE = 3

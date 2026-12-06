@@ -12,15 +12,18 @@ data class AnchorStatus(
     val bearingFromAnchor: Double,
     /** Outside the circle on [AnchorWatch.FIXES_TO_ALARM] fixes in a row. */
     val dragging: Boolean,
-    /** The fix is too rough to tell (accuracy worse than the radius). */
-    val gpsPoor: Boolean
+    /** The fix is rough (accuracy worse than the radius). */
+    val gpsPoor: Boolean,
+    /** Good enough to judge by: not rough, or rough but outside the circle even allowing for that. */
+    val usable: Boolean = !gpsPoor
 )
 
 /**
  * Anchor alarm logic: the boat may swing anywhere inside the circle; leaving
  * it on two fixes in a row means the anchor is dragging (one stray fix
  * doesn't sound the alarm). Fixes much rougher than the circle are reported
- * as poor GPS instead of guessed at. Pure Kotlin, unit-tested.
+ * as poor GPS instead of guessed at, unless the boat is outside the circle
+ * even allowing for the fix's accuracy. Pure Kotlin, unit-tested.
  */
 class AnchorWatch(val anchor: Anchor) {
 
@@ -37,15 +40,30 @@ class AnchorWatch(val anchor: Anchor) {
         val distance = NavGeo.distanceM(anchor.lat, anchor.lng, lat, lng)
         val bearing = NavGeo.bearing(anchor.lat, anchor.lng, lat, lng)
         val poor = accuracyM != null && accuracyM > maxOf(anchor.radiusM, POOR_ACCURACY_FLOOR_M)
-        if (!poor) {
+        // A rough fix still counts when the boat is outside the circle even allowing for it.
+        val certainOutside = accuracyM != null && distance - accuracyM > anchor.radiusM
+        val usable = !poor || certainOutside
+        if (usable) {
             maxDistanceM = maxOf(maxDistanceM, distance)
             outsideCount = if (distance > anchor.radiusM) outsideCount + 1 else 0
         }
-        return AnchorStatus(distance, bearing, outsideCount >= FIXES_TO_ALARM, poor)
+        return AnchorStatus(distance, bearing, outsideCount >= FIXES_TO_ALARM, poor, usable)
     }
 
     companion object {
         const val FIXES_TO_ALARM = 2
+        /** A fix older than this isn't used to drop the anchor at the boat. */
+        const val DROP_MAX_AGE_MS = 10_000L
+
+        /**
+         * How accurate a fix must be (metres) to drop the anchor at the boat with a [radiusM]
+         * circle: half the circle, but at least 10 m (normal phone GPS) and at most 25 m.
+         */
+        fun dropAccuracyM(radiusM: Double): Double = maxOf(10.0, minOf(25.0, radiusM / 2))
+
+        /** Whether a fix [ageMs] old with [accuracyM] (null: unknown) is good enough to drop the anchor at. */
+        fun usableForAnchor(ageMs: Long, accuracyM: Float?, radiusM: Double): Boolean =
+            ageMs in 0..DROP_MAX_AGE_MS && accuracyM != null && accuracyM <= dropAccuracyM(radiusM)
         /** Accuracy up to this is always usable, even with a small circle. */
         const val POOR_ACCURACY_FLOOR_M = 25.0
         /** Radii offered, metres. */

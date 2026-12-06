@@ -42,7 +42,10 @@ internal class TiffBlockReader(
     private val blockHeight = if (tiled) {
         directory.tileHeight.toInt()
     } else {
-        (directory.rowsPerStrip?.toInt() ?: imageHeight).coerceAtLeast(1)
+        // RowsPerStrip is unsigned: TIFF's default 2^32-1, anything past the image height, and
+        // an invalid 0 all mean the whole image is one strip (as libtiff and GDAL read it).
+        val rps = directory.rowsPerStrip?.toLong() ?: imageHeight.toLong()
+        if (rps <= 0L || rps >= imageHeight) imageHeight else rps.toInt()
     }
 
     private val blocksAcross = ceilDiv(imageWidth, blockWidth)

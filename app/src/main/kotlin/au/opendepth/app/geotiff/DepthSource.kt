@@ -5,9 +5,10 @@ import au.opendepth.app.model.GeoBounds
 /**
  * The depths behind one GeoTIFF layer: decoded into memory
  * ([InMemoryDepthGrid]) or a tile pyramid on disk (`TiledDepthPyramid`).
- * [shallowestMetres]/[deepestMetres] are the file's real extremes, and
+ * [shallowestMetres]/[deepestMetres] are the file's real extremes. A pyramid's
  * [sampleMetres] reads the real stored depth, even when [previewGrid] is a
- * smaller copy.
+ * smaller copy; an in-memory grid answers from its own cells, which for a file
+ * bigger than the import size hold the shallowest depth under each cell.
  */
 interface DepthSource {
     val bounds: GeoBounds
@@ -15,7 +16,7 @@ interface DepthSource {
     val deepestMetres: Double
     val hasData: Boolean
 
-    /** Nearest-neighbour depth lookup at full source precision, or null outside coverage. */
+    /** Nearest-neighbour depth lookup (see the class doc for what an in-memory grid holds), or null outside coverage. */
     fun sampleMetres(lat: Double, lng: Double): Double?
 
     /** A grid to draw: the whole grid, or a smaller copy for a pyramid too big to draw in full. */

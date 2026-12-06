@@ -1,5 +1,6 @@
 // Follows GDAL's gdalproximity.cpp: Copyright (c) 2008, Frank Warmerdam; Copyright (c) 2009-2010,
-// Even Rouault. MIT licence; see licenses/GDAL-LICENSE.txt.
+// Even Rouault. SPDX-License-Identifier: MIT. The full notice is in app/src/main/assets/licenses.txt
+// ("GDAL licence, for the parts of the high-detail depths engine").
 package com.seabathy.bathypicker.core;
 
 /**

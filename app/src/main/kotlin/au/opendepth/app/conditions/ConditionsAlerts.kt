@@ -9,6 +9,7 @@ import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -204,9 +205,10 @@ object ConditionsAlerts {
             timeInMillis = now
             set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
-        fun hourOf(dayStart: Long, hour: Int): Long = Calendar.getInstance(zone).run {
+        // The clock hour on that day (adding hours to midnight is an hour out on daylight-saving days).
+        fun hourOf(dayStart: Long, dayEnd: Long, hour: Int): Long = if (hour >= 24) dayEnd else Calendar.getInstance(zone).run {
             timeInMillis = dayStart
-            add(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             timeInMillis
         }
         repeat(rules.daysAhead + 1) {
@@ -216,9 +218,9 @@ object ConditionsAlerts {
             val dayEnd = cal.timeInMillis
             if (weekday !in rules.weekdays) return@repeat
             val sky = Astro.day(dayStart, lat, lng)
-            val first = rules.fromHour?.let { hourOf(dayStart, it) } ?: (sky.sunrise ?: (dayStart + 6 * HOUR_MS))
+            val first = rules.fromHour?.let { hourOf(dayStart, dayEnd, it) } ?: (sky.sunrise ?: (dayStart + 6 * HOUR_MS))
             // Sunset: an hour starting before it counts. A set hour: the stretch is over by then.
-            val lastStart = rules.toHour?.let { hourOf(dayStart, it) - HOUR_MS } ?: (sky.sunset ?: (dayStart + 18 * HOUR_MS))
+            val lastStart = rules.toHour?.let { hourOf(dayStart, dayEnd, it) - HOUR_MS } ?: (sky.sunset ?: (dayStart + 18 * HOUR_MS))
             var best: GoodWindow? = null
             var runStart = -1L
             var runEnd = -1L
@@ -550,6 +552,19 @@ object ConditionsAlerts {
         }
     }
 
+    /** Who the alerts' forecast comes from, said next to it (Open-Meteo asks for that). */
+    const val FORECAST_CREDIT = "Forecast: Open-Meteo.com (CC BY 4.0), or NOAA (PacIOOS) as a backup."
+
+    /**
+     * True when an alert can actually be seen: notifications allowed for the app (Android 13+
+     * asks) and the alerts' channel not turned off. Android drops a notification quietly otherwise.
+     */
+    fun canNotify(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
+        return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     /** Posts one notification per place with news, in the user's [units]; returns how many were posted. */
     fun notifyNews(context: Context, news: List<PlaceNews>, units: NavUnits): Int {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return 0
@@ -569,7 +584,7 @@ object ConditionsAlerts {
             val where = if (place.radiusKm >= 1) "Worst of the forecast within ${place.radiusKm.toInt()} km. " else "Forecast at your spot. "
             val style = NotificationCompat.InboxStyle()
             lines.take(7).forEach { style.addLine(it) }
-            style.setSummaryText(where + "Check it before you go.")
+            style.setSummaryText(where + "Check it before you go. " + FORECAST_CREDIT)
             val open = PendingIntent.getActivity(
                 context, place.id.hashCode(),
                 Intent(context, MainActivity::class.java)
@@ -602,9 +617,15 @@ object ConditionsAlerts {
                 val (rules, results) = check(prefs, now) ?: return Result.success()
                 // The forecast first, so it's there when the notification is tapped.
                 runCatching { saveForecasts(applicationContext, prefs, rules, results, now) }
+                // Days are kept as told only once they could be shown: with notifications off they
+                // are kept back, so the first check after they're allowed brings every good day.
                 if (!quietHours(now)) {
-                    notifyNews(applicationContext, news(prefs, results, now), units(prefs))
-                    remember(prefs, results)
+                    if (canNotify(applicationContext)) {
+                        notifyNews(applicationContext, news(prefs, results, now), units(prefs))
+                        remember(prefs, results)
+                    } else {
+                        DiagnosticLog.log("Alerts", "news held: notifications off")
+                    }
                 }
                 Result.success()
             }.getOrElse {

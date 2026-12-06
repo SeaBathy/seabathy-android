@@ -36,6 +36,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +90,8 @@ class Terrain3DScreen(
     private var webView: WebView? = null
     private var source: DepthSource? = null
     private var layerName = ""
+    /** Whose depths these are (the layer's credit): the view covers the chart's credit line. */
+    private var layerCredit = ""
     private var waypoints: List<Waypoint> = emptyList()
     private var detail = DEFAULT_DETAIL
     /**
@@ -127,6 +130,8 @@ class Terrain3DScreen(
         OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
+            // A slow, endless reply must not hold a WebView request thread for ever.
+            .callTimeout(30, TimeUnit.SECONDS)
             .cache(Cache(File(activity.cacheDir, TERRAIN_TILE_CACHE_DIR), TILE_CACHE_BYTES))
             .build()
     }
@@ -144,6 +149,14 @@ class Terrain3DScreen(
     /** Whether the grid covers the whole layer (not the on-screen area or an isolated range). */
     @Volatile private var wholeLayer = true
 
+    /**
+     * The rebuild under way (Show all, Isolate, Detail, or bringing the view
+     * back): one at a time, cancelled by the next and by [close]. A native
+     * read can't be stopped part way, so each also checks it still belongs
+     * to the opening that started it before using its result.
+     */
+    private var rebuildJob: Job? = null
+
     val isOpen: Boolean get() = webView != null
 
     /**
@@ -158,7 +171,8 @@ class Terrain3DScreen(
     /**
      * [region] limits the first view to part of the layer (the area on the
      * chart); Show all in the viewer goes back to the whole layer. [detail]
-     * is the starting grid size from the quality setting. [onDone] runs once
+     * is the starting grid size from the quality setting. [credit] names
+     * whose depths these are, shown in the view. [onDone] runs once
      * the view is closed or could not be shown, and at once when 3D is
      * already building or open (this request is then let go of).
      */
@@ -169,6 +183,7 @@ class Terrain3DScreen(
         region: GeoBounds? = null,
         detail: Int = DEFAULT_DETAIL,
         ramp: DepthRampSettings? = null,
+        credit: String = "",
         onDone: () -> Unit = {}
     ) {
         if (isOpen || opening != null) {
@@ -181,6 +196,7 @@ class Terrain3DScreen(
         source = depthSource
         chartRamp = ramp?.normalised()
         layerName = name
+        layerCredit = credit
         waypoints = marks.toList()
         isolated = null
         refreshDrapes()
@@ -205,13 +221,14 @@ class Terrain3DScreen(
         scope.launch {
             var shown = false
             try {
-                val built = buildGrid(region ?: depthSource.bounds, null)
+                val built = buildGrid(depthSource, name, region ?: depthSource.bounds, null)
                 // Closed while it was building: nothing to show.
                 if (opening !== mine) return@launch
                 if (built == null) {
                     toast("This layer has no depth data to show in 3D")
                     return@launch
                 }
+                adopt(built, null)
                 show()
                 shown = isOpen
             } finally {
@@ -278,6 +295,8 @@ class Terrain3DScreen(
     }
 
     fun close() {
+        rebuildJob?.cancel()
+        rebuildJob = null
         mainHandler.removeCallbacks(watchdog)
         // A long, trouble-free session earns a step back up.
         if (recoveries == 0 && safety > 0 && SystemClock.elapsedRealtime() - openedAt > TRUSTED_SESSION_MS) safety--
@@ -290,9 +309,21 @@ class Terrain3DScreen(
         releaseLayer()
     }
 
-    private suspend fun buildGrid(bounds: GeoBounds, range: ClosedFloatingPointRange<Double>?): TerrainGrid? {
-        val depthSource = source ?: return null
-        wholeLayer = range == null && bounds == depthSource.bounds
+    /** A grid built for one opening of 3D, not yet shown; see [adopt]. */
+    private class Built(val grid: TerrainGrid, val payload: Payload, val wholeLayer: Boolean)
+
+    /**
+     * Reads [depthSource] over [bounds] (only [range], when given) and
+     * serialises it under [name]. Changes nothing itself: the caller checks
+     * the result is still wanted, then calls [adopt].
+     */
+    private suspend fun buildGrid(
+        depthSource: DepthSource,
+        name: String,
+        bounds: GeoBounds,
+        range: ClosedFloatingPointRange<Double>?
+    ): Built? {
+        val whole = range == null && bounds == depthSource.bounds
         val sampled = withContext(Dispatchers.Default) {
             runCatching {
                 // A large GDAL-backed survey is read as one window at its own
@@ -307,17 +338,49 @@ class Terrain3DScreen(
                 .onFailure { DiagnosticLog.logError(TAG, "terrain sampling failed", it) }
                 .getOrNull()
         } ?: return null
-        grid = sampled
-        payload = withContext(Dispatchers.Default) { serialise(sampled) }
+        val serialised = withContext(Dispatchers.Default) { serialise(sampled, name, range, whole) }
         DiagnosticLog.log(TAG, "grid ready: ${sampled.cols}x${sampled.rows} range=${sampled.minMetres}..${sampled.maxMetres}")
-        return sampled
+        return Built(sampled, serialised, whole)
     }
 
-    private fun serialise(g: TerrainGrid): Payload {
+    /** Makes [built] the grid shown (the page reads it on its next load). */
+    private fun adopt(built: Built, range: ClosedFloatingPointRange<Double>?) {
+        grid = built.grid
+        payload = built.payload
+        wholeLayer = built.wholeLayer
+        isolated = range
+    }
+
+    /**
+     * Runs [work] as the one rebuild under way, on the main thread, for the
+     * opening under way now: it is given that opening's token, source and
+     * name. Nothing happens when 3D isn't open or opening.
+     */
+    private fun rebuild(work: suspend (mine: () -> Unit, depthSource: DepthSource, name: String) -> Unit) {
+        activity.runOnUiThread {
+            val mine = opening ?: return@runOnUiThread
+            val depthSource = source ?: return@runOnUiThread
+            val name = layerName
+            rebuildJob?.cancel()
+            rebuildJob = scope.launch { work(mine, depthSource, name) }
+        }
+    }
+
+    /** The opening [mine] is still the one under way (not closed, nor replaced by another). */
+    private fun stillOpen(mine: () -> Unit): Boolean = opening === mine
+
+    private fun serialise(
+        g: TerrainGrid,
+        name: String,
+        range: ClosedFloatingPointRange<Double>?,
+        whole: Boolean
+    ): Payload {
         val bytes = ByteBuffer.allocate(g.values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         bytes.asFloatBuffer().put(g.values)
         val meta = mapOf(
-            "name" to layerName,
+            "name" to name,
+            // Whose depths these are: the full-screen view covers the chart's credit line.
+            "credit" to layerCredit,
             "cols" to g.cols,
             "rows" to g.rows,
             "cellX" to g.cellXMetres,
@@ -330,10 +393,10 @@ class Terrain3DScreen(
             "safety" to safety,
             "pixelRatio" to PIXEL_RATIOS[safety],
             "bounds" to mapOf("west" to g.bounds.west, "south" to g.bounds.south, "east" to g.bounds.east, "north" to g.bounds.north),
-            "isolated" to isolated?.let { mapOf("deep" to it.start, "shallow" to it.endInclusive) },
+            "isolated" to range?.let { mapOf("deep" to it.start, "shallow" to it.endInclusive) },
             // Showing less than the whole layer (an isolated range or the
             // on-screen area), so Show all has something to go back to.
-            "partial" to !wholeLayer,
+            "partial" to !whole,
             "chart" to chartRamp?.let { r ->
                 val p = DepthPalette.byId(r.paletteId)
                 // The page's stops run deep to shallow; the chart's shallow to deep.
@@ -448,7 +511,12 @@ class Terrain3DScreen(
         return try {
             tileClient.newCall(builder.build()).execute().use { response ->
                 val body = response.body
-                if (response.isSuccessful && body != null && body.contentLength() <= MAX_TILE_BYTES) body.bytes() else null
+                if (!response.isSuccessful || body == null) return@use null
+                // Bounded read: a server sending no length (chunked, or an endless
+                // stream) must not be able to run the app out of memory.
+                val source = body.source()
+                if (body.contentLength() > MAX_TILE_BYTES || source.request(MAX_TILE_BYTES + 1)) null
+                else source.buffer.readByteArray()
             }
         } catch (e: java.io.IOException) {
             // Cancelled by the page moving on isn't a lost signal, and neither is a request already for saved tiles.
@@ -556,14 +624,23 @@ class Terrain3DScreen(
         }
         destroyView()
         toast("3D view ran low on memory: reopening with a lighter map")
-        scope.launch {
+        rebuild { mine, depthSource, name ->
             delay(GPU_RELEASE_MS)
-            val current = grid ?: return@launch
-            val built = if (safety >= 2) buildGrid(current.bounds, isolated) else {
-                payload = withContext(Dispatchers.Default) { serialise(current) }
-                current
+            val current = grid ?: return@rebuild
+            val range = isolated
+            val built = if (safety >= 2) {
+                buildGrid(depthSource, name, current.bounds, range)
+            } else {
+                val whole = wholeLayer
+                Built(current, withContext(Dispatchers.Default) { serialise(current, name, range, whole) }, whole)
             }
-            if (built == null) close() else if (grid != null) show()
+            if (!stillOpen(mine)) return@rebuild
+            if (built == null) {
+                close()
+            } else {
+                adopt(built, range)
+                show()
+            }
         }
     }
 
@@ -647,22 +724,23 @@ class Terrain3DScreen(
 
         @JavascriptInterface
         fun isolate(deep: Double, shallow: Double) {
-            scope.launch {
-                val current = grid ?: return@launch
+            rebuild { mine, depthSource, name ->
+                val current = grid ?: return@rebuild
                 val range = minOf(deep, shallow)..maxOf(deep, shallow)
                 val area = TerrainGridSampler.boundsWithin(current, range)
                 if (area == null) {
                     toast("No data in that depth range")
-                    return@launch
+                    return@rebuild
                 }
                 showBusy("Isolating depths…")
-                isolated = range
-                if (buildGrid(area, range) == null) {
-                    isolated = null
+                val built = buildGrid(depthSource, name, area, range)
+                if (!stillOpen(mine) || webView == null) return@rebuild
+                if (built == null) {
                     toast("No data in that depth range")
                     webView?.evaluateJavascript("window.showBusy(null)", null)
-                    return@launch
+                    return@rebuild
                 }
+                adopt(built, range)
                 reloadPage(null)
             }
         }
@@ -689,11 +767,11 @@ class Terrain3DScreen(
 
         @JavascriptInterface
         fun showAll() {
-            scope.launch {
-                val all = source?.bounds ?: return@launch
+            rebuild { mine, depthSource, name ->
                 showBusy("Loading whole layer…")
-                isolated = null
-                buildGrid(all, null)
+                val built = buildGrid(depthSource, name, depthSource.bounds, null)
+                if (!stillOpen(mine) || webView == null) return@rebuild
+                built?.let { adopt(it, null) }
                 reloadPage(null)
             }
         }
@@ -773,10 +851,18 @@ class Terrain3DScreen(
                 recoveries = 0
                 customPrefs.edit().putInt(SAFETY_KEY, 0).apply()
                 destroyView()
-                scope.launch {
+                rebuild { mine, depthSource, name ->
                     delay(GPU_RELEASE_MS)
-                    val current = grid ?: return@launch
-                    if (buildGrid(current.bounds, isolated) == null) close() else if (grid != null) show()
+                    val current = grid ?: return@rebuild
+                    val range = isolated
+                    val built = buildGrid(depthSource, name, current.bounds, range)
+                    if (!stillOpen(mine)) return@rebuild
+                    if (built == null) {
+                        close()
+                    } else {
+                        adopt(built, range)
+                        show()
+                    }
                 }
             }
         }
@@ -789,11 +875,14 @@ class Terrain3DScreen(
 
         @JavascriptInterface
         fun setDetail(cells: Int) {
-            scope.launch {
+            rebuild { mine, depthSource, name ->
                 detail = cells.coerceIn(MIN_DETAIL, MAX_DETAIL)
-                val current = grid ?: return@launch
+                val current = grid ?: return@rebuild
                 showBusy("Rebuilding…")
-                buildGrid(current.bounds, isolated)
+                val range = isolated
+                val built = buildGrid(depthSource, name, current.bounds, range)
+                if (!stillOpen(mine) || webView == null) return@rebuild
+                built?.let { adopt(it, range) }
                 reloadPage(null)
             }
         }

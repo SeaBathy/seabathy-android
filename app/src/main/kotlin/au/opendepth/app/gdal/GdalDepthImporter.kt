@@ -46,7 +46,14 @@ object GdalDepthImporter {
 
         DiagnosticLog.log(TAG, "GDAL open start: path=$sourcePath")
         val openStart = System.currentTimeMillis()
-        val dataset = gdal.Open(sourcePath, gdalconstConstants.GA_ReadOnly)
+        // GeoTIFF only: the app imports nothing else, and a picked file that is
+        // really another format (a VRT renamed .tif, say) must not reach those
+        // drivers, which can point GDAL at other files or raw memory.
+        val dataset = gdal.OpenEx(
+            sourcePath,
+            (gdalconstConstants.OF_RASTER or gdalconstConstants.OF_READONLY or gdalconstConstants.OF_VERBOSE_ERROR).toLong(),
+            java.util.Vector(listOf("GTiff"))
+        )
         if (dataset == null) {
             val errNo = gdal.GetLastErrorNo()
             val errMsg = gdal.GetLastErrorMsg()
@@ -93,6 +100,14 @@ object GdalDepthImporter {
         if (width <= 0 || height <= 0) throw IOException("This GeoTIFF contains no image data")
 
         val band = dataset.GetRasterBand(1) ?: throw IOException("This raster has no readable band")
+        if (isPicture(dataset, band)) {
+            // Band 1 of a photo is its red channel: read as depths it made a
+            // fake layer with 0 to -255 m "depths" in the readout and route check.
+            throw GeoTiffReader.UnsupportedGeoTiffException(
+                "This GeoTIFF is a picture, not depths. Pictures this big can't be shown yet: " +
+                    "save it under 300 MB, tiled or in small strips, without JPEG compression."
+            )
+        }
 
         val geoTransform = DoubleArray(6)
         dataset.GetGeoTransform(geoTransform)
@@ -136,7 +151,7 @@ object GdalDepthImporter {
 
         val noDataBox = arrayOf<Double?>(null)
         band.GetNoDataValue(noDataBox)
-        val noData = noDataBox[0]
+        var noData = noDataBox[0]
 
         val minOut = DoubleArray(1)
         val maxOut = DoubleArray(1)
@@ -154,6 +169,25 @@ object GdalDepthImporter {
                 "band statistics: elapsedMs=${System.currentTimeMillis() - statsStart} " +
                     "min=${minOut[0]} max=${maxOut[0]}"
             )
+            // A Float32 fill (about -3.4e38) with no nodata in the file itself
+            // (ArcGIS often keeps it in a sidecar GDAL can't see here) would be
+            // the deepest "depth" and wreck the colours: declare it nodata (in
+            // memory only) and count again without it.
+            val fill = when {
+                noData != null -> null
+                abs(minOut[0]) >= SENTINEL_MAGNITUDE -> minOut[0]
+                abs(maxOut[0]) >= SENTINEL_MAGNITUDE -> maxOut[0]
+                else -> null
+            }
+            if (fill != null && band.SetNoDataValue(fill) == gdalconstConstants.CE_None) {
+                noData = fill
+                band.ComputeStatistics(false, minOut, maxOut, meanOut, stdDevOut)
+                DiagnosticLog.log(TAG, "band statistics without the fill value $fill: min=${minOut[0]} max=${maxOut[0]}")
+            }
+        }
+        if (noData == null) {
+            // Cached statistics from before the fill was left out: find it again from them.
+            noData = listOf(minOut[0], maxOut[0]).firstOrNull { abs(it) >= SENTINEL_MAGNITUDE }
         }
 
         // Bathymetry ships in both sign conventions — flip to negative-down
@@ -201,9 +235,7 @@ object GdalDepthImporter {
 
         for (index in buffer.indices) {
             val raw = buffer[index]
-            val isNoData = raw.isNaN() || raw.isInfinite() ||
-                (noData != null && !noData.isNaN() && abs(raw - noData) <= abs(noData) * 1e-6 + 1e-6)
-            buffer[index] = if (isNoData) {
+            buffer[index] = if (isNoData(raw, noData)) {
                 Float.NaN
             } else if (positiveDown) {
                 -raw
@@ -212,6 +244,38 @@ object GdalDepthImporter {
             }
         }
         return buffer
+    }
+
+    /**
+     * True for a cell with no depth: NaN, infinite, a fill value (magnitude
+     * 1e30 or more, as [GeoTiffReader] treats it), or the declared [noData].
+     */
+    internal fun isNoData(raw: Float, noData: Double?): Boolean =
+        raw.isNaN() || raw.isInfinite() || abs(raw) >= SENTINEL_MAGNITUDE ||
+            (noData != null && !noData.isNaN() && abs(raw - noData) <= abs(noData) * 1e-6 + 1e-6)
+
+    /**
+     * True when the raster is a picture (photo, satellite export, scanned
+     * chart) rather than depths: three or more byte bands, a colour table,
+     * band 1 tagged as a colour, or grey with an alpha band.
+     */
+    private fun isPicture(dataset: Dataset, band: Band): Boolean {
+        val count = dataset.GetRasterCount()
+        val byteData = band.getDataType() == gdalconstConstants.GDT_Byte
+        if (count >= 3 && byteData) return true
+        if (band.GetRasterColorTable() != null) return true
+        val interpretation = band.GetRasterColorInterpretation()
+        if (interpretation == gdalconstConstants.GCI_PaletteIndex ||
+            interpretation == gdalconstConstants.GCI_RedBand ||
+            interpretation == gdalconstConstants.GCI_GreenBand ||
+            interpretation == gdalconstConstants.GCI_BlueBand ||
+            interpretation == gdalconstConstants.GCI_YCbCr_YBand
+        ) return true
+        if (count >= 2) {
+            val last = dataset.GetRasterBand(count)
+            if (last != null && last.GetRasterColorInterpretation() == gdalconstConstants.GCI_AlphaBand) return true
+        }
+        return false
     }
 
     // Georeferencing ---------------------------------------------------------
@@ -340,5 +404,8 @@ object GdalDepthImporter {
 
     private const val TAG = "GdalDepthImporter"
     private const val ROTATION_EPSILON = 1.0e-9
+
+    /** Values this big are fill, not depths (the usual Float32 nodata is about -3.4e38). */
+    internal const val SENTINEL_MAGNITUDE = 1.0e30
     private const val PERIMETER_SAMPLES = 64
 }

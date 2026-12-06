@@ -33,10 +33,28 @@ object AppBackup {
     const val KEY_LAST = "backup_last_millis"
     const val KEY_WAYPOINTS = "wpts"
     const val KEY_ROUTES = "saved_routes"
-    private const val PENDING = "restore-pending.zip"
+    /** A backup checked by [stage], waiting for the user to confirm it. Never restored by itself. */
+    private const val CANDIDATE = "restore-candidate.zip"
+    /** A confirmed restore (see [commitStaged]): applied at the next start. */
+    private const val PENDING = "restore-confirmed.zip"
+    /** Before 1.5.3 a checked backup waited here even when the restore was cancelled: only deleted now. */
+    private const val OLD_PENDING = "restore-pending.zip"
+    /** The backup's folders are unpacked here first, so a restore that fails part way changes nothing. */
+    private const val UNPACK_DIR = "restore-unpack"
+    /** Left when a confirmed restore couldn't be applied, for the app to say so (see [takeRestoreFailed]). */
+    private const val FAILED_FLAG = "restore-failed"
 
-    /** Settings that point at this phone's own files and folders, or are only a cache. */
-    private val SKIP = setOf("overlay_layers_v2", "mbt_layers", "conditions_preview", KEY_FOLDER, KEY_LAST)
+    /**
+     * Settings that point at this phone's own files and folders, or are only a cache, and the
+     * live state of the moment (the anchor alarm, the route being followed): a restore keeps the
+     * phone's own, so it can't set an old anchor or drop the one that is set. The names match
+     * AnchorRepository and NavigationController. The last anchor radius is a preference and goes in.
+     */
+    private val SKIP = setOf(
+        "overlay_layers_v2", "mbt_layers", "conditions_preview", KEY_FOLDER, KEY_LAST,
+        "anchor_lat", "anchor_lng", "anchor_radius_m", "anchor_set_millis",
+        "nav_active_points", "nav_active_target", "nav_active_name"
+    )
 
     class Summary(val app: String, val createdMillis: Long, val waypoints: Int, val routes: Int, val tracks: Int, val photos: Int)
 
@@ -83,21 +101,47 @@ object AppBackup {
     }
 
     /**
-     * Checks [input] is a SeaBathy backup and keeps a copy to restore at the
-     * next start (see [applyPending]); null when it isn't one.
+     * Checks [input] is a SeaBathy backup and keeps a copy for the user to confirm; null when it
+     * isn't one. Nothing is restored until [commitStaged]; [discardStaged] drops it.
      */
     fun stage(input: InputStream, filesDir: File): Summary? {
-        val pending = File(filesDir, PENDING)
-        val temp = File(filesDir, "$PENDING.tmp")
+        val candidate = File(filesDir, CANDIDATE)
+        val temp = File(filesDir, "$CANDIDATE.tmp")
         temp.outputStream().use { input.copyTo(it) }
         val summary = runCatching { summarise(temp) }.getOrNull()
         if (summary == null) {
             temp.delete()
             return null
         }
-        pending.delete()
-        temp.renameTo(pending)
+        candidate.delete()
+        if (!temp.renameTo(candidate)) {
+            temp.delete()
+            return null
+        }
         return summary
+    }
+
+    /** The user confirmed the restore: the checked backup is applied at the next start. False if there is none. */
+    fun commitStaged(filesDir: File): Boolean {
+        val candidate = File(filesDir, CANDIDATE)
+        if (!candidate.exists()) return false
+        val pending = File(filesDir, PENDING)
+        pending.delete()
+        return candidate.renameTo(pending)
+    }
+
+    /** The restore was cancelled: the checked copy goes, and nothing is restored. */
+    fun discardStaged(filesDir: File) {
+        File(filesDir, CANDIDATE).delete()
+        File(filesDir, "$CANDIDATE.tmp").delete()
+    }
+
+    /** True once after a confirmed restore couldn't be applied (the phone may be full). */
+    fun takeRestoreFailed(filesDir: File): Boolean {
+        val flag = File(filesDir, FAILED_FLAG)
+        if (!flag.exists()) return false
+        flag.delete()
+        return true
     }
 
     /** Reads the summary of a backup file, or throws if it isn't one. */
@@ -128,24 +172,43 @@ object AppBackup {
     }
 
     /**
-     * Restores a backup staged by [stage], before anything has read the
-     * settings. A phone backup replaces the settings, tracks and photos;
-     * a Desktop one adds its waypoints and routes. Returns true if one was applied.
+     * Restores a backup confirmed with [commitStaged], before anything has read the settings.
+     * A phone backup replaces the settings, tracks and photos; a Desktop one adds its waypoints
+     * and routes. Returns true if one was applied. A backup that was checked but never confirmed
+     * (the restore was cancelled) is deleted, never applied. If the restore fails, the phone's
+     * data is left as it was and [takeRestoreFailed] reports it.
      */
     fun applyPending(prefs: SharedPreferences, filesDir: File): Boolean {
+        discardStaged(filesDir)
+        File(filesDir, OLD_PENDING).delete()
+        File(filesDir, "$OLD_PENDING.tmp").delete()
+        val unpack = File(filesDir, UNPACK_DIR)
+        unpack.deleteRecursively()
         val pending = File(filesDir, PENDING)
         if (!pending.exists()) return false
         try {
-            val manifest = readManifest(pending) ?: return false
+            val manifest = readManifest(pending) ?: error("no manifest")
             if (manifest.get("app")?.asString == "desktop") {
-                val portable = manifest.getAsJsonObject("portable") ?: return false
+                val portable = manifest.getAsJsonObject("portable") ?: error("no portable data")
                 val edit = prefs.edit()
                 edit.putString(KEY_WAYPOINTS, mergeById(prefs.getString(KEY_WAYPOINTS, null), portable.get(KEY_WAYPOINTS)?.asString))
                 edit.putString(KEY_ROUTES, mergeById(prefs.getString(KEY_ROUTES, null), portable.get(KEY_ROUTES)?.asString))
                 edit.commit()
                 return true
             }
-            val settings = manifest.getAsJsonObject("settings") ?: return false
+            val settings = manifest.getAsJsonObject("settings") ?: error("no settings")
+            // Unpacked first, while nothing on the phone has changed: a full phone fails here, harmlessly.
+            ZipInputStream(pending.inputStream()).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    val dir = e.name.substringBefore('/', "")
+                    val name = e.name.substringAfter('/', "")
+                    // Only plain files in the known folders: nothing can be written anywhere else.
+                    if (e.isDirectory || dir !in DIRS || name.isEmpty() || name.contains('/') || name.contains("..")) continue
+                    val target = File(File(unpack, dir).apply { mkdirs() }, name)
+                    target.outputStream().use { zip.copyTo(it) }
+                }
+            }
             val keep = prefs.all.filterKeys { it in SKIP }
             val edit = prefs.edit().clear()
             for ((key, value) in keep) putAny(edit, key, value)
@@ -163,21 +226,20 @@ object AppBackup {
                 }
             }
             edit.commit()
-            for (dir in DIRS) File(filesDir, dir).deleteRecursively()
-            ZipInputStream(pending.inputStream()).use { zip ->
-                while (true) {
-                    val e = zip.nextEntry ?: break
-                    val dir = e.name.substringBefore('/', "")
-                    val name = e.name.substringAfter('/', "")
-                    // Only plain files in the known folders: nothing can be written anywhere else.
-                    if (e.isDirectory || dir !in DIRS || name.isEmpty() || name.contains('/') || name.contains("..")) continue
-                    val target = File(File(filesDir, dir).apply { mkdirs() }, name)
-                    target.outputStream().use { zip.copyTo(it) }
-                }
+            // Then the folders swapped in. Killed part way, the restore runs again at the next start.
+            for (dir in DIRS) {
+                val current = File(filesDir, dir)
+                current.deleteRecursively()
+                val restored = File(unpack, dir)
+                if (restored.exists() && !restored.renameTo(current)) restored.copyRecursively(current, overwrite = true)
             }
             return true
+        } catch (e: Exception) {
+            runCatching { File(filesDir, FAILED_FLAG).writeText("1") }
+            return false
         } finally {
             pending.delete()
+            unpack.deleteRecursively()
         }
     }
 

@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.5.3 — 2026-12-07
+
+- **The anchor alarm asks about battery savers.** Turning the alarm on offers the battery setting
+  if SeaBathy isn't set to Unrestricted, since some phones stop apps overnight and the alarm then
+  can't sound. It's asked after the full-screen question, once each time the alarm is turned on.
+- **Clearer wording on what SeaBathy can't promise.** The anchor alarm, no-take zone warning, man
+  overboard, shallow water checks, route tide window and fuel figure now say they are aids or
+  estimates that can be wrong or fail.
+- **Safety and terms** match the website: alarms can fail, fishing rules change, many wrecks are
+  protected by the Underwater Cultural Heritage Act 2018, forecasts can be wrong and tides are
+  modelled, and the Australian Consumer Law still applies. **Full terms** now opens the web page.
+  Everyone is asked to agree once more.
+- General use zones now say fishing may be allowed under the park's rules, and the plotter export
+  points to the official zoning map and charts.
+- **Man overboard marks only from a fresh, accurate fix** (30 seconds old or newer, within 50 m).
+  A rough fix is marked as approximate and moved to the first good one; if the GPS goes off while
+  it waits, it says so instead of marking nothing.
+- **Anchor alarm:** sounds when the boat is clearly outside the circle even on rough fixes, warns
+  after a minute of only rough fixes, never counts the same fix twice, always sounds and vibrates
+  whatever the route alarm settings, and "Drop anchor at the boat" waits for a good fix.
+- **Manual tide** on a mean-sea-level survey with an unknown datum no longer adds about 3 m of
+  water that isn't there: nothing is added, and the tide chip says so.
+- **Shoals are kept.** Shrinking a survey keeps its shallowest value instead of averaging reef tops
+  away, the reef preset starts at 0 m, contour packs read "near X contour", and the app warns when
+  the depth range hides shallow water.
+- **Marine zones rebuilt:** Rottnest, Tasmanian reserves (from the LIST), Barrow and Montebello and
+  small no-take areas corrected; seasonal closures apply only in season; zone cards give the data
+  date and say when a permit is needed.
+- **Suggested names for new tide spots** come from a built-in list of towns, bays, reefs and
+  islands (GeoNames), with no online lookup.
+- **Backups:** a cancelled or failed restore changes nothing, damaged backups are cleaned, photo
+  names are checked, and backups no longer carry a live anchor alarm.
+- **Credits and licences:** Open-Meteo, AHO, Copernicus and 3D map credits shown in full; licence
+  texts added for ICU, libtiff, libgeotiff, libjpeg, json-c, zlib and ThreeTen; the debug log
+  export says what it contains.
+- Many smaller fixes: AusSeabed fallback when IMAS times out, daylight-saving days, crossing the
+  180° line, GeoTIFF placement and no-data values, failed downloads and track saves reported, and
+  the battery button opens SeaBathy's own settings.
+
 ## 1.5.2 — 2026-12-02
 
 - **The anchor alarm asks to wake the screen.** On Android 14 and later, turning the anchor alarm on

@@ -50,9 +50,12 @@ class TrackRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            TrackRecorder.stop(this)
-            stopSelf()
-            return START_NOT_STICKY
+            // Not filed (storage full?): it carries on recording rather than lose the track.
+            if (TrackRecorder.stop(this) !is TrackRecorder.StopResult.Failed || !isRunning) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            return START_STICKY
         }
         // Restarted by Android after the recording was stopped, or location was taken away.
         if (!TrackRecorder.isRecording(this) || !hasLocationPermission()) {

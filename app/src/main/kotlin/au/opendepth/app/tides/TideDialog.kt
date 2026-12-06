@@ -3,8 +3,10 @@ package au.opendepth.app.tides
 import android.app.DatePickerDialog
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.net.Uri
 import android.text.InputType
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -52,7 +54,9 @@ data class TideView(
     /** The Queensland tide gauge whose official prediction applies here, if one does. */
     val officialStation: String? = null,
     /** Why its prediction couldn't be downloaded, the last time it was tried. */
-    val officialError: String? = null
+    val officialError: String? = null,
+    /** A manual tide on a mean-sea-level survey with no chart datum for here: not added to depths. */
+    val manualNotAdded: Boolean = false
 )
 
 /**
@@ -117,7 +121,10 @@ class TideDialog(
 
         when {
             s.mode == TideMode.OFF -> body.addView(panels.caption("Tides are off. Turn them on in Settings."))
-            s.mode == TideMode.MANUAL -> nowCard(body, format.tideHeight(s.manualHeightM), "Manual height", null)
+            s.mode == TideMode.MANUAL -> {
+                nowCard(body, format.tideHeight(s.manualHeightM), "Manual height", null)
+                if (view.manualNotAdded) body.addView(panels.caption(MANUAL_NEEDS_DATUM))
+            }
             (view.loading || view.saving) && curve == null ->
                 body.addView(text("Getting tides…", 15f, bold = true).apply { setPadding(0, context.dp(16), 0, context.dp(16)) })
             curve == null -> {
@@ -281,8 +288,11 @@ class TideDialog(
 
             section.addView(panels.sectionHeader("HIGHS AND LOWS"))
             val dayFormat = SimpleDateFormat("EEEE d MMM", Locale.US)
+            // Three calendar days (a daylight-saving day is 23 or 25 hours), not 72 hours.
             val from = startOfDay(now, dayOffset)
-            curve.extremes(from, from + 3 * DAY_MS)
+            val to = startOfDay(now, dayOffset + 3)
+            curve.extremes(from, to)
+                .filter { it.timeMillis < to }
                 .groupBy { dayFormat.format(Date(it.timeMillis)) }
                 .forEach { (day, items) -> dayRow(section, day, items, offset, now) }
         }
@@ -313,7 +323,8 @@ class TideDialog(
             android.R.style.Theme_DeviceDefault_Dialog_Alert,
             { _, y, m, d ->
                 val chosen = Calendar.getInstance().apply { set(y, m, d, 12, 0, 0) }.timeInMillis
-                onDay(((chosen - startOfDay(now, 0)) / DAY_MS).toInt().coerceIn(firstDay, lastDay))
+                // Rounded down: yesterday at noon is -12 h from today's midnight, day -1 (not 0).
+                onDay(Math.floorDiv(chosen - startOfDay(now, 0), DAY_MS).toInt().coerceIn(firstDay, lastDay))
             },
             cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
         ).apply {
@@ -510,12 +521,16 @@ class TideDialog(
             if (actionId == EditorInfo.IME_ACTION_SEARCH) { run(); true } else false
         }
         panels.addRow(body, button("Search", primary = true) { run() })
+        // Open-Meteo asks for a link next to its data.
+        body.addView(panels.caption("Place search by Open-Meteo.com (location data: GeoNames, CC BY 4.0)", topPaddingDp = 2).apply {
+            setOnClickListener { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/"))) } }
+        })
         dialog = panels.showPanel("Search a place", body)
         input.requestFocus()
     }
 
     /** Asks for a name for a new place. */
-    fun promptName(suggested: String, fromOpenStreetMap: Boolean = false, onName: (String) -> Unit) {
+    fun promptName(suggested: String, fromPlaceList: Boolean = false, onName: (String) -> Unit) {
         val body = panels.body()
         lateinit var dialog: Dialog
         val input = panels.input {
@@ -524,7 +539,7 @@ class TideDialog(
             selectAll()
         }
         panels.addRow(body, input)
-        if (fromOpenStreetMap) body.addView(panels.caption("Suggested name from © OpenStreetMap contributors (ODbL).", topPaddingDp = 2))
+        if (fromPlaceList) body.addView(panels.caption(PlaceNames.CREDIT, topPaddingDp = 2))
         dialog = panels.showPanel("Name this spot", body, actionLabel = "Save", onAction = {
             dialog.dismiss()
             onName(input.text.toString().trim().ifBlank { suggested })
@@ -574,6 +589,7 @@ class TideDialog(
             body.addView(panels.caption("With Forecast, $it's official prediction is used here. It is already above chart datum (LAT), so a typed value counts only for modelled tides and for a manual height.", topPaddingDp = 0))
         }
         body.addView(panels.caption("Manual tide height, from a tide table (${height.label})", topPaddingDp = 2))
+        body.addView(panels.caption("With survey depths from mean sea level, a manual height is added to depths only once chart datum is typed above (or worked out near here).", topPaddingDp = 0))
         val manual = numberInput(height.of(settings.manualHeightM), signed = true)
         val manualShown = manual.text.toString()
         // Left as shown keeps the exact value: rounding through another unit would slowly change it.
@@ -736,5 +752,7 @@ class TideDialog(
     private companion object {
         const val HOUR_MS = 3_600_000L
         const val DAY_MS = 24 * HOUR_MS
+        const val MANUAL_NEEDS_DATUM = "Not added to depths: survey depths are from mean sea level and chart datum isn't known here. " +
+            "Type your tide table's chart datum (LAT below mean sea level) in Settings. Until then depths are not tide-corrected."
     }
 }

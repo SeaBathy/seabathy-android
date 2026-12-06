@@ -111,7 +111,11 @@ class PanelDialogs(private val context: Context) {
         onAction: (() -> Unit)? = null,
         overMap: Boolean = false,
         /** Runs however the panel is closed (✕, Close, back), e.g. to save its settings. */
-        onDismiss: (() -> Unit)? = null
+        onDismiss: (() -> Unit)? = null,
+        /** The footer button that closes the panel. */
+        closeLabel: String = "Close",
+        /** Runs only when the person closes the panel with ✕ or the footer button, before it closes. */
+        onClose: (() -> Unit)? = null
     ): Dialog {
         val dialog = Dialog(context, R.style.Theme_SeaBathy_Dialog).apply {
             setCancelable(true)
@@ -136,7 +140,11 @@ class PanelDialogs(private val context: Context) {
             )
         )
 
-        card.addView(panelHeader(title) { dialog.dismiss() })
+        val close = {
+            onClose?.invoke()
+            dialog.dismiss()
+        }
+        card.addView(panelHeader(title) { close() })
 
         val contentCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -172,7 +180,7 @@ class PanelDialogs(private val context: Context) {
             }
         )
 
-        card.addView(panelFooter(actionLabel, onAction) { dialog.dismiss() })
+        card.addView(panelFooter(actionLabel, onAction, closeLabel) { close() })
 
         dialog.setContentView(root)
         dialog.window?.apply {
@@ -282,6 +290,7 @@ class PanelDialogs(private val context: Context) {
     private fun panelFooter(
         actionLabel: String?,
         onAction: (() -> Unit)?,
+        closeLabel: String,
         onClose: () -> Unit
     ): View = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -290,7 +299,7 @@ class PanelDialogs(private val context: Context) {
 
         addView(
             Button(context).apply {
-                text = "Close"
+                text = closeLabel
                 applySecondaryStyle(palette)
                 setOnClickListener { onClose() }
             }

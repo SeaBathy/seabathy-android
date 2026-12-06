@@ -13,8 +13,10 @@ import kotlin.math.abs
  * Produces the depth readout under the crosshair.
  *
  * An imported GeoTIFF gives an exact sounding, so it is preferred. Otherwise
- * the nearest rendered contour feature from a vector MBTiles layer is used,
- * which only bounds the depth and is reported as such.
+ * the nearest rendered contour features from a vector MBTiles layer are used.
+ * Being near a contour does not say which side of it the crosshair is on, so
+ * that readout only names the shallowest contour close by ("near 5.0 m
+ * contour") and never claims the water is deeper than it.
  */
 class DepthQueryController(
     private val mapHolder: MapHolder,
@@ -33,7 +35,7 @@ class DepthQueryController(
     ): String {
         depthMetres(latitude, longitude)?.let { return format(it) }
         val contourMetres = nearestContourMetres(latitude, longitude)
-        return if (contourMetres == null) "" else ">${contourMetres}m"
+        return ContourReadout.label(contourMetres, format)
     }
 
     /** Survey depth at a point from the visible depth layers, metres (negative down), or null. */
@@ -59,7 +61,8 @@ class DepthQueryController(
         return metres
     }
 
-    private fun nearestContourMetres(latitude: Double, longitude: Double): Int? {
+    /** Shallowest contour (metres, negative down) in the smallest search box that finds one, or null. */
+    private fun nearestContourMetres(latitude: Double, longitude: Double): Double? {
         val map = mapHolder.map ?: return null
         val layerIds = overlays.contourLayerIds()
         if (layerIds.isEmpty()) return null
@@ -73,20 +76,15 @@ class DepthQueryController(
                 point.y + radius
             )
 
-            var shallowest: Int? = null
+            val found = ArrayList<Double>()
             for (feature in map.queryRenderedFeatures(bounds, *layerIds)) {
-                val raw = CONTOUR_PROPERTIES
-                    .firstNotNullOfOrNull { feature.getNumberProperty(it) }
-                    ?.toInt()
-                    ?: continue
-
-                val metres = abs(raw)
-                if (metres > 0 && (shallowest == null || metres < shallowest)) {
-                    shallowest = metres
-                }
+                val metres = ContourReadout.CONTOUR_PROPERTIES.firstNotNullOfOrNull { name ->
+                    feature.getNumberProperty(name)?.let { ContourReadout.metresOf(name, it.toDouble()) }
+                } ?: continue
+                found += metres
             }
 
-            if (shallowest != null) return shallowest
+            ContourReadout.shallowest(found)?.let { return it }
         }
 
         return null
@@ -97,6 +95,34 @@ class DepthQueryController(
     private companion object {
         const val TAG = "DepthQuery"
         val SEARCH_RADII = floatArrayOf(40f, 80f, 150f, 300f)
-        val CONTOUR_PROPERTIES = listOf("Contour", "contour", "depth", "DEPTH")
     }
+}
+
+/**
+ * The contour fallback of the crosshair readout, kept free of map types so it
+ * can be tested. Contour values are metres, negative down.
+ */
+internal object ContourReadout {
+    /** Feature properties read, in order. */
+    val CONTOUR_PROPERTIES = listOf("Contour", "contour", "depth", "DEPTH")
+
+    /**
+     * A property value as metres (negative down), or null for land. "depth"
+     * and "DEPTH" are positive down; "Contour" and "contour" are heights
+     * (gdal_contour style), negative down, so their positive values are land.
+     */
+    fun metresOf(property: String, raw: Double): Double? {
+        if (!raw.isFinite()) return null
+        return when (property) {
+            "depth", "DEPTH" -> if (raw < 0) null else 0.0 - raw
+            else -> if (raw > 0) null else raw
+        }
+    }
+
+    /** The shallowest of the contours found (the coastline, 0 m, counts), or null. */
+    fun shallowest(found: List<Double>): Double? = found.maxOrNull()
+
+    /** "near 5.0 m contour", or "" when no contour is close. */
+    fun label(contourMetres: Double?, format: (metres: Double) -> String): String =
+        if (contourMetres == null) "" else "near ${format(contourMetres)} contour"
 }

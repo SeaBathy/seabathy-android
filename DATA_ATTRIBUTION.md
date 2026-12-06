@@ -1,19 +1,30 @@
 # SeaBathy data attribution
 
-SeaBathy does not own or claim ownership of bathymetry, contour, chart, or map datasets.
+SeaBathy does not own any bathymetry, chart or map data, and it ships and hosts none. You
+download depths in the app from the sources below, or load files of your own. Only load files
+you have the right to use; don't load files made from commercial chart products or scraped map
+tiles.
 
-Any MBTiles or GeoTIFF files uploaded or distributed with SeaBathy must come from sources that allow redistribution.
+## Bundled data files
 
-## Australian bathymetry and contour data
+A few small data files are built into the app (in the source, under `app/src/main/assets`). They
+are made by SeaBathy from open data. They are not covered by the app's GPL-3.0 licence; each
+keeps its source's licence, credited in the sections below:
 
-Australian bathymetry and contour MBTiles should only be uploaded if they are derived from open datasets such as Geoscience Australia / AusBathyTopo or another dataset with redistribution rights.
+| File | Licence |
+| --- | --- |
+| `zones/ramps.geojson` (boat ramps) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/), © OpenStreetMap contributors |
+| `navmarks/navlines.geojson` (mooring areas, anchorages, marinas) | ODbL 1.0, © OpenStreetMap contributors |
+| `navmarks/navmarks.geojson` | features marked `"src":"OpenStreetMap"`: ODbL 1.0, © OpenStreetMap contributors; the rest: each state's or AMSA's CC BY licence |
+| `zones/zones.geojson`, `zones/places.geojson` | CC BY (see the marine park zones section) |
+| `fishing/*.geojson` | CC BY 4.0 or CC BY 3.0 AU (see the shipwrecks section) |
+| `tides/msq_stations.json` | CC BY 4.0, © State of Queensland |
+| `bathypicker/*.json` | lists of AusSeabed surveys and models (names, links, credits), from Geoscience Australia's catalogue, CC BY 4.0 |
+| `ne_land.bin` | Natural Earth, public domain |
+| `placenames/placenames.bin` (names suggested for new tide spots) | [GeoNames](https://www.geonames.org/), CC BY 4.0 |
 
-Suggested attribution:
-
-- Source: Geoscience Australia / AusBathyTopo / relevant source dataset
-- Licence: Creative Commons Attribution 4.0 International (CC BY 4.0), if applicable
-- Processing: converted or derived into MBTiles format for use with SeaBathy
-- Changes: tiled, simplified, styled, converted, or processed for offline app use
+The scripts that build them are in `tools/` (`tools/zones`, `tools/navmarks`,
+`tools/fishing_layers`, `msq_tide_index.py`, `build_ne_land.py`, `build_place_names.py`).
 
 ## Online maps
 
@@ -60,9 +71,9 @@ any custom tile link or download source you add yourself.
 | Data | Source | Terms |
 | --- | --- | --- |
 | Tide heights | Open-Meteo Marine API (`sea_level_height_msl`), with E.U. Copernicus Marine Service Information. The apps fit tide harmonics to this data to work offline | CC BY 4.0; free for non-commercial use |
-| Official tide predictions, Queensland (Android app) | Maritime Safety Queensland predicted high and low tides for 77 stations, from [data.qld.gov.au](https://www.data.qld.gov.au/) (one dataset a station, e.g. `townsville-tide-gauge-predicted-high-low-data`). The app keeps a list of the stations, with each one's mean sea level (the mean of a year of its 10-minute predictions, same source), and downloads each year's CSV straight from data.qld.gov.au when a tide spot is near one. At the 60 stations where a curve drawn through the highs and lows is a poor fit, it also downloads that year's 10-minute predictions (about 1.8 MB) and draws the tide from them | CC BY 4.0, © State of Queensland (Department of Transport and Main Roads); credited on the tide screen while shown |
+| Official tide predictions, Queensland (Android app) | Maritime Safety Queensland predicted high and low tides for 77 stations, from [data.qld.gov.au](https://www.data.qld.gov.au/) (one dataset a station, e.g. `shute-harbour-tide-gauge-predicted-high-low-data`). The app keeps a list of the stations, with each one's mean sea level (the mean of a year of its 10-minute predictions, same source), and downloads each year's CSV straight from data.qld.gov.au when a tide spot is near one. At the 60 stations where a curve drawn through the highs and lows is a poor fit, it also downloads that year's 10-minute predictions (about 1.8 MB) and draws the tide from them | CC BY 4.0, © State of Queensland (Department of Transport and Main Roads); credited on the tide screen while shown |
 | Place search | Open-Meteo Geocoding API (GeoNames data) | CC BY 4.0 |
-| Place name at a point | OpenStreetMap Nominatim | ODbL; © OpenStreetMap contributors, credited beside the suggested name; only when you name a spot, one request at a time, per the [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
+| Suggested name for a new tide spot | [GeoNames](https://www.geonames.org/), built into the app (`assets/placenames/placenames.bin`, built by `tools/build_place_names.py`); no network contact | CC BY 4.0; credited beside the suggested name |
 
 Tides are modelled, not an official tide table, except near a Maritime Safety
 Queensland station in the Android app, which uses its official predictions. The
@@ -86,15 +97,15 @@ phone or PC only. SeaBathy shows their credit on the map while they're shown.
 | Temperature at depth | HYCOM Consortium (ESPC-D-V02 ocean model) | Public release; demonstration product with no guarantee of availability |
 | Latest true colour | NASA Global Imagery Browse Services (GIBS), VIIRS | NASA data, no restriction on use; credit requested |
 | Seabed depths | GMRT, Global Multi-Resolution Topography (Ryan et al. 2009, doi:10.1029/2008GC002332); also fills the gaps in the high-detail depths outside Australia | CC BY 4.0; not to be used for navigation |
-| High-detail depths (Australia) | Flukes, E. (2026), Multi-resolution bathymetry composite surface for Australian waters (EEZ), IMAS, doi:10.25959/Y9VF-V723; AusSeabed surveys, © Commonwealth of Australia (Geoscience Australia), and state surveys, each credited in the _sources.txt saved beside the file | CC BY 4.0; not to be used for navigation |
+| High-detail depths (Australia) | Flukes, E. (2026), Multi-resolution bathymetry composite surface for Australian waters (EEZ), IMAS, doi:10.25959/Y9VF-V723; AusSeabed surveys, © Commonwealth of Australia (Geoscience Australia), and the Australian Hydrographic Office's HIPP surveys and AHO Reference Surfaces, © Commonwealth of Australia (Australian Hydrographic Office), and state surveys, each credited in the _sources.txt saved beside the file | CC BY 4.0; not to be used for navigation |
 | High-detail depths (Australian Marine Parks) | Flukes, E. & Monk, J. (2026), Bathymetry of the Australian Marine Parks, Institute for Marine and Antarctic Studies (IMAS), University of Tasmania (Seamap Australia, with Our Marine Parks grant funding), https://metadata.imas.utas.edu.au/geonetwork/srv/eng/catalog.search#/metadata/fb451be4-9de1-4bc2-8fd6-0f285f90916f; one mosaic per park, read in place from IMAS's public files for the parks finer than the composite | CC BY 4.0; not to be used for navigation. Credited "IMAS composite (Flukes 2026) and marine park bathymetry (Flukes & Monk 2026)" on the chart when a build uses one |
 | High-detail depths (AusSeabed warehouse) | Surveys AusSeabed serves only from its data warehouse (warehouse.ausseabed.gov.au), cut for the drawn box: Sydney Harbour 2004 (Coastal CRC); Crowdy Head Offshore 2021; Port Phillip Bay tie lines 2021, drift algae 2018 and Portsea Hole 2018 (Deakin University Marine Mapping); Southern Gulf of Carpentaria (GA0276); all © Commonwealth of Australia (Geoscience Australia) | CC BY 4.0 (each checked in GA eCat); not to be used for navigation |
-| High-detail depths (Australia, while IMAS's server is closed, from 1.4.9) | Geoscience Australia's AusBathyTopo depth models (Australia 250 m 2026; Great Barrier Reef, Northern Australia, Torres Strait, Bass Strait and Perth 30 m) and regional compilations (North West Shelf, Rowley Shelf, south-west and south-east margins, Otway Basin, Bonaparte and Browse), © Commonwealth of Australia (Geoscience Australia), CC BY 4.0, from warehouse.ausseabed.gov.au and ausseabed-public-bathymetry.s3.ap-southeast-2.amazonaws.com; AusSeabed surveys, Geoscience Australia and the survey owners, CC BY 4.0. The list is in `app/src/main/assets/bathypicker/ausseabed.json`. |
+| High-detail depths (Australia, when IMAS's server fails or refuses, as it did from 25 November 2026; from 1.4.9) | Geoscience Australia's AusBathyTopo depth models (Australia 250 m 2026; Great Barrier Reef, Northern Australia, Torres Strait, Bass Strait and Perth 30 m) and regional compilations (North West Shelf, Rowley Shelf, south-west and south-east margins, Otway Basin, Bonaparte and Browse), © Commonwealth of Australia (Geoscience Australia), CC BY 4.0, from warehouse.ausseabed.gov.au and ausseabed-public-bathymetry.s3.ap-southeast-2.amazonaws.com; AusSeabed surveys, Geoscience Australia, the Australian Hydrographic Office (HIPP surveys and AHO Reference Surfaces, © Commonwealth of Australia (Australian Hydrographic Office)) and the other survey owners, CC BY 4.0. The list is in `app/src/main/assets/bathypicker/ausseabed.json`. |
 | High-detail depths (USA) | NOAA NCEI coastal DEMs, from NOAA's DEM global mosaic (gis.ngdc.noaa.gov), made for the drawn box; the DEMs used are named in the sources file | US public domain. Credited "Depths: NOAA NCEI coastal DEMs (public domain)" |
 | High-detail depths (Canada) | Canadian Hydrographic Service NONNA-10 non-navigational bathymetry, from CHS's coverage service (nonna-geoserver.data.chs-shc.ca) | Open Government Licence - Canada; not for navigation. Credited "Contains information licensed under the Open Government Licence - Canada (CHS NONNA, not for navigation)" |
 | High-detail depths (Europe) | EMODnet Bathymetry Consortium (2024), EMODnet Digital Bathymetry (DTM 2024), from EMODnet's coverage service (ows.emodnet-bathymetry.eu) | CC BY 4.0 |
 | High-detail depths (New Zealand) | Toitū Te Whenua Land Information New Zealand, New Zealand Coastal LiDAR 1m DEM, read in place from LINZ's public files (nz-coastal on AWS) | CC BY 4.0 |
-| High-detail depths (Pacific islands) | Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry from Sentinel-2 (product version 0.0.1), read in place from its public files; an estimate, shallow water only | CC BY 4.0. Credited "Depths (estimate): ..." |
+| High-detail depths (Pacific islands) | Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry from Sentinel-2 (product version 0.0.1), read in place from its public files; an estimate, shallow water only | CC BY 4.0. Credited "Depths (estimate): Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry, CC BY 4.0; contains modified Copernicus Sentinel data 2024 (ESA)" |
 
 Outside Australia each high-detail build lists, in the sources file saved beside it, every source
 that has depths in that file (and GMRT when it filled gaps), with the credit line above. Nothing is
@@ -105,8 +116,8 @@ headlands and in narrow channels the real current can be very different.
 
 ## Buoys and beacons (beta layer)
 
-Off by default. Shown only after the user ticks that it is not for navigation. Built from
-these free datasets (positions rounded to about 1 m, lines simplified to about 15 m, mark
+Off by default. Shown only after the user ticks that it is not for navigation. Built by
+`tools/navmarks` from these free datasets (positions rounded to about 1 m, lines simplified to about 15 m, mark
 types mapped to IALA region A symbols):
 
 - Navigation aids and public moorings: Transport for NSW (CC BY); WA Department of Transport,
@@ -130,20 +141,25 @@ types are guessed from the data. Not for navigation.
 Each is off until turned on (on the phone: Settings → Australia; on the desktop: the switches at the top of the side panel). Built from
 these free datasets:
 
-- Marine park zones, from each authority's own zoning (all Creative Commons Attribution, CC BY):
+- Marine park zones, from each authority's own zoning (all Creative Commons Attribution, CC BY;
+  built by `tools/zones/build_zones.py`):
   Australian Marine Parks zones, Department of Climate Change, Energy, the Environment and Water
   (DCCEEW); Great Barrier Reef Marine Park Zoning, Great Barrier Reef Marine Park Authority;
   Great Barrier Reef Coast, Moreton Bay and Great Sandy marine park zones, Queensland Government;
   NSW Marine Protected Areas, NSW Department of Primary Industries (Fisheries); Marine Park
   Zoning, South Australian Department for Environment and Water; Fisheries Guide fishing
   prohibition orders (closed waters and marine park sanctuary areas), WA Department of Primary
-  Industries and Regional Development; and for Victoria, Tasmania, the NT and WA park outlines,
-  the Collaborative Australian Protected Areas Database (CAPAD) 2024, DCCEEW. Each zone is
-  grouped by its official zone name: sanctuary, marine national park, preservation, scientific
-  research and restricted access zones as no-take; habitat protection, conservation park,
-  buffer, recreational use and special purpose zones as limited fishing; the rest as general
-  use. Island land is left out. No-take and limited zones are simplified to about 30 m,
-  general use to about 150 m.
+  Industries and Regional Development; Tasmanian Marine Reserves (no-take and restricted take
+  zones), the LIST, © State of Tasmania (CC BY 3.0 AU); and for Victoria, the NT, other
+  Tasmanian reserves and WA park outlines, the Collaborative Australian Protected Areas Database
+  (CAPAD) 2024, DCCEEW. For WA marine parks with no fishing order (Barrow Island, Montebello
+  Islands), the sanctuary zones are the park parts CAPAD lists as IUCN Ia. Each zone is grouped
+  by its official zone name: sanctuary, marine national park, preservation, scientific research
+  and restricted access zones as no-take; habitat protection, conservation park, buffer,
+  recreational use and special purpose zones as limited fishing; the rest as general use.
+  Island land is left out. No-take zones are simplified to about 11 m, limited zones to about
+  30 m and general use to about 150 m; small zones are kept. Zones that apply only part of the
+  year carry their months (`from`, `to`).
 - Reef, island, shoal, bank, rock and seamount names: Composite Gazetteer of Australia,
   Geoscience Australia and the states and territories (CC BY 4.0); Great Barrier Reef Features,
   Great Barrier Reef Marine Park Authority (CC BY 4.0), including reef numbers for unnamed reefs.
@@ -209,30 +225,19 @@ Not for navigation.
 
 ## Not for navigation
 
-SeaBathy and any supplied map data are for research, planning, educational, and situational-awareness use only.
+SeaBathy and the data it shows are for research, planning, educational, and situational-awareness use only.
 
 They are not official nautical charts.
 
-Do not use SeaBathy or supplied map data as the sole source for navigation, vessel operation, anchoring, route planning, or safety-of-life decisions.
+Do not use SeaBathy or the data it shows as the sole source for navigation, vessel operation, anchoring, route planning, or safety-of-life decisions.
 
 Use official hydrographic charts, local notices to mariners, and appropriate navigation equipment.
-
-## Upload rule
-
-Do not upload MBTiles or GeoTIFF files derived from:
-
-- Navionics
-- C-MAP
-- Garmin charts
-- paid chart apps
-- scraped commercial map tiles
-- restricted hydrographic products
-- any source where redistribution is not clearly allowed
 
 ## Bundled label font
 
 `app/src/main/assets/glyphs/Open Sans Regular/` holds MapLibre glyph ranges for
-Open Sans (Apache License 2.0), used for waypoint names on the app's built-in
+Open Sans (SIL Open Font License 1.1; older Open Sans releases were Apache License 2.0),
+used for waypoint names on the app's built-in
 None and Custom basemaps so labels also render offline.
 
 ## Looking up server names

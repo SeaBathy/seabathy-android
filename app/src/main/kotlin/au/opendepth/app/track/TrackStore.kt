@@ -73,9 +73,17 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
 
     private fun put(summary: TrackSummary): TrackSummary {
         val list = loadIndex()
+        val before = list.toList()
         list.removeAll { it.id == summary.id }
         list += summary
-        saveIndex()
+        try {
+            saveIndex()
+        } catch (e: Exception) {
+            // Not saved: the list in memory stays the same as the one on disk.
+            list.clear()
+            list.addAll(before)
+            throw e
+        }
         return summary
     }
 

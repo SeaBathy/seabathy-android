@@ -423,7 +423,7 @@ class SettingsPanel(
                     callbacks.onZonesChanged()
                     reopen()
                 })
-                panels.addRow(body, panels.row("Warn me in a no-take zone", if (zones.warn) "On: when the GPS is on, even with the zones hidden" else "Off") {
+                panels.addRow(body, panels.row("Warn me in a no-take zone", if (zones.warn) "On: when the GPS is on, even with the zones hidden. An aid only: it can be late or miss a zone (GPS error, app closed, zones out of date)" else "Off") {
                     zones.setWarn(!zones.warn)
                     reopen()
                 })
@@ -498,7 +498,8 @@ class SettingsPanel(
             )
             body.addView(
                 panels.caption(
-                    "If something goes wrong, share this log so it can be fixed.",
+                    "If something goes wrong, share this log so it can be fixed. It includes file names, " +
+                        "names of your alert places and map areas, so read it before posting it publicly.",
                     topPaddingDp = 0
                 )
             )
@@ -621,8 +622,12 @@ class SettingsPanel(
 
     private fun showLicences() {
         val body = panels.body()
-        body.addView(panels.caption(context.assets.open("licenses.txt").bufferedReader().use { it.readText() }))
+        val text = panels.caption(context.assets.open("licenses.txt").bufferedReader().use { it.readText() })
+        body.addView(text)
         panels.showPanel("Licences and credits", body)
+        // A panel draws any text that reads like "remove" or "delete" as a warning;
+        // the licence texts happen to, and are not one.
+        text.setTextColor(AppTheme.palette.secondaryText)
     }
 
     /** The open Settings sheet; tides, anchor and tracks close it, as they work on the chart. */

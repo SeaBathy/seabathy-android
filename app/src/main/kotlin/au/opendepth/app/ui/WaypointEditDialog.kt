@@ -178,6 +178,21 @@ class WaypointEditDialog(
         WaypointSwatches.showIcon(iconSwatches, waypoint.icon)
         card.addView(iconRow)
 
+        /** Saves what was typed and chosen; false (with the error shown) when the name is taken. */
+        fun applyEdits(): Boolean {
+            val name = nameInput.text.toString().trim().ifBlank { waypoint.name }
+            if (!name.equals(waypoint.name, ignoreCase = true) && isNameTaken(name)) {
+                nameInput.error = "A waypoint called \"$name\" already exists"
+                return false
+            }
+            waypoint.name = name
+            waypoint.desc = descriptionInput.text.toString().trim().takeIf { it.isNotBlank() }
+            pickedColor?.let { waypoint.color = it }
+            pickedIcon?.let { waypoint.icon = it }
+            onChanged()
+            return true
+        }
+
         // Photos, each with the conditions when it was taken.
         val photos = waypoint.photos.orEmpty()
         if (photos.isNotEmpty() || onAddPhoto != null) {
@@ -187,7 +202,7 @@ class WaypointEditDialog(
                 strip.addView(ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     contentDescription = "Photo taken ${stamp(photo.takenMillis)}"
-                    setImageBitmap(decode(File(photosDir, photo.file), context.dp(THUMB_DP)))
+                    setImageBitmap(decode(waypointPhotoFile(photosDir, photo.file), context.dp(THUMB_DP)))
                     setOnClickListener { showPhoto(waypoint, photo, onChanged) { dialog.dismiss() } }
                 }, LinearLayout.LayoutParams(context.dp(THUMB_DP), context.dp(THUMB_DP)).apply { marginEnd = context.dp(6) })
             }
@@ -200,11 +215,8 @@ class WaypointEditDialog(
                     applySecondaryStyle(palette)
                     contentDescription = "Take a photo of this waypoint, saved with the tide and sea conditions"
                     setOnClickListener {
-                        // Keep what was typed and chosen before the camera opens.
-                        waypoint.desc = descriptionInput.text.toString().trim().takeIf { it.isNotBlank() }
-                        pickedColor?.let { waypoint.color = it }
-                        pickedIcon?.let { waypoint.icon = it }
-                        onChanged()
+                        // Keep what was typed and chosen (the name too) before the camera opens.
+                        if (!applyEdits()) return@setOnClickListener
                         dialog.dismiss()
                         onAddPhoto(waypoint)
                     }
@@ -261,17 +273,7 @@ class WaypointEditDialog(
                 text = "Save"
                 applyPrimaryStyle(palette)
                 setOnClickListener {
-                    val name = nameInput.text.toString().trim().ifBlank { waypoint.name }
-                    if (!name.equals(waypoint.name, ignoreCase = true) && isNameTaken(name)) {
-                        nameInput.error = "A waypoint called \"$name\" already exists"
-                        return@setOnClickListener
-                    }
-                    waypoint.name = name
-                    waypoint.desc = descriptionInput.text.toString().trim().takeIf { it.isNotBlank() }
-                    pickedColor?.let { waypoint.color = it }
-                    pickedIcon?.let { waypoint.icon = it }
-                    onChanged()
-                    dialog.dismiss()
+                    if (applyEdits()) dialog.dismiss()
                 }
             },
             spacedParams()
@@ -302,7 +304,7 @@ class WaypointEditDialog(
     /** A photo full width, with the conditions it was saved with. */
     private fun showPhoto(waypoint: Waypoint, photo: WaypointPhoto, onChanged: () -> Unit, closeEditor: () -> Unit) {
         val body = panels.body()
-        val file = File(photosDir, photo.file)
+        val file = waypointPhotoFile(photosDir, photo.file)
         body.addView(ImageView(context).apply {
             adjustViewBounds = true
             contentDescription = "Photo of ${waypoint.name}"
@@ -322,7 +324,7 @@ class WaypointEditDialog(
             panels.confirm("Delete this photo?", "The conditions saved with it go too.", confirmLabel = "Delete") {
                 waypoint.photos?.remove(photo)
                 if (waypoint.photos?.isEmpty() == true) waypoint.photos = null
-                file.delete()
+                file?.delete()
                 onChanged()
                 view.dismiss()
                 closeEditor()
@@ -332,7 +334,7 @@ class WaypointEditDialog(
     }
 
     /** A JPEG scaled down to about [px] across, upright, or null if it can't be read. */
-    private fun decode(file: File, px: Int): android.graphics.Bitmap? = runCatching {
+    private fun decode(file: File?, px: Int): android.graphics.Bitmap? = if (file == null) null else runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1
@@ -363,4 +365,16 @@ class WaypointEditDialog(
         const val ROOT_PADDING_DP = 12
         const val CARD_PADDING_DP = 20
     }
+}
+
+/**
+ * The waypoint photo called [name] in [dir], or null when [name] isn't a plain file name there.
+ * The names come from the saved waypoint list, which a restored backup replaces: one like
+ * "../something" must never reach a file outside the photos folder, and Gson can leave it null.
+ * Pure, unit-tested.
+ */
+fun waypointPhotoFile(dir: File, name: String?): File? {
+    if (name.isNullOrEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') || name.contains('\u0000')) return null
+    val file = File(dir, name)
+    return file.takeIf { runCatching { it.canonicalFile.parentFile == dir.canonicalFile }.getOrDefault(false) }
 }

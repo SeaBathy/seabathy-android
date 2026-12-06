@@ -34,6 +34,7 @@ class AppBackupTest {
         assertEquals(1, summary.waypoints)
         assertEquals(1, summary.tracks)
         assertEquals(1, summary.photos)
+        assertTrue(AppBackup.commitStaged(newFiles))
 
         val to = MemoryPrefs()
         to.edit().putString("overlay_layers_v2", "[this phone]").putString("gone", "x").commit()
@@ -61,6 +62,7 @@ class AppBackupTest {
         )
         val files = temp.newFolder("d")
         assertEquals(2, AppBackup.stage(ByteArrayInputStream(bytes), files)!!.waypoints)
+        assertTrue(AppBackup.commitStaged(files))
         val prefs = MemoryPrefs()
         prefs.edit().putString("wpts", """[{"id":"a","name":"mine"}]""").putString("other", "kept").commit()
         assertTrue(AppBackup.applyPending(prefs, files))
@@ -78,6 +80,7 @@ class AppBackupTest {
             "other/a.txt" to "x"
         )
         AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files))
         AppBackup.applyPending(MemoryPrefs(), files)
         assertFalse(File(files.parentFile, "evil.csv").exists())
         assertFalse(File(files, "other/a.txt").exists())

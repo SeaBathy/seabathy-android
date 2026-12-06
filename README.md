@@ -4,7 +4,7 @@
 Your depth maps in 3D, offline charts, tides and sea conditions. Works anywhere in the world.</p>
 
 <p align="center">
-  <img alt="Version 1.5.2" src="https://img.shields.io/badge/version-1.5.2-0f766e">
+  <img alt="Version 1.5.3" src="https://img.shields.io/badge/version-1.5.3-0f766e">
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white">
   <img alt="GPL-3.0 licence" src="https://img.shields.io/badge/licence-GPL--3.0-blue">
   <img alt="No ads, no tracking" src="https://img.shields.io/badge/ads%20%26%20tracking-none-success">
@@ -49,7 +49,7 @@ once it's on the phone. Free and open source, with no account, ads or tracking.
 | 🏝️ **3D seabed** | Rotate and fly over any depth layer. Exaggerate the height up to 100× so every reef wall stands out, drape satellite or offline maps over it, tap for depth and slope. |
 | 📶 **Works offline** | Save satellite maps, tides and sea conditions for the area you fish, then use them with no signal. |
 | 🌡️ **Tides and sea conditions** | Tide charts, wind, waves, swell, currents with moving flow lines, sea temperature and its breaks, chlorophyll, sea level and salinity. |
-| 🧭 **Plan the trip** | Waypoints, routes with the least depth on every leg against your draft, tracks, anchor and depth alarms, GPX in and out. |
+| 🧭 **Plan the trip** | Waypoints, routes with the least survey depth on every leg against your draft (a guide only), tracks, anchor and depth alarms, GPX in and out. |
 
 ## Screenshots
 
@@ -70,7 +70,7 @@ reef wall, channel and bommie stand out, with depth colours or satellite on top.
 
 ## Install
 
-1. Download **[`SeaBathy-1.5.2.apk`](download/SeaBathy-1.5.2.apk)** onto your phone (or
+1. Download **[`SeaBathy-1.5.3.apk`](download/SeaBathy-1.5.3.apk)** onto your phone (or
    from the Releases page).
 2. Open it. If Android asks, allow your browser or file manager to *install unknown apps*.
 3. Open SeaBathy. The first start shows the whole world; zoom in to where you go.
@@ -102,8 +102,8 @@ the area (drag the box to move it, or a corner to resize it). The depths
 come from GMRT, a free worldwide model built from ship surveys. They're sharpest where ships
 have surveyed and coarser elsewhere, and they're saved on the phone for offline use.
 
-**High detail** is offered in Australian waters (IMAS and multibeam surveys; while IMAS's server
-is closed, Geoscience Australia's AusBathyTopo models with the AusSeabed surveys), on US coasts
+**High detail** is offered in Australian waters (IMAS and multibeam surveys; when IMAS's server
+fails or refuses, Geoscience Australia's AusBathyTopo models with the AusSeabed surveys), on US coasts
 (NOAA, about 3 m), on surveyed Canadian coasts and harbours (CHS), in European seas (EMODnet,
 about 115 m), on New Zealand coasts surveyed by lidar since 2024 (LINZ, to about 25 m deep) and
 on Pacific island reef shallows (Digital Earth Pacific, a satellite estimate to about 10 m).
@@ -177,7 +177,7 @@ where fish gather.
 
 Tap the route button, then move the map so the crosshair is on each point and tap to add it
 (or tap waypoints). **Legs** lists each leg's bearing, distance, time, fuel and the least survey
-depth against your draft plus safety margin.
+depth against your draft plus safety margin. A guide only: it can miss shallows the surveys don't show.
 
 **Settings** → **Saved routes**: load, reverse, rename, export as GPX, or **Go** to navigate it.
 While navigating you get distance and bearing to the next point, cross-track error and ETA, with
@@ -201,7 +201,8 @@ the crosshair, if it has none), with the tide, sun and moon then, and the wind a
 <summary><b>Man overboard</b></summary>
 
 Tap the red **MOB** button at the top. It marks the boat's position (or the first GPS fix, if the
-GPS was off) as a waypoint, buzzes, and starts steering back to it.
+GPS was off) as a waypoint, buzzes, and starts steering back to it. An aid only: steering back needs
+GPS and SeaBathy open, so call for help first: VHF 16, 000 or your EPIRB.
 </details>
 
 <details>
@@ -211,7 +212,7 @@ Turn them on in **Settings → Australia** (they cover Australian waters only). 
 no-take in green, limited fishing in yellow, general use in blue; show all or only the no-take ones,
 and tap a zone for its official name and what's allowed.
 With the GPS on, the phone buzzes and warns you when the boat goes into a no-take zone. A guide
-only: the official zoning map is the law.
+only: the warning can be late or miss a zone, and the official zoning map is the law.
 </details>
 
 <details>
@@ -241,7 +242,8 @@ card…) to keep the newest five there. A SeaBathy Desktop backup adds its waypo
 
 **Settings** → **Anchor alarm** → **Drop anchor at the boat**. Set the alarm circle to your anchor
 line plus a boat length. It keeps watching with the screen off, and sounds if the boat drags out
-of the circle or the GPS goes quiet for a minute. **Stop anchor alarm** ends it.
+of the circle or the GPS goes quiet for a minute. **Stop anchor alarm** ends it. An aid only: it
+can't sound if the phone is off or flat, or if a battery saver stops SeaBathy, so keep an anchor watch.
 </details>
 
 <details>
@@ -284,7 +286,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Colour by slope instead of depth, so ledges and drop-offs stand out
 - Contour lines with depth labels, spaced to suit the depths on screen or as you choose
 - Shallow water striped red below a depth you pick, on every depth layer and in 3D
-- Depth under the crosshair, exact from a GeoTIFF or bounded from contour charts
+- Depth under the crosshair, taken straight from a GeoTIFF or bounded from contour charts
 - A quality setting (battery saver to maximum) so 1 GB+ surveys stay sharp on capable phones and light on older ones
 </details>
 
@@ -305,7 +307,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Saved routes with bearing, distance, time, arrival, fuel and least depth per leg; GPX in and out
 - Live navigation: DTW, BTW, XTE, SOG, COG, VMG, TTG and ETA, with arrival, off-course and shallow-water alarms (draft plus margin, tide included)
 - Boat profile: cruise speed, fuel burn, tank and reserve, draft and safety margin; true or magnetic bearings; course-up; night red filter
-- Anchor alarm with a swing circle, working with the screen off
+- Anchor alarm with a swing circle, working with the screen off (an aid only, it can fail)
 - Track recording with the screen off; tracks shown on the chart or shared as GPX
 </details>
 
@@ -336,11 +338,14 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - **[BathyPicker](https://github.com/SeaBathy/BathyPicker)**: draw a box anywhere in Australian waters and get a high-detail depth GeoTIFF for SeaBathy.
 - **[AT5 Chart Maker](https://github.com/SeaBathy/AT5-Chart-Maker)**: turn depth contours or satellite pictures into charts for Simrad, Lowrance and B&G plotters.
 
+Simrad, Lowrance and B&G are trademarks of their owners; SeaBathy is not affiliated with them.
+
 ## Privacy
 
 SeaBathy has no accounts, ads or analytics, and sends nothing to this project. When you use
 an online map or data service, your phone asks that service directly, so it sees your IP
-address and the area you asked for. Surveys, waypoints and tracks stay on your phone. The
+address and the area or position asked about (tides and sea conditions can follow the GPS
+position on their own when set to). Surveys, waypoints and tracks stay on your phone. The
 debug log is only shared if you share it.
 
 **Offline downloads:** the built-in offline source is Sentinel-2 cloudless, whose licence
@@ -353,6 +358,7 @@ project.
 - **Code:** GNU GPL-3.0, see [LICENSE](LICENSE): free to use, change and share; anyone who shares a copy or a changed version must keep it free and open source under the same licence.
 - **Libraries:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Full licence texts are in the app under Settings → About → Licences and credits.
 - **Maps and data:** each map's credit is shown on screen while it's shown. Every source, its credit and its terms: [DATA_ATTRIBUTION.md](DATA_ATTRIBUTION.md).
+- **Bundled data files** (in `app/src/main/assets`): not covered by the GPL; each keeps its source's licence. The OpenStreetMap-derived files (boat ramps, mooring areas, and marks from OpenStreetMap) are under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/). See "Bundled data files" in [DATA_ATTRIBUTION.md](DATA_ATTRIBUTION.md); the scripts that build them are in `tools/`.
 - **Building from source, architecture and tests:** [DEVELOPMENT.md](DEVELOPMENT.md) and [BUILD_AND_TEST.md](BUILD_AND_TEST.md).
 - **Changes:** [CHANGELOG.md](CHANGELOG.md). Contributions welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
 

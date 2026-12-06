@@ -41,13 +41,14 @@ enum class ZoneMode(val label: String) {
 
 /**
  * Marine park zones (Commonwealth and every state, from each authority's own zoning),
- * reef and island names, and boat ramps, bundled in assets/zones. Built by testing/zones
- * in the dev folder. Zones are a guide only: the official zoning maps are the law.
+ * reef and island names, and boat ramps, bundled in assets/zones. Built by
+ * tools/zones/build_zones.py. Zones are a guide only: the official zoning maps are the law.
  *
  * Properties: "n" park, "z" official zone name, "s" waters, "src" authority, and the class "c"
  * set from the zone name: "nt" no-take (sanctuary, marine national park, preservation...),
  * "lim" limited fishing (habitat protection, conservation park, special purpose...), "gen"
- * fishing under the usual rules.
+ * fishing under the usual rules. Seasonal zones also carry "from" and "to" ("MM-DD", both days
+ * included) and are left out of season: see [ZoneSeason].
  */
 class MarineZonesController(private val mapHolder: MapHolder, private val prefs: SharedPreferences) {
 
@@ -164,7 +165,10 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
     fun apply() {
         val style = mapHolder.style ?: return
         fun vis(on: Boolean) = PropertyFactory.visibility(if (on) Property.VISIBLE else Property.NONE)
-        val filter = if (mode == ZoneMode.NO_TAKE) Expression.eq(Expression.get("c"), Expression.literal("nt")) else Expression.literal(true)
+        // Seasonal zones out of season are left out. The date is taken each time the layers are set
+        // up (at every start of the chart and every change here): to the day is close enough.
+        val season = ZoneSeason.filter(ZoneSeason.today())
+        val filter = if (mode == ZoneMode.NO_TAKE) Expression.all(Expression.eq(Expression.get("c"), Expression.literal("nt")), season) else season
         runCatching {
             listOf(ZONE_FILL, ZONE_LINE, ZONE_LABEL).forEach { id ->
                 style.getLayer(id)?.let { layer ->
@@ -196,11 +200,16 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
             }
         }
         if (mode != ZoneMode.OFF) {
+            fun text(f: org.maplibre.geojson.Feature, key: String) =
+                runCatching { if (f.hasProperty(key)) f.getStringProperty(key) else null }.getOrNull()
+            val today = ZoneSeason.today()
             val zones = runCatching { map.queryRenderedFeatures(point, ZONE_FILL) }.getOrNull().orEmpty()
+                .filter { ZoneSeason.inForce(text(it, "from"), text(it, "to"), today) }
             val strictest = zones.maxByOrNull { RANK[it.getStringProperty("c")] ?: 0 }
             if (strictest != null) {
                 return describeZone(strictest.getStringProperty("c"), strictest.getStringProperty("n"),
-                    strictest.getStringProperty("z"), strictest.getStringProperty("s"), strictest.getStringProperty("src"))
+                    strictest.getStringProperty("z"), strictest.getStringProperty("s"), strictest.getStringProperty("src"),
+                    text(strictest, "from"), text(strictest, "to"))
             }
         }
         if (names) {
@@ -213,11 +222,13 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
     }
 
     companion object {
-        const val CREDIT = "Marine park zones: DCCEEW, GBRMPA, Queensland Government, NSW DPI, SA DEW, WA DPIRD, CAPAD 2024 (CC BY)"
+        const val CREDIT = "Marine park zones: DCCEEW, GBRMPA, Queensland Government, NSW DPI, SA DEW, WA DPIRD, the LIST (State of Tasmania), CAPAD 2024 (CC BY)"
         const val NAMES_CREDIT = "Names: Geoscience Australia gazetteer, GBRMPA (CC BY 4.0)"
         const val RAMPS_CREDIT = "Boat ramps: © OpenStreetMap contributors"
-        const val NOT_OFFICIAL = "A guide only, from government data that can lag behind changes. The official zoning map and rules " +
-            "for the park are the law: check them before you fish."
+        /** When the bundled zones were taken from the government data: change it whenever zones.geojson is rebuilt. */
+        const val DATA_DATE = "November 2026"
+        const val NOT_OFFICIAL = "A guide only, from government data as of $DATA_DATE that can lag behind changes. The official " +
+            "zoning map and rules for the park are the law: check them before you fish. Edges are simplified and can be about 10 m out."
 
         private const val KEY_MODE = "zones_mode"
         private const val KEY_NAMES = "zones_names"
@@ -241,22 +252,39 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
         private val SOURCE_NAMES = mapOf(
             "DCCEEW" to "Australian Marine Parks (DCCEEW)", "GBRMPA" to "Great Barrier Reef Marine Park Authority",
             "Qld Gov" to "Queensland Government", "NSW DPI" to "NSW DPI Fisheries", "SA DEW" to "SA Department for Environment and Water",
-            "WA DPIRD" to "WA DPIRD fishing orders", "CAPAD" to "CAPAD 2024 (park outline)")
+            "WA DPIRD" to "WA DPIRD fishing orders", "TAS LIST" to "the LIST, State of Tasmania (marine reserves)",
+            "CAPAD" to "CAPAD 2024 (park outline)")
+        /** Waters where CAPAD gives only the park outline, not its zoning. */
+        private val OUTLINE_ONLY = setOf("WA", "NT", "VIC", "TAS")
 
-        fun describeZone(c: String?, park: String?, zone: String?, state: String?, source: String?): MapInfo {
+        fun describeZone(c: String?, park: String?, zone: String?, state: String?, source: String?,
+                         from: String? = null, to: String? = null): MapInfo {
             val z = zone.orEmpty()
+            // GBR "Scientific Research (closed to public access)" zones: no entry without a permit.
+            val closedToPublic = z.contains("closed to public", ignoreCase = true)
             val restricted = z.contains("restricted access", ignoreCase = true) || z.contains("preservation", ignoreCase = true)
-            val (badge, colour, fishing) = when (c) {
-                "nt" -> Triple("No-take zone", NT_COLOUR, "No fishing or collecting of any kind." + if (restricted) " Entry is also restricted." else "")
-                "lim" -> Triple("Limited fishing", LIM_COLOUR, "Some fishing is allowed, with limits on gear, methods or species. Check this zone's rules.")
-                else -> Triple("General use", GEN_COLOUR, "Fishing is allowed under the usual rules for the park.")
+            val entry = when {
+                closedToPublic -> " Entry is not allowed without a permit."
+                restricted -> " Entry is also restricted."
+                else -> ""
             }
+            // A CAPAD park outline: the park's own zoning, sanctuary zones included, isn't in the data.
+            val outlineOnly = source == "CAPAD" && state != null && state in OUTLINE_ONLY
+            val (badge, colour, fishing) = when {
+                c == "nt" -> Triple("No-take zone", NT_COLOUR, "No fishing or collecting of any kind.$entry")
+                c == "lim" -> Triple("Limited fishing", LIM_COLOUR, "Some fishing is allowed, with limits on gear, methods or species. Check this zone's rules.")
+                outlineOnly -> Triple("General use", GEN_COLOUR,
+                    "Park outline: zoning isn't shown here and it may include sanctuary zones. Check the official zoning map.")
+                else -> Triple("General use", GEN_COLOUR, "Fishing may be allowed under the park's rules. Check the official rules.")
+            }
+            val season = ZoneSeason.label(from, to)
             val waters = state?.let { if (it == "COM") "Commonwealth" else it }
             return MapInfo(
                 badge = badge, badgeColour = Color.parseColor(colour),
                 title = park?.takeIf { it.isNotBlank() } ?: badge,
                 subtitle = listOfNotNull(zone?.takeIf { it.isNotBlank() }, waters).joinToString(" · "),
                 rows = listOfNotNull(au.opendepth.app.ui.InfoCard.Row("Fishing", fishing),
+                    season?.let { au.opendepth.app.ui.InfoCard.Row("Seasonal", "Applies $it") },
                     source?.takeIf { it.isNotBlank() }?.let { au.opendepth.app.ui.InfoCard.Row("Zoning from", SOURCE_NAMES[it] ?: it) }),
                 fine = "$NOT_OFFICIAL\n$CREDIT"
             )
@@ -290,13 +318,16 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
  */
 class NoTakeZones private constructor(private val zones: List<Zone>) {
 
-    class Zone(val name: String, val type: String, val west: Double, val south: Double, val east: Double, val north: Double, val polygons: List<List<DoubleArray>>)
+    /** [from] and [to]: the season of a seasonal zone ("MM-DD"), null for one in force all year. */
+    class Zone(val name: String, val type: String, val west: Double, val south: Double, val east: Double, val north: Double, val polygons: List<List<DoubleArray>>,
+               val from: String? = null, val to: String? = null)
 
     /** Every no-take zone, for writing their edges to a plotter file. */
     val all: List<Zone> get() = zones
 
-    /** The no-take zone containing the point, or null. */
-    fun at(lat: Double, lng: Double): Zone? = zones.firstOrNull { z ->
+    /** The no-take zone in force on [today] ("MM-DD") containing the point, or null. */
+    fun at(lat: Double, lng: Double, today: String = ZoneSeason.today()): Zone? = zones.firstOrNull { z ->
+        ZoneSeason.inForce(z.from, z.to, today) &&
         lat >= z.south && lat <= z.north && lng >= z.west && lng <= z.east && z.polygons.any { rings -> inside(rings, lng, lat) }
     }
 
@@ -324,7 +355,8 @@ class NoTakeZones private constructor(private val zones: List<Zone>) {
                         w = minOf(w, outer[k]); e = maxOf(e, outer[k]); s = minOf(s, outer[k + 1]); n = maxOf(n, outer[k + 1])
                     }
                 }
-                out += Zone(p.optString("n"), p.optString("z"), w, s, e, n, polygons)
+                out += Zone(p.optString("n"), p.optString("z"), w, s, e, n, polygons,
+                    p.optString("from").takeIf { it.isNotEmpty() }, p.optString("to").takeIf { it.isNotEmpty() })
             }
             return NoTakeZones(out)
         }
@@ -357,5 +389,59 @@ class NoTakeZones private constructor(private val zones: List<Zone>) {
             }
             return inside
         }
+    }
+}
+
+/**
+ * Seasonal zones: a zone with "from" and "to" ("MM-DD", both days included) applies only in that
+ * season, which may run over the new year (from after to). The seasonal zones are in South
+ * Australia, so the day is taken there. A season that can't be read counts as all year: the zone
+ * is then always shown and warned about, the safe side.
+ */
+object ZoneSeason {
+    private val MMDD = Regex("(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** Today as "MM-DD" in Adelaide. */
+    fun today(nowMillis: Long = System.currentTimeMillis()): String {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Australia/Adelaide"))
+        cal.timeInMillis = nowMillis
+        return String.format(java.util.Locale.ROOT, "%02d-%02d", cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH))
+    }
+
+    /** Whether a zone with this season applies on [today]; true for no season or one that can't be read. */
+    fun inForce(from: String?, to: String?, today: String): Boolean {
+        val f = from?.takeIf { MMDD.matches(it) } ?: return true
+        val t = to?.takeIf { MMDD.matches(it) } ?: return true
+        return if (f <= t) today >= f && today <= t else today >= f || today <= t
+    }
+
+    /** "1 Nov to 30 Apr", or null when there is no season that can be read. */
+    fun label(from: String?, to: String?): String? {
+        val f = from?.takeIf { MMDD.matches(it) } ?: return null
+        val t = to?.takeIf { MMDD.matches(it) } ?: return null
+        return "${day(f)} to ${day(t)}"
+    }
+
+    private fun day(mmdd: String) = "${mmdd.substring(3).toInt()} ${MONTHS[mmdd.substring(0, 2).toInt() - 1]}"
+
+    /**
+     * The same test as [inForce] as a map layer filter, for [today]. "MM-DD" strings sort in date
+     * order, so plain string comparison works. Anything that isn't a 5-letter string counts as all
+     * year. any() and all() stop at the first answer, so the comparisons only see strings.
+     */
+    fun filter(today: String): Expression {
+        val from = Expression.get("from")
+        val to = Expression.get("to")
+        val day = Expression.literal(today)
+        fun unreadable(v: Expression) = Expression.any(
+            Expression.neq(Expression.typeOf(v), Expression.literal("string")),
+            Expression.neq(Expression.length(v), Expression.literal(5)))
+        return Expression.any(
+            unreadable(from), unreadable(to),
+            Expression.switchCase(
+                Expression.lte(from, to),
+                Expression.all(Expression.lte(from, day), Expression.lte(day, to)),
+                Expression.any(Expression.lte(from, day), Expression.lte(day, to))))
     }
 }

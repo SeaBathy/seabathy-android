@@ -156,6 +156,13 @@ class GdalTileSource private constructor(
     override val deepestMetres: Double = info.deepestMetres
     override val hasData: Boolean get() = shallowestMetres.isFinite() && deepestMetres.isFinite()
 
+    /**
+     * Changes when the file behind this layer does (see [sourceFingerprint]):
+     * in the tile URL, so MapLibre's own cache doesn't keep old tiles either.
+     */
+    var sourceStamp: Int = 0
+        private set
+
     val projectionLabel: String get() = info.projection.label
     val nativeWidth: Int get() = info.width
     val nativeHeight: Int get() = info.height
@@ -313,10 +320,7 @@ class GdalTileSource private constructor(
             if (result != gdalconstConstants.CE_None) return null
 
             val raw = buffer[0]
-            val noData = info.noData
-            val isNoData = raw.isNaN() || raw.isInfinite() ||
-                (noData != null && !noData.isNaN() && abs(raw - noData) <= abs(noData) * 1e-6 + 1e-6)
-            if (isNoData) return null
+            if (GdalDepthImporter.isNoData(raw, info.noData)) return null
             return (if (info.positiveDown) -raw else raw).toDouble()
         }
     }
@@ -789,6 +793,8 @@ class GdalTileSource private constructor(
                 val known = statsKey?.let { key ->
                     stats.getString(key, null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
                         ?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+                        // Saved by an older version with a fill value counted as a depth: count again.
+                        ?.takeIf { (lo, hi) -> abs(lo) < GdalDepthImporter.SENTINEL_MAGNITUDE && abs(hi) < GdalDepthImporter.SENTINEL_MAGNITUDE }
                 }
                 val info = GdalDepthImporter.resolveRasterInfo(dataset, known)
                 if (known == null && statsKey != null && info.rawMin.isFinite() && info.rawMax.isFinite()) {
@@ -796,10 +802,27 @@ class GdalTileSource private constructor(
                 }
                 // Tiles cached with stripes for another shallow-water mark are emptied here.
                 val shallowMetres = ShallowWater.markMetres
-                cache = GdalTileCache.open(cacheFile, colourCacheKey(defaultColourTileSize, shallowMetres))
+                val colourCache = GdalTileCache.open(cacheFile, colourCacheKey(defaultColourTileSize, shallowMetres))
+                cache = colourCache
                 deleteOldElevationCache(cacheFile)
                 val valuesCache = GdalTileCache.open(valuesCacheFileFor(cacheFile), valuesCacheKey(defaultColourTileSize))
-                GdalTileSource(dataset, info, cache, valuesCache, shallowMetres) { GdalDepthImporter.openDataset(context, sourcePath) }
+                // A file replaced at the same place since its tiles were cached:
+                // they hold the old survey's colours and depths, so start again.
+                val fingerprint = sourceFingerprint(statsKey, info)
+                val stored = runCatching { colourCache.meta(SOURCE_META) }.getOrNull()
+                if (stored != fingerprint) {
+                    DiagnosticLog.log(TAG, "tile caches emptied: ${if (stored == null) "no record of their file" else "the file has changed"}")
+                    try {
+                        colourCache.clear()
+                        valuesCache.clear()
+                        colourCache.setMeta(SOURCE_META, fingerprint)
+                    } catch (error: Throwable) {
+                        valuesCache.close()
+                        throw error
+                    }
+                }
+                GdalTileSource(dataset, info, colourCache, valuesCache, shallowMetres) { GdalDepthImporter.openDataset(context, sourcePath) }
+                    .also { it.sourceStamp = fingerprint.hashCode() }
             } catch (error: Throwable) {
                 // The colour cache, opened first, isn't closed by a later failure on its own.
                 cache?.close()
@@ -811,12 +834,61 @@ class GdalTileSource private constructor(
 
         private const val STATS_PREFS = "gdal_band_stats"
 
-        /** Identifies one exact version of a file: path, size and modified time. */
+        /**
+         * Identifies one exact version of a file: path, size and modified
+         * time. A picked document read in place (`/vsiseabathyfd/<fd>/`) is
+         * never a real file and its descriptor number changes every run, so
+         * it is known by the file the descriptor is open on instead (device,
+         * inode, size and modified time from fstat). Null when unknown.
+         */
         private fun statsKeyFor(path: String): String? {
+            descriptorOf(path)?.let { fd -> return descriptorStatsKey(fd) }
             val file = File(path)
             if (!file.isFile) return null
             return "${file.absolutePath}|${file.length()}|${file.lastModified()}"
         }
+
+        /** The descriptor number in a `/vsiseabathyfd/<fd>/...` path, or null for any other path. */
+        internal fun descriptorOf(path: String): Int? {
+            val prefix = "/vsiseabathyfd/"
+            if (!path.startsWith(prefix)) return null
+            return path.removePrefix(prefix).substringBefore('/').toIntOrNull()?.takeIf { it >= 0 }
+        }
+
+        private fun descriptorStatsKey(fd: Int): String? = runCatching {
+            // A duplicate of the descriptor, so closing it leaves the open document alone.
+            android.os.ParcelFileDescriptor.fromFd(fd).use { pfd ->
+                val st = android.system.Os.fstat(pfd.fileDescriptor)
+                if (st.st_size <= 0L) null else "fd|${st.st_dev}|${st.st_ino}|${st.st_size}|${st.st_mtime}"
+            }
+        }.onFailure { DiagnosticLog.logError(TAG, "fstat of a picked file FAILED; statistics not cached", it) }
+            .getOrNull()
+
+        /**
+         * What the tile caches were drawn from: the file's version (see
+         * [statsKeyFor]) where known, and the raster's own size, placing and
+         * depth range, which also change when a file is replaced.
+         */
+        internal fun sourceFingerprint(statsKey: String?, info: GdalDepthImporter.RasterInfo): String =
+            sourceFingerprint(
+                statsKey, info.width, info.height,
+                doubleArrayOf(info.transform.originX, info.transform.pixelWidth, info.transform.originY, info.transform.pixelHeight),
+                info.rawMin, info.rawMax
+            )
+
+        internal fun sourceFingerprint(
+            statsKey: String?,
+            width: Int,
+            height: Int,
+            transform: DoubleArray,
+            rawMin: Double,
+            rawMax: Double
+        ): String = listOf(
+            statsKey ?: "?", "${width}x$height", transform.joinToString(","), "$rawMin,$rawMax"
+        ).joinToString("|")
+
+        /** The colour cache's record of the [sourceFingerprint] its tiles (and the values cache's) came from. */
+        private const val SOURCE_META = "source"
 
         /**
          * Older builds also cached elevation tiles for a MapLibre

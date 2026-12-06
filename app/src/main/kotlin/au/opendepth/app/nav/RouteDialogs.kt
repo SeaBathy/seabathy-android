@@ -193,7 +193,7 @@ class RouteDialogs(
                 append("${plan.legs.size} legs, ${f.distance(plan.totalNm)}, ${f.duration(plan.totalHours)}")
                 plan.totalHours?.let { append("\nArrive ${f.clock(departureMillis + (it * RoutePlan.HOUR_MS).toLong(), departureMillis)}") }
                 plan.totalFuelLitres?.let { fuel ->
-                    append("\nFuel ${f.fuel(fuel)}")
+                    append("\nFuel ${f.fuel(fuel)} (an estimate)")
                     val usable = settings.usableFuelLitres
                     if (usable > 0) {
                         append(if (fuel > usable) "  ⚠ more than the usable ${f.fuel(usable)}" else ", leaving ${f.fuel(usable - fuel)} plus reserve")
@@ -233,7 +233,7 @@ class RouteDialogs(
         val needed = result.neededTideM + offset
         val endLabel = if (result.knownUntilMillis >= w.untilMillis) "the end of tomorrow" else f.clock(result.knownUntilMillis, w.fromMillis)
         val summary = if (result.alwaysClear) {
-            "$where Enough water for your ${f.depth(minDepth)} (draft + margin) at every tide until $endLabel."
+            "$where The surveys suggest enough water for your ${f.depth(minDepth)} (draft + margin) at every tide until $endLabel: a guide, not a guarantee."
         } else {
             "$where Your ${f.depth(minDepth)} (draft + margin) needs a tide of ${f.tideHeight(needed)} or more." +
                 if (!result.neverClear) "" else "\n⚠ Not enough water until $endLabel: the highest tide, " +
@@ -279,7 +279,7 @@ class RouteDialogs(
                     (if (others.isEmpty()) "." else "; short at leg${if (others.size > 1) "s" else ""} ${others.joinToString(", ")} too.") +
                     unknown
             }
-            else -> "Leaving now, each leg's shallowest charted point has at least ${f.depth(worst.waterM)} as you pass it " +
+            else -> "Leaving now, the surveys suggest each leg's shallowest charted point has at least ${f.depth(worst.waterM)} as you pass it " +
                 "(least at leg ${worst.legNumber}, about ${f.clock(worst.arrivalMillis, w.fromMillis)})." + unknown
         }
         return plainText(text).apply { if (worst == null || p.short.isNotEmpty()) setTextColor(0xFFFF6B6B.toInt()) }

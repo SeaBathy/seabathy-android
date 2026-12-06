@@ -1,8 +1,6 @@
 package au.opendepth.app.ui
 
 import android.content.Context
-import android.view.View
-import android.widget.AdapterView
 import au.opendepth.app.map.MapStyleCoordinator
 import au.opendepth.app.settings.BasemapType
 
@@ -18,30 +16,20 @@ class BasemapSelector(
             PaletteSpinnerAdapter(context, OPTIONS.map { it.second })
         sync()
 
-        views.basemapSpinner.onItemSelectedListener =
-            object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parent: AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long
-                ) {
-                    val selected = OPTIONS[position].first
+        // Picks only: sync()'s setSelection(index, false) also fires a posted
+        // onItemSelected, which opened the Custom panel unasked.
+        views.basemapSpinner.onUserPick = { position ->
+            val selected = OPTIONS[position].first
 
-                    // Always opens the picker, even if a custom basemap is
-                    // already configured, so it can also be used to switch
-                    // between presets or edit the saved link.
-                    if (selected == BasemapType.CUSTOM) {
-                        openCustomBasemapPicker()
-                        return
-                    }
-
-                    if (selected == styleCoordinator.currentType) return
-                    styleCoordinator.rebuild(selected)
-                }
-
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            // Always opens the picker, even if a custom basemap is
+            // already configured, so it can also be used to switch
+            // between presets or edit the saved link.
+            if (selected == BasemapType.CUSTOM) {
+                openCustomBasemapPicker()
+            } else if (selected != styleCoordinator.currentType) {
+                styleCoordinator.rebuild(selected)
             }
+        }
     }
 
     /** Puts the spinner back in step with the coordinator's current basemap. */

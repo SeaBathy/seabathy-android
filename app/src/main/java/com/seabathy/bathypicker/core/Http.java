@@ -90,7 +90,12 @@ public final class Http {
                 if (con != null && !ok) con.disconnect();
             }
         }
-        throw last != null ? last : new IOException("Download failed");
+        if (last == null) throw new IOException("Download failed");
+        String why = last.getMessage() != null ? last.getMessage() : last.getClass().getSimpleName();
+        if (why.startsWith("HTTP ")) throw last;  // "HTTP 503 from host" already names the server
+        // A timeout, reset or refused connection: name the server, so callers can tell which one
+        // stopped answering, and so a timeout isn't mistaken for a Cancel (both are InterruptedIOException).
+        throw new IOException("No answer from " + host + " (" + why + ")", last);
     }
 
     /** The same from a file on this device (a file: URL), such as a GeoTIFF a server made for the box. */

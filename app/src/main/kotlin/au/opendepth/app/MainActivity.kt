@@ -232,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             // Drop back to off so the button does not claim to be tracking.
             gpsController.turnOff()
+            cancelPendingMob()
             explainLocationRefused(approximateOnly = granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
         }
         updateGpsButton()
@@ -257,11 +258,20 @@ class MainActivity : AppCompatActivity() {
         views = MainViews(this)
         // The one agreement that covers every feature (see SafetyTerms); posted so it sits above startup cards.
         window.decorView.post { au.opendepth.app.ui.SafetyTerms.showIfNeeded(this, preferences) }
+        if (au.opendepth.app.backup.AppBackup.takeRestoreFailed(filesDir)) {
+            window.decorView.post { showAlert("Couldn't restore the backup, so nothing was changed. The phone may be short of space: free some and restore it again.") }
+        }
 
         buildDomain()
         buildUi()
 
         waypointStore.load()
+        // A photo being taken when Android closed the app: its result comes after onStart.
+        savedInstanceState?.let { state ->
+            val id = state.getString(STATE_PHOTO_FOR_ID)
+            val file = au.opendepth.app.ui.waypointPhotoFile(java.io.File(filesDir, PHOTOS_DIR), state.getString(STATE_PHOTO_FOR_FILE))
+            if (id != null && file != null) photoFor = id to file
+        }
         dataSourceStore.load()
         visual = settingsRepository.loadVisual()
         // Before any position is written: the waypoint list below, then the chart readout.
@@ -455,7 +465,7 @@ class MainActivity : AppCompatActivity() {
                 noteApproximate(location)
                 if (::conditions.isInitialized) conditions.onLocation(location.latitude, location.longitude)
                 terrain3d.updateBoat(location)
-                if (mobPending) markOverboard(location)
+                if (mob != null) onMobFix(location)
                 checkNoTake(location.latitude, location.longitude)
                 if (::fishingTools.isInitialized) fishingTools.onLocation(location)
             },
@@ -485,7 +495,8 @@ class MainActivity : AppCompatActivity() {
                 (if (::conditions.isInitialized) conditions.credits() else emptyList()) +
                     (if (::navMarks.isInitialized && navMarks.visible) listOf(au.opendepth.app.map.NavMarksController.CREDIT) else emptyList()) +
                     zoneCredits() +
-                    (if (::fishing.isInitialized) fishing.credits() else emptyList())
+                    (if (::fishing.isInitialized) fishing.credits() else emptyList()) +
+                    (if (::navFeature.isInitialized) navFeature.tides.credits() else emptyList())
             }
         )
         watchConnectivity()
@@ -521,6 +532,7 @@ class MainActivity : AppCompatActivity() {
                     return { lat, lng -> sources.firstNotNullOfOrNull { runCatching { it.sampleMetres(lat, lng) }.getOrNull() } }
                 }
                 override fun routeToolActive() = tool == ToolMode.ROUTE
+                override fun creditsChanged() = styleCoordinator.refreshAttribution()
                 override fun mapCentre() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
                 override fun startGpsFollow() = followWithGps()
                 override fun lastKnownPosition() = lastKnownPhonePosition()
@@ -597,7 +609,8 @@ class MainActivity : AppCompatActivity() {
                     lat = lat,
                     lng = lng,
                     color = Waypoint.DEFAULT_COLOR,
-                    description = String.format(Locale.US, "Depth %.1f m (marked in 3D)", kotlin.math.abs(depth))
+                    // Signed: a drying bank is "Dries 1.5 m", not 1.5 m of water.
+                    description = Terrain3DNote.describe(depth, navFeature.settings.units.depth)
                 )
                 refreshWaypoints()
                 waypoint
@@ -1002,6 +1015,8 @@ class MainActivity : AppCompatActivity() {
         if (gpsController.cycleMode() == GpsController.Mode.OFF) {
             gpsController.stop()
             gpsController.clearMarker()
+            // Turning the GPS off is how a waiting man overboard is called off: it must not fire later.
+            cancelPendingMob()
             // Otherwise a GPS-speed ETA keeps using the last fix's speed.
             routeController.updateGpsSpeedKnots(null)
             navFeature.refreshRoute()
@@ -1380,7 +1395,8 @@ class MainActivity : AppCompatActivity() {
             onChanged = ::refreshWaypoints,
             onJumpTo = onJumpTo,
             onDelete = { target ->
-                target.photos?.forEach { java.io.File(java.io.File(filesDir, PHOTOS_DIR), it.file).delete() }
+                // Only plain names in the photos folder: a restored backup's list isn't trusted.
+                target.photos?.forEach { au.opendepth.app.ui.waypointPhotoFile(java.io.File(filesDir, PHOTOS_DIR), it.file)?.delete() }
                 waypointStore.remove(target)
                 refreshWaypoints()
             },
@@ -1707,7 +1723,7 @@ class MainActivity : AppCompatActivity() {
         val was = inNoTake
         inNoTake = name
         if (name == null) {
-            toastLong("You've left the no-take zone ($was)")
+            toastLong("SeaBathy no longer shows you in a no-take zone ($was)")
             return
         }
         runCatching {
@@ -1725,7 +1741,7 @@ class MainActivity : AppCompatActivity() {
             title = "You're in a no-take zone"
             subtitle = name
             paragraphs += "No fishing or collecting here."
-            fine = au.opendepth.app.map.MarineZonesController.NOT_OFFICIAL
+            fine = au.opendepth.app.map.MarineZonesController.NOT_OFFICIAL + " The warning can be late or miss a zone."
             actions += au.opendepth.app.ui.InfoCard.Action("Stop warnings") { zones.setWarn(false) }
             actions += au.opendepth.app.ui.InfoCard.Action("OK", primary = true)
         }.show()
@@ -1733,30 +1749,134 @@ class MainActivity : AppCompatActivity() {
 
     // Man overboard ------------------------------------------------------------------
 
-    /** Waiting for a GPS fix to mark a man overboard at. */
-    private var mobPending = false
-
-    /**
-     * Man overboard: marks the boat's position (the latest GPS fix, if it's
-     * fresh) and starts steering back to it. With no fresh fix, the GPS is
-     * turned on and the mark goes down at the first fix.
-     */
-    private fun manOverboard() {
-        val fix = recentFix()
-        if (fix != null) {
-            markOverboard(fix)
-            return
-        }
-        mobPending = true
-        followWithGps()
-        toastLong("Man overboard: waiting for GPS, the mark goes down at the first fix. Call for help: VHF 16, 000 or your EPIRB.")
+    /** A man overboard waiting for a good GPS fix: when it was pressed, and its approximate mark if one is down. */
+    private class PendingMob(val pressedAtMillis: Long, val pressedElapsed: Long) {
+        var provisionalId: String? = null
     }
 
-    private fun markOverboard(fix: android.location.Location) {
-        mobPending = false
-        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(fix.time))
-        var name = "MOB $time"
-        if (waypointStore.isNameTaken(name)) name = waypointStore.nextDefaultName()
+    /** The man overboard waiting for a good fix, or null. Called off when the GPS is turned off. */
+    private var mob: PendingMob? = null
+
+    /**
+     * Man overboard: marks the boat's position at a GPS fix that is recent and accurate (see
+     * [MobFix]) and starts steering back to it. With only a rough recent fix, an approximate mark
+     * goes down at once and moves to the first good fix. With neither, the GPS is turned on and
+     * the mark goes down at the first good fix. A remembered position minutes old is never used.
+     */
+    private fun manOverboard() {
+        // Each press is its own man overboard: an earlier one still waiting is no longer corrected.
+        val pending = PendingMob(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+        mob = pending
+        gpsController.last?.let { onMobFix(it) }
+        // Starting the GPS can hand over a position at once, so the messages below come after it.
+        if (mob === pending) followWithGps()
+        if (mob !== pending || pending.provisionalId != null) return
+        if (!gpsController.isLocationOn) {
+            toastLong("Man overboard NOT marked yet: Location is off. Turn it on in Android's settings and the mark goes down at the first good GPS fix. Call for help: VHF 16, 000 or your EPIRB.")
+        } else {
+            toastLong("Man overboard: waiting for a good GPS fix, the mark goes down then. Steering back needs GPS and SeaBathy open. Call for help: VHF 16, 000 or your EPIRB.")
+        }
+        views.mapView.postDelayed({
+            if (mob === pending && pending.provisionalId == null) toastLong("Man overboard still NOT marked: no good GPS fix yet.")
+        }, MOB_STILL_WAITING_MS)
+    }
+
+    /** A position while a man overboard is waiting: marks, corrects or asks, as [MobFix] decides. */
+    private fun onMobFix(fix: android.location.Location) {
+        val pending = mob ?: return
+        val quality = MobFix.quality(fixAgeMs(fix), fix.hasAccuracy(), fix.accuracy)
+        val waited = android.os.SystemClock.elapsedRealtime() - pending.pressedElapsed
+        when (MobFix.onFix(waited, pending.provisionalId != null, quality)) {
+            MobFix.Action.WAIT -> Unit
+            MobFix.Action.MARK -> {
+                mob = null
+                markOverboard(fix, pending.pressedAtMillis)
+            }
+            MobFix.Action.PROVISIONAL -> markOverboardApproximately(pending, fix)
+            MobFix.Action.CORRECT -> {
+                mob = null
+                correctOverboard(pending, fix)
+            }
+            MobFix.Action.ASK -> {
+                mob = null
+                askMarkOverboardHere(pending)
+            }
+            MobFix.Action.GIVE_UP -> {
+                mob = null
+                toastLong("No good GPS fix came to correct the man overboard mark: it stays approximate.")
+            }
+        }
+    }
+
+    /** How old [fix] is, by the phone's uptime clock where it can (a wrong date can't throw it). */
+    private fun fixAgeMs(fix: android.location.Location): Long =
+        if (fix.elapsedRealtimeNanos > 0L) (android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000L
+        else System.currentTimeMillis() - fix.time
+
+    /** A waiting man overboard is called off (the GPS was turned off or not allowed): it must not fire later somewhere else. */
+    private fun cancelPendingMob() {
+        val pending = mob ?: return
+        mob = null
+        toastLong(
+            if (pending.provisionalId == null) "Man overboard NOT marked: the GPS is off."
+            else "The man overboard mark stays approximate: the GPS is off."
+        )
+    }
+
+    private fun clockTime(millis: Long): String =
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(millis))
+
+    private fun mobName(time: String): String =
+        "MOB $time".let { if (waypointStore.isNameTaken(it)) waypointStore.nextDefaultName() else it }
+
+    /** An approximate mark at a recent but rough fix, moved by [correctOverboard] when a good one comes. */
+    private fun markOverboardApproximately(pending: PendingMob, fix: android.location.Location) {
+        val time = clockTime(pending.pressedAtMillis)
+        val within = Math.round(fix.accuracy)
+        val name = mobName(time)
+        val waypoint = waypointStore.add(
+            name = name,
+            lat = fix.latitude,
+            lng = fix.longitude,
+            color = Waypoint.DEFAULT_COLOR,
+            description = "Man overboard, marked at $time. Approximate position, within about $within m.",
+            icon = "mob"
+        )
+        // Before steering starts: that can hand over a good fix at once, which then moves this mark.
+        pending.provisionalId = waypoint.id
+        refreshWaypoints()
+        vibrateMob()
+        toastLong("Man overboard marked at an approximate position, within about $within m. It moves to the first good GPS fix. Call for help too: VHF 16, 000 or your EPIRB.")
+        navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, name)), name, quiet = true)
+    }
+
+    /** The approximate mark moved to the first good fix, and steering restarted to it. */
+    private fun correctOverboard(pending: PendingMob, fix: android.location.Location) {
+        // Deleted meanwhile: taken as called off, nothing is put back.
+        val waypoint = pending.provisionalId?.let { waypointStore.byId(it) } ?: return
+        waypoint.lat = fix.latitude
+        waypoint.lng = fix.longitude
+        waypoint.desc = "Man overboard, marked at ${clockTime(pending.pressedAtMillis)}. Moved to a good GPS fix at ${clockTime(System.currentTimeMillis())}."
+        refreshWaypoints()
+        toastLong("Man overboard position corrected to a good GPS fix. Steering back to it.")
+        navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, waypoint.name)), waypoint.name, quiet = true)
+    }
+
+    /** The first fix came long after MOB was pressed: the boat has moved, so ask rather than mark it silently. */
+    private fun askMarkOverboardHere(pending: PendingMob) {
+        if (isFinishing || isDestroyed) return
+        val minutes = ((System.currentTimeMillis() - pending.pressedAtMillis) / 60_000L).coerceAtLeast(1L)
+        panels.confirm(
+            title = "Mark man overboard here?",
+            message = "MOB was pressed at ${clockTime(pending.pressedAtMillis)}, $minutes min ago, and no GPS fix came until now. The boat has likely moved since.",
+            confirmLabel = "Mark here",
+            destructive = false
+        ) { manOverboard() }
+    }
+
+    private fun markOverboard(fix: android.location.Location, pressedAtMillis: Long) {
+        val time = clockTime(pressedAtMillis)
+        val name = mobName(time)
         waypointStore.add(
             name = name,
             lat = fix.latitude,
@@ -1767,6 +1887,11 @@ class MainActivity : AppCompatActivity() {
         )
         refreshWaypoints()
         navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, name)), name, quiet = true)
+        vibrateMob()
+        toastLong("Man overboard marked. Steering back to it while GPS works and SeaBathy stays open. Call for help too: VHF 16, 000 or your EPIRB.")
+    }
+
+    private fun vibrateMob() {
         runCatching {
             val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
@@ -1775,7 +1900,6 @@ class MainActivity : AppCompatActivity() {
             }
             vibrator?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400), -1))
         }
-        toastLong("Man overboard marked. Steering back to it. Call for help too: VHF 16, 000 or your EPIRB.")
     }
 
     /** @return an error message to show on the name field, or null on success. */
@@ -1978,6 +2102,7 @@ class MainActivity : AppCompatActivity() {
             sidePanel.close()
             terrain3d.open(
                 name = opened.name,
+                credit = overlays.creditFor(opened.id),
                 depthSource = source,
                 marks = waypointStore.all,
                 region = visibleRegionWithin(source.bounds),
@@ -2212,8 +2337,9 @@ class MainActivity : AppCompatActivity() {
         navFeature.onDestroy()
         if (::fishingTools.isInitialized) fishingTools.release()
         if (::fishing.isInitialized) fishing.release()
-        conditions.release()
+        // 3D closes first: closing it resumes the sea conditions' timer, which release() then stops.
         terrain3d.close()
+        conditions.release()
         gpsController.stop()
         depthQueryJob?.cancel()
         scope.cancel()
@@ -2226,6 +2352,11 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         views.mapView.onSaveInstanceState(outState)
+        // Android may close the app while the camera is open: the photo still finds its waypoint after.
+        photoFor?.let { (id, file) ->
+            outState.putString(STATE_PHOTO_FOR_ID, id)
+            outState.putString(STATE_PHOTO_FOR_FILE, file.name)
+        }
     }
 
     override fun onLowMemory() {
@@ -2235,14 +2366,18 @@ class MainActivity : AppCompatActivity() {
 
     /** Public: the download service uses these to build its notification's intent. */
     companion object {
-        /** A fix older than this is too stale to mark a man overboard at, or to say where the phone is. */
+        /** A fix older than this is too stale to say where the phone is (man overboard has its own, stricter check: [MobFix]). */
         private const val MOB_FIX_MAX_AGE_MS = 30_000L
+        /** Still no good fix this long after MOB was pressed: said again. */
+        private const val MOB_STILL_WAITING_MS = 30_000L
         /** A photo no older than this was most likely taken where the phone still is. */
         private const val PHOTO_JUST_TAKEN_MS = 10 * 60_000L
         /** Waypoint photos, under the app's files folder (backed up with the rest). */
         const val PHOTOS_DIR = "photos"
         private const val PHOTO_MAX_PX = 1600
         private const val PHOTO_QUALITY = 85
+        private const val STATE_PHOTO_FOR_ID = "photo_for_id"
+        private const val STATE_PHOTO_FOR_FILE = "photo_for_file"
         const val TAG = "SeaBathy"
         const val PREFERENCES_NAME = "od"
         const val DEPTH_QUERY_DEBOUNCE_MS = 60L

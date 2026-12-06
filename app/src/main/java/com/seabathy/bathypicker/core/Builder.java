@@ -1,6 +1,7 @@
 // The resampling and scale steps follow GDAL's gdalwarpkernel.cpp and gdalwarpoperation.cpp:
-// Copyright (c) 2003, Frank Warmerdam; Copyright (c) 2007-2013, Even Rouault. MIT licence; see
-// licenses/GDAL-LICENSE.txt.
+// Copyright (c) 2003, Frank Warmerdam; Copyright (c) 2007-2013, Even Rouault. SPDX-License-Identifier: MIT.
+// The full notice is in app/src/main/assets/licenses.txt ("GDAL licence, for the parts of the
+// high-detail depths engine").
 package com.seabathy.bathypicker.core;
 
 import java.io.File;
@@ -40,6 +41,14 @@ public final class Builder {
     private float outNodata = NODATA;
     /** For tests: -1 picks overviews like gdalwarp; 0 always reads full resolution (gdalwarp -ovr NONE). */
     public static int forceLevel = -1;
+    /**
+     * The most source pixels one paint holds in memory at once (32 MB of floats). A survey with no
+     * overviews read for a coarse output would otherwise need hundreds of MB per work block; past
+     * this the block is painted in parts, which gives the same pixels. Tests make it smaller.
+     */
+    static long maxWindowPx = 8L << 20;
+    /** A layer with fewer output pixels per source pixel than this is being shrunk. */
+    static final double SHRUNK = 0.9;
 
     private final Planner.Plan plan;
     private final Job job;
@@ -53,6 +62,8 @@ public final class Builder {
     final double[] gt = new double[6];
     final boolean geographic;
     final String resampling;
+    /** Shrunk layers keep the shallowest value under each output pixel (see method()). */
+    final boolean shoalest;
 
     /** One source: an IMAS zone file, or one file of an original survey. */
     static final class Layer {
@@ -191,6 +202,7 @@ public final class Builder {
             if (!plan.chosen.isEmpty() && plan.imasResM != null && plan.resM < plan.imasResM * 0.99) r = "bilinear";
         }
         this.resampling = r;
+        this.shoalest = plan.p.resampling.equals("auto") || plan.shoalest;
 
         double[] b = plan.p.bbox();
         double minX, minY, maxX, maxY, res;
@@ -368,6 +380,10 @@ public final class Builder {
         }
         job.add(String.format(Locale.ROOT, "Output %d x %d pixels at %s m, %s resampling, %s", width, height,
                 Planner.g(plan.resM), resampling, geographic ? "EPSG:4326" : "EPSG:9473"));
+        boolean anyShrunk = false;
+        for (Layer L : imas) anyShrunk |= method(L).equals("max");
+        for (List<Layer> s : surveys) for (Layer L : s) anyShrunk |= method(L).equals("max");
+        if (anyShrunk) job.add("Where a source is finer than the output, each pixel keeps the shallowest depth under it");
 
         int blocksX = (tw.tilesX() + BLOCK_TILES - 1) / BLOCK_TILES, blocksY = (tw.tilesY() + BLOCK_ROWS - 1) / BLOCK_ROWS;
         int total = blocksX * blocksY;
@@ -504,7 +520,17 @@ public final class Builder {
         int c0 = bx * BLOCK_TILES * T, r0 = by * BLOCK_ROWS * T;
         int cw = Math.min(bw, width - c0), ch = Math.min(blockH(tw, by), height - r0);
         if (cw <= 0 || ch <= 0) return;
-        paint(Ly, buf, bw, c0, r0, cw, ch);
+        paint(Ly, buf, bw, 0, c0, r0, cw, ch);
+    }
+
+    /**
+     * The resampling for one layer: with shoalest, a layer shrunk onto the output ("max") keeps the
+     * highest valid height under each output pixel. Values are heights by then (sign applied in
+     * paint), so the highest is the shallowest depth, and a shoal smaller than the output pixel
+     * isn't averaged or smoothed away. Enlarged layers keep the build's resampling.
+     */
+    String method(Layer Ly) {
+        return shoalest && (Ly.xScale < SHRUNK || Ly.yScale < SHRUNK) ? "max" : resampling;
     }
 
     /**
@@ -592,7 +618,8 @@ public final class Builder {
         }
     }
 
-    private void paint(Layer Ly, float[] buf, int bw, int c0, int r0, int cw, int ch) throws IOException {
+    /** Paints output pixels c0..c0+cw, r0..r0+ch (whole-image positions) into buf from offset bo, bw a row. */
+    private void paint(Layer Ly, float[] buf, int bw, int bo, int c0, int r0, int cw, int ch) throws IOException {
         RemoteTiff t = Ly.t;
         RemoteTiff.Level L = t.levels.get(Ly.level);
         Mapper m = new Mapper(Ly, L, c0, r0, cw, ch);
@@ -613,9 +640,10 @@ public final class Builder {
             }
         }
         double xScale = Ly.xScale, yScale = Ly.yScale;
-        int pad = resampling.equals("cubic") ? 3 : 2;
-        if (resampling.equals("bilinear") || resampling.equals("cubic")) {
-            int r = resampling.equals("cubic") ? 2 : 1;
+        String method = method(Ly);
+        int pad = method.equals("cubic") ? 3 : 2;
+        if (method.equals("bilinear") || method.equals("cubic")) {
+            int r = method.equals("cubic") ? 2 : 1;
             pad = Math.max(pad, (int) Math.ceil(r / Math.min(1.0, Math.min(xScale, yScale))) + 1);
         }
         int wx0 = (int) Math.floor(minx) - pad, wy0 = (int) Math.floor(miny) - pad;
@@ -623,6 +651,20 @@ public final class Builder {
         wx0 = Math.max(0, wx0); wy0 = Math.max(0, wy0);
         wx1 = Math.min(L.width, wx1); wy1 = Math.min(L.height, wy1);
         if (wx1 <= wx0 || wy1 <= wy0) return;
+        if ((long) (wx1 - wx0) * (wy1 - wy0) > maxWindowPx && (cw > 1 || ch > 1)) {
+            // Too many source pixels for one window: the two halves (the longer side split), each
+            // with its own window. Every output pixel maps to the same source pixels either way.
+            if (cw >= ch) {
+                int h = cw / 2;
+                paint(Ly, buf, bw, bo, c0, r0, h, ch);
+                paint(Ly, buf, bw, bo + h, c0 + h, r0, cw - h, ch);
+            } else {
+                int h = ch / 2;
+                paint(Ly, buf, bw, bo, c0, r0, cw, h);
+                paint(Ly, buf, bw, bo + h * bw, c0, r0 + h, cw, ch - h);
+            }
+            return;
+        }
 
         int tx0 = wx0 / L.tileW, tx1 = (wx1 - 1) / L.tileW, ty0 = wy0 / L.tileH, ty1 = (wy1 - 1) / L.tileH;
         byte[][][] tiles = src.tiles(t, L, tx0, ty0, tx1, ty1, job);
@@ -660,10 +702,11 @@ public final class Builder {
             }
         }
 
-        switch (resampling) {
-            case "near": near(m, win, ww, wh, wx0, wy0, buf, bw, cw, ch); break;
-            case "average": average(m, win, ww, wh, wx0, wy0, buf, bw, cw, ch); break;
-            default: kernel(m, win, ww, wh, wx0, wy0, buf, bw, cw, ch, resampling.equals("cubic"), xScale, yScale); break;
+        switch (method) {
+            case "near": near(m, win, ww, wh, wx0, wy0, buf, bo, bw, cw, ch); break;
+            case "average": average(m, win, ww, wh, wx0, wy0, buf, bo, bw, cw, ch, false); break;
+            case "max": average(m, win, ww, wh, wx0, wy0, buf, bo, bw, cw, ch, true); break;
+            default: kernel(m, win, ww, wh, wx0, wy0, buf, bo, bw, cw, ch, method.equals("cubic"), xScale, yScale); break;
         }
     }
 
@@ -678,7 +721,7 @@ public final class Builder {
         return Arrays.copyOf(out, c);
     }
 
-    private static void near(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bw, int cw, int ch) {
+    private static void near(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bo, int bw, int cw, int ch) {
         for (int y = 0; y < ch; y++) {
             int j = 2 * y + 1;
             for (int x = 0; x < cw; x++) {
@@ -686,13 +729,17 @@ public final class Builder {
                 int ix = (int) Math.floor(m.px(k, j) + 1e-10) - wx0, iy = (int) Math.floor(m.py(k, j) + 1e-10) - wy0;   // like gdalwarp: (int) (x + 1e-10)
                 if (ix < 0 || iy < 0 || ix >= ww || iy >= wh) continue;
                 float v = win[iy * ww + ix];
-                if (v == v) buf[y * bw + x] = v;
+                if (v == v) buf[bo + y * bw + x] = v;
             }
         }
     }
 
-    /** Mean of the valid source pixels under each output pixel, weighted by how much of each is covered. */
-    private static void average(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bw, int cw, int ch) {
+    /**
+     * Mean of the valid source pixels under each output pixel, weighted by how much of each is
+     * covered; or with highest, the highest of them (the shallowest depth, see method()).
+     */
+    private static void average(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bo, int bw, int cw, int ch,
+                                boolean highest) {
         for (int y = 0; y < ch; y++) {
             int j0 = 2 * y, j1 = 2 * y + 2;
             for (int x = 0; x < cw; x++) {
@@ -705,6 +752,7 @@ public final class Builder {
                 int ix0 = Math.max(0, (int) Math.floor(xa + 1e-10)), ix1 = Math.min(ww, (int) Math.ceil(xb - 1e-10));
                 int iy0 = Math.max(0, (int) Math.floor(ya + 1e-10)), iy1 = Math.min(wh, (int) Math.ceil(yb - 1e-10));
                 double sum = 0, wsum = 0;
+                float top = Float.NEGATIVE_INFINITY;
                 for (int iy = iy0; iy < iy1; iy++) {
                     double wy = Math.min(yb, iy + 1) - Math.max(ya, iy);
                     if (wy <= 0) continue;
@@ -716,9 +764,10 @@ public final class Builder {
                         if (wx <= 0) continue;
                         sum += v * wx * wy;
                         wsum += wx * wy;
+                        if (v > top) top = v;
                     }
                 }
-                if (wsum > 1e-10) buf[y * bw + x] = (float) (sum / wsum);
+                if (wsum > 1e-10) buf[bo + y * bw + x] = highest ? top : (float) (sum / wsum);
             }
         }
     }
@@ -731,7 +780,7 @@ public final class Builder {
      *   the plain 2 x 2 (4 x 4) kernel (GWKBilinearResample4Sample);
      * - coarser, a kernel stretched by 1 / scale (GWKResample), summed a row at a time.
      */
-    private static void kernel(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bw, int cw, int ch,
+    private static void kernel(Mapper m, float[] win, int ww, int wh, int wx0, int wy0, float[] buf, int bo, int bw, int cw, int ch,
                                boolean cubic, double xScale, double yScale) {
         boolean plain = xScale > 0.5 && yScale > 0.5;
         int filt = cubic ? 2 : 1;
@@ -801,7 +850,7 @@ public final class Builder {
                     if (wsum < 0.000001) continue;
                     v = (wsum < 0.99999 || wsum > 1.00001) ? acc / wsum : acc;
                 }
-                buf[y * bw + x] = (float) v;
+                buf[bo + y * bw + x] = (float) v;
             }
         }
     }
@@ -837,6 +886,7 @@ public final class Builder {
                 String st = "Reading " + tag + ": " + s.name;
                 job.progress(share * done[0] / steps, st);
                 toGrid(tw, S, surveys.get(i), share * (done[0] + 1) / steps, st);
+                if (plan.dropFalseDepths.contains(s.id)) dropFalseDepths(C, S);
                 done[0]++;
                 double bandPx = Math.max(1.0, bandM(s) / plan.resM);
                 double look = num(2 * bandPx);
@@ -854,6 +904,38 @@ public final class Builder {
             job.progress(share * done[0] / steps, "Writing the GeoTIFF");
             fromGrid(tw, C);
         }
+    }
+
+    /**
+     * A layer's cell that can't be a real depth there (falseDepth) becomes a gap, before the
+     * distances, so the layer fades into what is under it around the gap (as in the web app).
+     */
+    private void dropFalseDepths(Grid C, Grid S) throws IOException {
+        float[] c = new float[width], s = new float[width];
+        for (int y = 0; y < height; y++) {
+            job.check();
+            C.read(y, 0, c, 0, width);
+            S.read(y, 0, s, 0, width);
+            boolean changed = false;
+            for (int x = 0; x < width; x++) {
+                if (s[x] != NODATA && falseDepth(s[x], c[x])) {
+                    s[x] = NODATA;
+                    changed = true;
+                }
+            }
+            if (changed) S.write(y, 0, s, 0, width);
+        }
+    }
+
+    /**
+     * The web app's rule for AusSeabed's surveys and compilations: a height s deeper than any sea,
+     * or deeper than the depths under it (c) by more than max(100 m, |c|). Some files average empty
+     * cells into their overviews (cells come out hundreds of metres deep) and a few mark empty cells
+     * with an undeclared number; neither is a depth.
+     */
+    static boolean falseDepth(float s, float c) {
+        if (s < -11000f) return true;
+        return c != NODATA && s < c - Math.max(100f, Math.abs(c));
     }
 
     /** A number as the desktop writes it into its GDAL expressions ({:g}) and GDAL reads it back. */

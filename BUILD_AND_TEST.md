@@ -68,9 +68,10 @@ keytool -genkeypair -v -keystore keystore/seabathy-release.jks \
   debug key, `~/.android/debug.keystore` (on Windows
   `C:\Users\<you>\.android\debug.keystore`). Every GitHub release so far is signed with it
   (certificate SHA-256 `9B:0E:DD:8A:AE:F5:D3:9A:C2:B4:78:73:53:47:B8:06:74:CF:72:FA:3B:0F:97:9E:4A:CD:E1:BB:AB:B0:8F:65`),
-  so it is the GitHub release key: back it up like the upload key, and only build GitHub
-  releases on a computer that has it. A build signed with any other key cannot update
-  the copies people already have.
+  so it is the GitHub release key: back it up like the upload key (with a copy off this
+  computer), and only build GitHub releases on a computer that has it. Its password is the
+  SDK's well-known default, so the file itself is the only protection: keep it private. A
+  build signed with any other key cannot update the copies people already have.
 - **Debug and release builds don't mix.** Debug builds are signed with the SDK's shared
   debug key, so installing a release build over one fails with
   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Uninstall the debug build first.
@@ -113,7 +114,7 @@ screens need a device or emulator (`arm64-v8a` or `x86_64`):
 ## Releasing
 
 Version numbers have three parts and every release adds one to the last (1.3.2, 1.3.3 …
-1.3.9, then 1.4.0, 1.4.1, 1.4.2, 1.4.3, 1.4.4, 1.4.5, 1.4.6, 1.4.7, 1.4.8, 1.4.9, 1.5.0, 1.5.1, 1.5.2). The GitHub and Google Play builds share the number.
+1.3.9, then 1.4.0, 1.4.1, 1.4.2, 1.4.3, 1.4.4, 1.4.5, 1.4.6, 1.4.7, 1.4.8, 1.4.9, 1.5.0, 1.5.1, 1.5.2, 1.5.3). The GitHub and Google Play builds share the number.
 
 1. In `app/build.gradle.kts` raise `versionCode` by one and set `versionName`.
 2. In `README.md` update the version badge and the download link's file name.

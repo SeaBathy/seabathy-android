@@ -8,7 +8,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import au.opendepth.app.R
 import org.maplibre.android.maps.MapView
@@ -61,7 +60,7 @@ class MainViews(activity: Activity) {
     val layersList: LinearLayout = activity.findViewById(R.id.layersList)
     val waypointsList: LinearLayout = activity.findViewById(R.id.waypointsList)
     val btnSettings: Button = activity.findViewById(R.id.btnSettings)
-    val basemapSpinner: Spinner = activity.findViewById(R.id.spinBasemap)
+    val basemapSpinner: ReselectSpinner = activity.findViewById(R.id.spinBasemap)
 
     val waypointSheetScrim: FrameLayout = activity.findViewById(R.id.wptDialogBg)
     val waypointSheet: LinearLayout = activity.findViewById(R.id.wptDialog)

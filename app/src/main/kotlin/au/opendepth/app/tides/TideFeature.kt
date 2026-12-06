@@ -58,6 +58,8 @@ class TideFeature(
         fun tidesChanged()
         fun closePanels()
         fun toast(message: String)
+        /** What [credits] gives changed: the chart's credit line should be redrawn. */
+        fun creditsChanged() {}
     }
 
     private val repository = TideSettingsRepository(preferences)
@@ -216,7 +218,8 @@ class TideFeature(
      * The tide to add at [lat]/[lng]: as [tideNow], but only near where the
      * tides are for. A saved place hundreds of km away has another place's
      * tides, and adding them would make the depth wrong. A typed-in tide
-     * (manual) has no place, so it is taken to be for here.
+     * (manual) has no place, so it is taken to be for here, but on a
+     * mean-sea-level survey only with chart datum for here ([manualTideAppliesAt]).
      */
     fun tideNear(lat: Double, lng: Double): Double? = tideNow()?.takeIf { coversPoint(lat, lng) }
 
@@ -227,9 +230,22 @@ class TideFeature(
      * got no tide at all.
      */
     fun coversPoint(lat: Double, lng: Double): Boolean {
+        if (settings.mode == TideMode.MANUAL) return settings.manualTideAppliesAt(forecast, lat, lng)
         if (settings.mode != TideMode.MODEL) return true
         val f = forecast ?: return false
         return f.addsTideAt(lat, lng)
+    }
+
+    /**
+     * True when a manual tide is set to correct depths but isn't added where the boat is: the
+     * survey is from mean sea level and chart datum isn't known for here (typed in Settings).
+     */
+    private fun manualTideNotAdded(): Boolean {
+        val s = settings
+        if (s.mode != TideMode.MANUAL || !s.correctDepths) return false
+        val (lat, lng) = lastFix ?: callbacks.lastKnownPosition()
+            ?: return s.heightAboveDatum(forecast, System.currentTimeMillis()) == null
+        return !s.manualTideAppliesAt(forecast, lat, lng)
     }
 
     /** The tide now as a tide table gives it (above chart datum), for showing. */
@@ -260,7 +276,8 @@ class TideFeature(
                 noPosition = place == null && position() == null,
                 officialStation = position()?.let { (lat, lng) -> store.officialStationAt(lat, lng)?.name }
                     ?.takeIf { settings.mode == TideMode.MODEL },
-                officialError = officialError
+                officialError = officialError,
+                manualNotAdded = manualTideNotAdded()
             ),
             object : TideDialog.MainActions {
                 override fun changeLocation() = showLocationPicker()
@@ -356,14 +373,16 @@ class TideFeature(
     }
 
     /**
-     * Suggests a name from the nearest town (OpenStreetMap), lets the user
-     * change it, saves and selects the place, then runs [then].
+     * Suggests a name from the nearest town, bay, reef or island in the built-in list (offline;
+     * its position when nothing is near), lets the user change it, saves and selects the place,
+     * then runs [then]. No online lookup: OpenStreetMap's Nominatim asks apps to be able to stop
+     * using it at any time without an update, which this app can't do.
      */
     private fun nameAndSave(lat: Double, lng: Double, then: (() -> Unit)? = null) {
         scope.launch {
-            val nearby = runCatching { store.nearbyName(lat, lng) }.getOrNull()
+            val nearby = store.nearbyName(lat, lng)
             val suggested = nearby ?: String.format(Locale.US, "Spot %.3f, %.3f", lat, lng)
-            dialog.promptName(suggested, fromOpenStreetMap = nearby != null) { name ->
+            dialog.promptName(suggested, fromPlaceList = nearby != null) { name ->
                 val saved = places.add(name, lat, lng)
                 select(saved.id)
                 then?.invoke()
@@ -643,7 +662,31 @@ class TideFeature(
 
     // Chip ------------------------------------------------------------------------------------
 
+    /**
+     * The credit for the tides on the chip, for the chart's credit line while it shows them
+     * (Open-Meteo asks for a credit next to where its data shows).
+     */
+    fun credits(): List<String> {
+        if (chip.visibility != View.VISIBLE || settings.mode != TideMode.MODEL) return emptyList()
+        val f = forecast ?: return emptyList()
+        return listOf(
+            if (f.station != null) "Tides: Maritime Safety Queensland, © State of Queensland (CC BY 4.0)"
+            else "Tides: Open-Meteo.com (CC BY 4.0), E.U. Copernicus Marine Service"
+        )
+    }
+
+    private var shownCredits: List<String> = emptyList()
+
     fun refreshChip() {
+        fillChip()
+        val now = credits()
+        if (now != shownCredits) {
+            shownCredits = now
+            callbacks.creditsChanged()
+        }
+    }
+
+    private fun fillChip() {
         val s = settings
         val now = System.currentTimeMillis()
         if (!s.showChip || s.mode == TideMode.OFF || callbacks.isNavigating() || pickBanner.visibility == View.VISIBLE) {
@@ -653,7 +696,8 @@ class TideFeature(
         val where = place?.name?.let { if (it.length > 14) it.take(13) + "…" else it }?.plus(" ").orEmpty()
         val format = NavFormat(callbacks.units())
         chip.text = when (s.mode) {
-            TideMode.MANUAL -> "Tide ${format.tideHeight(s.manualHeightM)} (manual)"
+            TideMode.MANUAL -> "Tide ${format.tideHeight(s.manualHeightM)} (manual" +
+                (if (manualTideNotAdded()) ", not added to depths)" else ")")
             else -> {
                 val curve = forecast?.curve
                 val height = s.shownHeight(forecast, now)

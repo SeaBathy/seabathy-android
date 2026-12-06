@@ -484,14 +484,16 @@ object FishingInfo {
         "(DCCEEW), CC BY 3.0 AU, via Seamap Australia; WA Museum, SA DEW (CC BY 4.0)"
     const val REEFS_CREDIT = "Artificial reefs: © State of Queensland (CC BY 4.0); City of Gold Coast (CC BY 3.0 AU)"
     const val SHARK_CREDIT = "Shark control gear: © State of Queensland, Shark Control Program (CC BY 4.0)"
-    const val CLOSURES_CREDIT = "Fishing closures: GBRMPA (CC BY 4.0); © State of Queensland (CC BY 4.0); WA DPIRD (CC BY 4.0)"
+    /** When the bundled closures were taken from the government data: change it whenever closures.geojson is rebuilt. */
+    const val CLOSURES_DATE = "November 2026"
+    const val CLOSURES_CREDIT = "Fishing closures (as of $CLOSURES_DATE): GBRMPA (CC BY 4.0); © State of Queensland (CC BY 4.0); WA DPIRD (CC BY 4.0)"
     const val NSW_REEF_CREDIT = "NSW seabed reef extent 2023: © State of NSW (DCCEEW), CC BY 4.0"
 
     /** Every layer's credit, for the tests that check each one has one. */
     val ALL_CREDITS = listOf(WRECKS_CREDIT, REEFS_CREDIT, SHARK_CREDIT, CLOSURES_CREDIT, NSW_REEF_CREDIT)
 
-    const val WRECK_NOTE = "Positions are often approximate, and some wrecks are in rivers or ashore. Wrecks lost 75 or " +
-        "more years ago are protected: don't disturb them or take anything from them."
+    const val WRECK_NOTE = "Positions are often approximate, and some wrecks are in rivers or ashore. Many wrecks are protected " +
+        "(Underwater Cultural Heritage Act 2018), including all lost 75 or more years ago: don't disturb them or take anything from them."
     const val CHECK_RULES = "A guide only, not the law: check the current rules before you fish or anchor here."
     const val SHARK_NOTE = "Queensland Shark Control Program gear. Keep clear and don't touch it: interfering with shark " +
         "control gear is against the law."

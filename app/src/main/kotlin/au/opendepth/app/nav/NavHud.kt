@@ -140,7 +140,7 @@ class NavHud(
             f.depth(extras.depthAheadM),
             warn = extras.depthAheadM != null && extras.depthAheadM < minDepth
         )
-        cells[11].set("TIDE", extras.tideM?.let { String.format(java.util.Locale.US, "%.2f m", it) } ?: "—")
+        cells[11].set("TIDE", f.tideHeight(extras.tideM))
 
         lane.limitM = settings.xteLimitM
         lane.xteM = state.xteM

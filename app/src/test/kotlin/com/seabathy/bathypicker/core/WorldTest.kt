@@ -259,6 +259,17 @@ class WorldTest {
         assertEquals("No high-detail depths here (no satellite depths for this box). Cancel and choose Standard.", empty.line)
     }
 
+    @Test
+    fun `one odd satellite depth link leaves out only that tile`() {
+        val host = World.DEP_HOST + "dep_s2_sdb/0-0-1/062/020/"
+        val stac = """{"type":"FeatureCollection","features":[
+            {"id":"odd","assets":{"depth":{"href":"${host}2024/a b_depth.tif"}},"properties":{"start_datetime":"2024-07-01T00:00:00Z","proj:bbox":[1,2,3,4]}},
+            {"id":"good","assets":{"depth":{"href":"${host}2024/good_depth.tif"}},"properties":{"start_datetime":"2024-07-01T00:00:00Z","proj:bbox":[2952000,-2080000,3048000,-1984000]}}]}"""
+        val a = assess(mamanuca, FakeNet(mapOf(World.DEP_SEARCH to stac)))
+        assertTrue(a.line, a.ok)
+        assertEquals(listOf("${host}2024/good_depth.tif"), a.use(World.DEP)!!.files)
+    }
+
     // ------------------------------------------------------------------ credits
 
     @Test
@@ -294,7 +305,8 @@ class WorldTest {
         assertEquals("Contains information licensed under the Open Government Licence - Canada (CHS NONNA, not for navigation)", World.credit(World.NONNA))
         assertEquals("Depths: EMODnet Bathymetry Consortium (2024), EMODnet Digital Bathymetry (DTM 2024), CC BY 4.0", World.credit(World.EMODNET))
         assertEquals("Depths: Toitū Te Whenua Land Information New Zealand, Coastal LiDAR DEM, CC BY 4.0", World.credit(World.LINZ))
-        assertEquals("Depths (estimate): Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry, CC BY 4.0", World.credit(World.DEP))
+        assertEquals("Depths (estimate): Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry, CC BY 4.0; " +
+            "contains modified Copernicus Sentinel data 2024 (ESA)", World.credit(World.DEP))
         assertEquals("Depths: GMRT, Ryan et al. 2009 (CC BY 4.0)", World.credit(World.GMRT))
     }
 

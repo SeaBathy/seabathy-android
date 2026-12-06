@@ -34,8 +34,8 @@ android {
         // Google Play requires apps and updates to target Android 16 (API 36)
         // from 31 August 2026.
         targetSdk = 36
-        versionCode = 83
-        versionName = "1.5.2"
+        versionCode = 84
+        versionName = "1.5.3"
     }
     // Two builds of the same app. "github" keeps the original application id,
     // so the APKs already installed from GitHub keep updating. "play" is the
@@ -72,12 +72,12 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
-        // The build to put on your own phone: as fast as release (not
-        // debuggable, no leak checker, no StrictMode or resource logging),
-        // but signed with this computer's debug key, so it installs over the
-        // debug builds already on the phone and keeps their layers, waypoints
-        // and settings. It is not for publishing: that is `release`, with its
-        // own key.
+        // As fast as release (not debuggable, no leak checker, no StrictMode
+        // or resource logging), but signed with the debug key. With the github
+        // flavour this is `githubPhone`: the APK that GitHub releases use. It
+        // must be signed with the backed-up debug keystore, the same one every
+        // earlier GitHub APK used, or phones can't update over the installed
+        // app. The Google Play build is `playRelease`, with its own key.
         create("phone") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")

@@ -155,7 +155,7 @@ class PlotterExport(
             panels.addRow(body, switchRow("No-take zone edges", "Marine park no-take zones on screen", withZones, true) { withZones = it })
         }
         body.addView(panels.caption(
-            "Lines are simplified and the number of points kept to what plotters take. Check the file on your plotter: zoning and charts there are the official ones.",
+            "Lines are simplified and the number of points kept to what plotters take. Check the official zoning map and charts: this file is a guide only.",
             topPaddingDp = 8
         ))
 
@@ -163,7 +163,12 @@ class PlotterExport(
         dialog = panels.showPanel("Export for a chartplotter", body, actionLabel = "Export", onAction = {
             dialog.dismiss()
             export(view, waypoints, marks, depthLayer, sea)
-        }, onDismiss = { suggestJob?.cancel() })
+        }, onDismiss = {
+            suggestJob?.cancel()
+            // Closed without exporting: the screen's depths (a few MB for a survey) aren't kept.
+            // Export runs before this (the dismiss is posted), so an export starting keeps them.
+            if (job?.isActive != true) screenGrid = null
+        })
     }
 
     private fun export(

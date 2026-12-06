@@ -67,7 +67,8 @@ class CallBudget(private val clock: () -> Long = System::currentTimeMillis) {
 
     /**
      * Throws [LimitReachedException] when a download of [calls] doesn't fit in what's left of
-     * the hour or the day (less for an automatic one), or the service has said to wait. Counts
+     * the hour or the day (less for an automatic one), or while the service's hourly or daily
+     * limit lasts. The service's minute isn't refused here: [reserve] waits it out. Counts
      * nothing: [reserve] does, request by request.
      */
     @Synchronized
@@ -83,7 +84,9 @@ class CallBudget(private val clock: () -> Long = System::currentTimeMillis) {
         for ((api, n) in calls) {
             val ledger = of(api)
             prune(ledger, now)
-            if (now < ledger.blockedUntil) throw LimitReachedException(ledger.blockedUntil, text(ledger.blockedKind ?: LimitKind.HOUR))
+            if (now < ledger.blockedUntil && ledger.blockedKind != LimitKind.MINUTE) {
+                throw LimitReachedException(ledger.blockedUntil, text(ledger.blockedKind ?: LimitKind.HOUR))
+            }
             val day = used(DAY_MS, api)
             val dayCap = if (userAsked) DAY_CAP else DAY_AUTO_CAP
             if (day + n > dayCap) throw LimitReachedException(freeAt(ledger.spent, DAY_MS, day + n - dayCap, now), text(LimitKind.DAY))

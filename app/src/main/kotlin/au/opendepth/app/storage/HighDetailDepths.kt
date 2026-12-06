@@ -36,6 +36,12 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object HighDetailDepths {
 
+    init {
+        // Every request the engine sends names the app: the box picker's header reads and
+        // lookups come before any build, so this is set on first use, not in build().
+        Http.userAgent = "SeaBathy-Android/${BuildConfig.VERSION_NAME} (+https://github.com/SeaBathy/seabathy-android)"
+    }
+
     /** The size choices in Settings, in MB; 0 is Auto (from this phone's memory). */
     val LIMIT_CHOICES = listOf(0, 100, 250, 500, 1000)
     private const val KEY_LIMIT = "high_detail_limit_mb"
@@ -130,14 +136,20 @@ object HighDetailDepths {
             Planner.assess(params, catalog, surveys(context), limitMb(context) / 1024.0, context.filesDir.usableSpace, "SeaBathy", null)
         } catch (e: IOException) {
             if (!serverDown(e)) throw e
-            // IMAS's server is closed: the box is built from AusSeabed instead (see buildAusSeabed).
+            // When IMAS's server fails or refuses, the box is built from AusSeabed instead (see buildAusSeabed).
             val b = bbox(area)
             val res = AusSeabed.resolution(b, limitMb(context) * 1048576.0)
-            val m = AusSeabed.boxMetres(b)
-            val mb = m[0] / res * (m[1] / res) * 4 / 1e6
-            val n = AusSeabed.choose(ausSources(context), b).count { it.g == "surveys" }
-            return Estimate(String.format(java.util.Locale.US, "Up to about %.0f MB at %.0f m detail · from AusSeabed (IMAS's server isn't working): GA's depth models%s",
-                mb.coerceAtLeast(1.0), res, if (n > 0) " and $n survey${if (n > 1) "s" else ""}" else ""), true)
+            val sources = ausSources(context)
+            val free = context.filesDir.usableSpace
+            val need = AusSeabed.needBytes(b, res)
+            if (free < need) return Estimate(noSpace(free, need), false)
+            val mb = AusSeabed.estBytes(b, res) / 1e6
+            // The file is what the size limit counts; say so when reading the surveys means downloading more than that.
+            val downloadMb = AusSeabed.downloadBytes(sources, b, res) / 1e6
+            val download = if (downloadMb > mb * 1.2) String.format(java.util.Locale.US, " (about %.0f MB to download)", downloadMb) else ""
+            val n = AusSeabed.choose(sources, b).count { it.g == "surveys" }
+            return Estimate(String.format(java.util.Locale.US, "Up to about %.0f MB at %.0f m detail%s · from AusSeabed (IMAS's server isn't working): GA's depth models%s",
+                mb.coerceAtLeast(1.0), res, download, if (n > 0) " and $n survey${if (n > 1) "s" else ""}" else ""), true)
         }
         if (plan.json["ok"] != true) {
             return Estimate((plan.json["errors"] as? List<*>).orEmpty().joinToString(" ").ifBlank { "No high-detail depths here." }, true)
@@ -165,23 +177,25 @@ object HighDetailDepths {
     suspend fun build(context: Context, wanted: SeabedDownload.Area, dir: File, onProgress: (Int, String) -> Unit): Built {
         val area = fit(wanted)
         dir.mkdirs()
-        val target = File(dir, "${area.name.replace("Seabed", "High detail")}.tif")
+        val target = File(dir, fileName(area))
         // Named as the depth file's sidecar, so it stays and goes with that layer.
         val credits = File(dir, target.name + AppOwnedArtifacts.SOURCES_SUFFIX)
         if (target.length() > 0) {
             val text = credits.takeIf { it.exists() }?.readText()
             val shown = text?.lineSequence()?.firstOrNull { it.startsWith(ON_THE_CHART) }?.removePrefix(ON_THE_CHART)?.trim()
-            return Built(target, text ?: CREDIT, shown ?: CREDIT)
+            // Without its sources file the providers aren't known (the file may be from overseas or
+            // from AusSeabed), so none are guessed.
+            return Built(target, text ?: MISSING_SOURCES, shown ?: MISSING_SOURCES)
         }
 
-        Http.userAgent = "SeaBathy-Android/${BuildConfig.VERSION_NAME} (+https://github.com/SeaBathy/seabathy-android)"
         onProgress(0, "Finding the depth data for this area…")
         if (!australian(area)) return buildOverseas(context, area, dir, target, credits, onProgress)
         return try {
             buildAustralia(context, area, dir, target, credits, onProgress)
         } catch (e: Throwable) {
-            // IMAS's servers closed on 25 November 2026: the same sources its composite was made
-            // from, put together here from AusSeabed. Anything else (Cancel, no internet) as it is.
+            // When IMAS's server fails or refuses (it closed on 25 November 2026 and was serving
+            // again by 6 December 2026): the same sources its composite was made from, put together
+            // here from AusSeabed. Anything else (Cancel, no internet) as it is.
             if (e is InterruptedIOException || e is kotlinx.coroutines.CancellationException || !serverDown(e)) throw e
             onProgress(0, "IMAS's server isn't sending depths, so they're being put together from AusSeabed…")
             buildAusSeabed(context, area, dir, target, credits, onProgress)
@@ -190,9 +204,32 @@ object HighDetailDepths {
 
     @Volatile private var ausSources: AusSeabed.Sources? = null
 
-    /** AusSeabed's sources (the list shared with the web app), read once from the app's assets. */
+    /**
+     * AusSeabed's sources (the list shared with the web app), read once from the app's assets, with
+     * the survey catalogue's sea-level shifts, sizes and overviews for the same files.
+     */
     private fun ausSources(context: Context): AusSeabed.Sources =
-        ausSources ?: AusSeabed.parse(context.assets.open(AUS_LIST).bufferedReader().use { it.readText() }).also { ausSources = it }
+        ausSources ?: AusSeabed.parse(context.assets.open(AUS_LIST).bufferedReader().use { it.readText() }).also { src ->
+            runCatching { AusSeabed.matchCatalogue(src, surveys(context)) }
+            ausSources = src
+        }
+
+    /** The name of [area]'s file: its middle to 0.001° and both spans, so a taller, wider or shifted box gets a file of its own. */
+    internal fun fileName(area: SeabedDownload.Area): String {
+        val lat = (area.south + area.north) / 2
+        val lng = (area.west + area.east) / 2
+        return String.format(
+            java.util.Locale.US, "High detail %.3f%s %.3f%s (%.3f° x %.3f°).tif",
+            kotlin.math.abs(lat), if (lat < 0) "S" else "N", kotlin.math.abs(lng), if (lng < 0) "W" else "E",
+            area.north - area.south, area.east - area.west
+        )
+    }
+
+    /** The credit for a reused file whose sources file is missing. */
+    const val MISSING_SOURCES = "Depths: high-detail sources (their list is missing: remove this layer and build it again)"
+
+    private fun noSpace(free: Long, need: Double) =
+        "Not enough free space on this phone (${Planner.fmtBytes(free.toDouble())} free, roughly ${Planner.fmtBytes(need)} needed)."
 
     private const val AUS_LIST = "bathypicker/ausseabed.json"
     const val AUS_NOTE = "IMAS's server isn't sending depths, so these were put together from AusSeabed: Geoscience Australia's models with the AusSeabed surveys on top."
@@ -206,6 +243,10 @@ object HighDetailDepths {
         val sources = ausSources(context)
         val b = bbox(area)
         val res = AusSeabed.resolution(b, limitMb(context) * 1048576.0)
+        // Before anything is downloaded: the file, blending's working copies and the server's cuts must fit.
+        val free = minOf(dir.usableSpace, context.cacheDir.usableSpace)
+        val need = AusSeabed.needBytes(b, res)
+        if (free < need) throw IOException(noSpace(free, need))
         currentCoroutineContext().ensureActive()
         var prepared: AusSeabed.Prepared? = null
         try {
@@ -218,7 +259,8 @@ object HighDetailDepths {
                 val line = AusSeabed.creditLine(prep, builder.layerPixels)
                 val text = AusSeabed.creditsText(prep, builder.layerPixels, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
                     .replaceFirst("\n\n", "\n$ON_THE_CHART$line\n\n")
-                runCatching { credits.writeText(text) }
+                // A file is never left without its credits: a failed write fails the build.
+                credits.writeText(text)
                 Built(target, text, line, AUS_NOTE)
             }
         } finally {
@@ -228,12 +270,13 @@ object HighDetailDepths {
 
     private const val ON_THE_CHART = "On the chart: "
 
-    private val SERVER_FAILED = Regex("""HTTP (40[1349]|410|5\d\d) from |Can't reach |timed out|Connection reset""", RegexOption.IGNORE_CASE)
+    private val SERVER_FAILED = Regex("""HTTP (40[1349]|410|5\d\d) from |Can't reach |No answer from |timed out|Connection reset""", RegexOption.IGNORE_CASE)
 
     /**
      * True when [error] is IMAS's servers refusing, failing or no longer holding the files (a
-     * 401/403/404/409/410, a 5xx, no answer), not this phone, the area or the plan. Then the
-     * worldwide depths are fetched instead.
+     * 401/403/404/409/410, a 5xx, no answer: a timeout, reset or refused connection, which
+     * Http names "No answer from <host>"), not this phone, the area or the plan. Then the box is
+     * built from AusSeabed instead, or failing that the worldwide depths are fetched.
      */
     fun serverDown(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any { e ->
         val m = e.message.orEmpty()
@@ -272,7 +315,7 @@ object HighDetailDepths {
                 val text = Credits.text(plan, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
                     .replace("Made with BathyPicker for Android SeaBathy", "Made with SeaBathy")
                     .replaceFirst("\n\n", "\n$ON_THE_CHART$credit\n\n")
-                runCatching { credits.writeText(text) }
+                credits.writeText(text)
                 Built(target, text, credit, plan.notes.joinToString(" "))
             }
         } finally {
@@ -305,7 +348,7 @@ object HighDetailDepths {
                 builder.run(raf.channel, raf.channel)
                 val used = World.used(prep, builder.layerPixels, builder.basePixels)
                 val text = World.creditsText(prep, used, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
-                runCatching { credits.writeText(text) }
+                credits.writeText(text)
                 Built(target, text, World.creditLine(used))
             }
         } finally {

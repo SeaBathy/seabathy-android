@@ -72,6 +72,10 @@ class NavigationEngine(
     /** Going to a single point from on top of it (a man-overboard mark): it only counts as reached after leaving it. */
     private var startedOnPoint = false
     private var leftPoint = false
+    /** Set by [previous]: the way back to the point is measured from where the boat was. */
+    private var backOrigin: RoutePoint? = null
+    /** Set by [previous] inside the point's circle: it only counts as reached again after leaving it. */
+    private var mustLeaveTarget = false
 
     /**
      * Picks the first point to steer to from the boat's position: the second
@@ -91,14 +95,27 @@ class NavigationEngine(
         if (targetIndex < points.lastIndex) {
             targetIndex++
             finished = false
+            announcedIndex = -1
+            backOrigin = null
+            mustLeaveTarget = false
         }
     }
 
+    /**
+     * Steers back to the point before. With a [fix] that point can be reached (and announced)
+     * again: the leg back runs from the boat, so a point just passed doesn't count as passed
+     * abeam straight away, and from inside its circle the boat has to leave it first.
+     */
     fun previous(fix: NavFix?) {
         if (targetIndex > 0) {
             targetIndex--
             finished = false
-            if (targetIndex == 0 && fix != null) startOrigin = RoutePoint(fix.lat, fix.lng)
+            if (fix != null) {
+                val target = points[targetIndex]
+                announcedIndex = -1
+                backOrigin = RoutePoint(fix.lat, fix.lng)
+                mustLeaveTarget = NavGeo.distanceM(fix.lat, fix.lng, target.lat, target.lng) <= settings.arrivalRadiusM
+            }
         }
     }
 
@@ -107,6 +124,10 @@ class NavigationEngine(
     fun update(fix: NavFix): NavState {
         if (targetIndex < 0) start(fix)
         var arrivedLabel: String? = null
+        if (mustLeaveTarget) {
+            val target = points[targetIndex]
+            if (NavGeo.distanceM(fix.lat, fix.lng, target.lat, target.lng) > settings.arrivalRadiusM * 1.5) mustLeaveTarget = false
+        }
         if (points.size == 1) {
             val dtwM = NavGeo.distanceM(fix.lat, fix.lng, points[0].lat, points[0].lng)
             if (dtwM > settings.arrivalRadiusM * 1.5) leftPoint = true
@@ -123,6 +144,7 @@ class NavigationEngine(
         if (!finished && announcedIndex != targetIndex && hasArrived(fix)) {
             arrivedLabel = label(targetIndex)
             announcedIndex = targetIndex
+            backOrigin = null
             when {
                 targetIndex == points.lastIndex -> finished = true
                 settings.autoAdvance -> targetIndex++
@@ -132,11 +154,12 @@ class NavigationEngine(
     }
 
     private fun origin(): RoutePoint =
-        if (targetIndex == 0) startOrigin ?: points[0] else points[targetIndex - 1]
+        backOrigin ?: if (targetIndex == 0) startOrigin ?: points[0] else points[targetIndex - 1]
 
     private fun hasArrived(fix: NavFix): Boolean {
         val target = points[targetIndex]
         if (startedOnPoint && !leftPoint) return false
+        if (mustLeaveTarget) return false
         val dtwM = NavGeo.distanceM(fix.lat, fix.lng, target.lat, target.lng)
         if (dtwM <= settings.arrivalRadiusM) return true
         // Passed abeam: further along the leg than its length, and near the line.

@@ -10,13 +10,13 @@ services are listed separately in [`DATA_ATTRIBUTION.md`](DATA_ATTRIBUTION.md).
 
 | Component | Version | Licence | Source |
 | --- | --- | --- | --- |
-| MapLibre Native for Android | 13.6.1 | BSD 2-Clause; the map engine also contains Boost, RapidJSON, earcut, protozero, HarfBuzz, FreeType and about 25 more components, each listed with its licence in Licences and credits ([LICENSES.core.md](https://github.com/maplibre/maplibre-native/blob/main/LICENSES.core.md)) | https://github.com/maplibre/maplibre-native |
+| MapLibre Native for Android | 13.6.1 | BSD 2-Clause; the map engine also contains Boost, RapidJSON, earcut, protozero, HarfBuzz, FreeType and about 25 more components ([LICENSES.core.md](https://github.com/maplibre/maplibre-native/blob/main/LICENSES.core.md)), plus ICU 61 (Unicode License) and SQLite (public domain) from its Android build, each listed with its licence in Licences and credits | https://github.com/maplibre/maplibre-native |
 | MapLibre Java (GeoJSON, Turf) | 6.0.1 | MIT | https://github.com/maplibre/maplibre-java |
 | MapLibre Gestures | 0.0.4 | BSD 2-Clause | https://github.com/maplibre/maplibre-gestures-android |
 | Timber | 5.0.1 | Apache 2.0 | https://github.com/JakeWharton/timber |
 | AndroidX (core, appcompat, constraintlayout, lifecycle, work) | see `app/build.gradle.kts` | Apache 2.0 | https://developer.android.com/jetpack/androidx |
 | Material Components for Android | 1.11.0 | Apache 2.0 | https://github.com/material-components/material-components-android |
-| Kotlin standard library, kotlinx.coroutines | 2.2.10, 1.10.2 | Apache 2.0 | https://github.com/Kotlin/kotlinx.coroutines |
+| Kotlin standard library, kotlinx.coroutines | 2.2.10, 1.10.2 | Apache 2.0; `kotlin.time` contains ThreeTen backport code, BSD 3-Clause (© Stephen Colebourne & Michael Nascimento Santos) | https://github.com/Kotlin/kotlinx.coroutines |
 | Gson | 2.10.1 | Apache 2.0 | https://github.com/google/gson |
 | OkHttp (with its DNS-over-HTTPS module), Okio | 4.12.0, 3.6.0 | Apache 2.0 | https://github.com/square/okhttp |
 | NanoHTTPD | 2.3.1 | BSD 3-Clause | https://github.com/NanoHttpd/nanohttpd |
@@ -43,6 +43,11 @@ shared libraries, each loaded as a separate `.so`:
 | SQLite (`libsqlite3`) | Public domain | https://sqlite.org |
 | Expat (`libexpat`) | MIT | https://github.com/libexpat/libexpat |
 | GNU libiconv (`libiconv`, `libcharset`) | LGPL 2.1 or later | https://www.gnu.org/software/libiconv/ |
+
+`libgdal` also contains GDAL's internal copies of libtiff (libtiff licence), libgeotiff (MIT/X and
+Niles Ritter's notice), IJG libjpeg 6b (IJG licence: this software is based in part on the work of
+the Independent JPEG Group), json-c (MIT), zlib (zlib licence) and LERC (Apache 2.0, in GDAL's
+own licence text). Their notices are in Licences and credits.
 
 GNU libiconv is under the GNU Lesser General Public License 2.1. SeaBathy uses
 it unmodified, as a separate shared library that can be replaced with another

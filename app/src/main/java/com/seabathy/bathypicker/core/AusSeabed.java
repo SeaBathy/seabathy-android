@@ -14,10 +14,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * High detail in Australian waters when IMAS's composite can't be had (its servers closed on
- * 25 November 2026): the same depths put together from the sources IMAS built its composite from,
- * all published by Geoscience Australia's AusSeabed. The list (ausseabed.json, shared with the
- * web app) holds:
+ * High detail in Australian waters when IMAS's server fails or refuses (as it did from 25 November
+ * 2026; it was serving again by 6 December 2026): the same depths put together from the sources
+ * IMAS built its composite from, all published by Geoscience Australia's AusSeabed. The list
+ * (ausseabed.json, shared with the web app) holds:
  *   base         GA's national 250 m model (AusBathyTopo 2026), the whole EEZ,
  *   regional     GA's 30 m models (Great Barrier Reef, Northern Australia, Torres Strait, Bass
  *                Strait, Perth, North West Shelf),
@@ -31,7 +31,8 @@ public final class AusSeabed {
     }
 
     public static final String CREDIT_MODEL = "Depths: Geoscience Australia, AusBathyTopo depth models and compilations (CC BY 4.0)";
-    public static final String CREDIT_SURVEY = "Depths: AusSeabed surveys, Geoscience Australia and partners (CC BY 4.0)";
+    public static final String CREDIT_SURVEY =
+            "Depths: AusSeabed surveys, © Commonwealth of Australia (Geoscience Australia, Australian Hydrographic Office) and other survey owners (CC BY 4.0)";
     /** At most this many surveys in one box: the finest and newest. */
     static final int MAX_SURVEYS = 30;
 
@@ -42,6 +43,15 @@ public final class AusSeabed {
         public double res;
         public double[] bbox;
         public List<double[]> cells = new ArrayList<>();
+        /**
+         * The vertical correction to mean sea level (height = value * sign + shiftM), from the list
+         * or from the survey catalogue (matchCatalogue), as the IMAS build applies it.
+         */
+        public int sign = 1;
+        public double shiftM;
+        /** A cloud-optimised file's size in bytes and how many overviews it has, -1 when not known. */
+        public long bytes = -1;
+        public int overviews = -1;
 
         boolean inBox(double[] b) {
             if (!Surveys.intersects(b, bbox)) return false;
@@ -78,10 +88,51 @@ public final class AusSeabed {
                 L.bbox = box((List<Object>) r.get("bbox"));
                 Object cells = r.get("cells");
                 if (cells instanceof List) for (Object c : (List<Object>) cells) L.cells.add(box((List<Object>) c));
+                // Optional: a shift to sea level (checked as the survey catalogue checks it), size and overviews.
+                int sign = r.get("sign") instanceof Number ? ((Number) r.get("sign")).intValue() : 1;
+                double shift = r.get("shift_m") instanceof Number ? ((Number) r.get("shift_m")).doubleValue() : 0;
+                if ((sign == 1 || sign == -1) && Math.abs(shift) <= 10) {
+                    L.sign = sign;
+                    L.shiftM = shift;
+                }
+                if (r.get("bytes") instanceof Number) L.bytes = ((Number) r.get("bytes")).longValue();
+                if (r.get("overviews") instanceof Number) L.overviews = ((Number) r.get("overviews")).intValue();
                 (key.equals("surveys") ? s.surveys : s.models).add(L);
             }
         }
         return s;
+    }
+
+    /**
+     * Takes from the survey catalogue (surveys.json, which the IMAS build reads) what it knows about
+     * the same files on S3, matched by address: the shift that brings a survey to mean sea level
+     * (13 files have one, up to 1.7 m), and each file's size and overviews for the download
+     * estimate. What the list itself gives is kept.
+     */
+    public static void matchCatalogue(Sources src, Surveys cat) {
+        if (src == null || cat == null || cat.list == null) return;
+        Map<String, Surveys.Survey> survey = new java.util.HashMap<>();
+        Map<String, Surveys.SFile> file = new java.util.HashMap<>();
+        for (Surveys.Survey s : cat.list) {
+            if (s.files == null) continue;
+            for (Surveys.SFile f : s.files) {
+                if (f.url == null) continue;
+                survey.put(f.url, s);
+                file.put(f.url, f);
+            }
+        }
+        for (Layer L : src.surveys) {
+            if (!"cog".equals(L.k) || L.url == null) continue;
+            Surveys.Survey s = survey.get(L.url);
+            Surveys.SFile f = file.get(L.url);
+            if (s == null || f == null) continue;
+            if (L.sign == 1 && L.shiftM == 0 && (s.sign == 1 || s.sign == -1) && Math.abs(s.shiftM) <= 10) {
+                L.sign = s.sign;
+                L.shiftM = s.shiftM;
+            }
+            if (L.bytes < 0 && f.bytes > 0) L.bytes = f.bytes;
+            if (L.overviews < 0 && f.overviews >= 0) L.overviews = f.overviews;
+        }
     }
 
     private static double[] box(List<Object> v) {
@@ -128,6 +179,56 @@ public final class AusSeabed {
         return Math.round(res * 10) / 10.0;
     }
 
+    /** Bytes of the finished file for box b at resM (4 bytes a cell, before compression). */
+    public static double estBytes(double[] b, double resM) {
+        double[] m = Planner.boxMetres(b);
+        return m[0] / resM * (m[1] / resM) * 4;
+    }
+
+    /**
+     * Free space a build of box b at resM needs while it runs: the file and its overviews, the
+     * three working copies blending keeps, the server's cuts at the grid's cells, and a margin
+     * (as World.assess counts it overseas).
+     */
+    public static double needBytes(double[] b, double resM) {
+        double est = estBytes(b, resM);
+        return est * 3.7 + est + 50e6;
+    }
+
+    /**
+     * About how much a build of box b at resM downloads: the server's cuts at their own cells or
+     * the grid's, whichever is coarser, and each cloud-optimised survey file at the detail it is
+     * read (its own, when it has no overviews), rounded out to whole tiles, as Planner counts it
+     * for the IMAS build. A file of unknown size counts as its part of the box at that detail.
+     */
+    public static double downloadBytes(Sources src, double[] b, double resM) {
+        double[] m = Planner.boxMetres(b);
+        double total = 0;
+        for (Layer L : choose(src, b)) {
+            double[] cut = {Math.max(b[0], L.bbox[0]), Math.max(b[1], L.bbox[1]), Math.min(b[2], L.bbox[2]), Math.min(b[3], L.bbox[3])};
+            if (!(cut[2] > cut[0] && cut[3] > cut[1])) continue;
+            double[] cm = Planner.boxMetres(cut);
+            if (!"cog".equals(L.k)) {
+                double cell = Math.max(L.res, resM);
+                total += cm[0] / cell * (cm[1] / cell) * 4;
+                continue;
+            }
+            double read = Planner.readResM(L.res, resM, L.overviews);
+            if (L.bytes > 0) {
+                Surveys.SFile f = new Surveys.SFile();
+                f.bytes = L.bytes;
+                f.bbox = L.bbox;
+                f.cells = L.cells.isEmpty() ? Collections.singletonList(L.bbox) : L.cells;
+                f.tiled = true;
+                double shrink = (L.res / read) * (L.res / read);
+                total += Surveys.readBytes(b, f) * shrink * Planner.tileRound(m[0] / read, m[1] / read);
+            } else {
+                total += cm[0] / read * (cm[1] / read) * Planner.BYTES_PER_PX;
+            }
+        }
+        return total;
+    }
+
     /** A plan ready for the Builder, with the downloaded files it reads and what it was made from. */
     public static final class Prepared {
         public final Planner.Plan plan;
@@ -167,6 +268,9 @@ public final class AusSeabed {
         plan.layerWord = "layer";
         plan.countLayers = true;
         plan.blend = true;
+        // Surveys shrunk onto the grid keep the shallowest value under each cell; "cubic" only
+        // smooths the models that are enlarged (see Builder.method).
+        plan.shoalest = true;
         Prepared out = new Prepared(plan);
         boolean ok = false;
         try {
@@ -278,6 +382,8 @@ public final class AusSeabed {
                 bottomUp.add(s);
                 out.layers.add(L);
                 out.byId.put(s.id, L);
+                // As the web app: survey and compilation cells far deeper than what is under them are dropped.
+                if ("surveys".equals(L.g) || "compilations".equals(L.g)) plan.dropFalseDepths.add(s.id);
                 // Edges fade over 200 m for models that cover most of the sea, 30 m for patchy surveys.
                 plan.bandM.put(s.id, "surveys".equals(L.g) ? Math.max(3 * resM, 30) : Math.max(4 * resM, 200));
             }
@@ -308,8 +414,8 @@ public final class AusSeabed {
         s.name = L.name;
         s.resM = L.res;
         s.year = L.year;
-        s.sign = 1;
-        s.shiftM = 0;
+        s.sign = L.sign;
+        s.shiftM = L.shiftM;
         s.bbox = L.bbox;
         s.files = new ArrayList<>(files);
         return s;
@@ -401,7 +507,9 @@ public final class AusSeabed {
                 + "(IMAS's composite was not available):", Planner.g(prep.plan.resM)));
         for (Layer L : prep.layers) {
             String where = L.cov != null ? "https://warehouse.ausseabed.gov.au/geoserver/ows (WCS " + L.cov + ")" : L.url;
-            lines.add(String.format(Locale.ROOT, "  %s, about %s m. %s", L.name, Planner.g(L.res), where));
+            String how = L.shiftM == 0 && L.sign == 1 ? ""
+                    : " Depths " + (L.sign < 0 ? "flipped and " : "") + "shifted " + (L.shiftM >= 0 ? "+" : "") + Planner.g(L.shiftM) + " m to sea level.";
+            lines.add(String.format(Locale.ROOT, "  %s, about %s m. %s%s", L.name, Planner.g(L.res), where, how));
         }
         lines.add("");
         lines.add(CREDIT_MODEL);

@@ -16,6 +16,7 @@ app, see the [README](README.md). For building, signing and the device test, see
       data/             waypoint, layer and data-source persistence
       diagnostics/      shareable debug log and resource tracking
       download/         offline tile downloads (foreground service, retries)
+      fishing/          structure finder, drift planner, chartplotter export
       gdal/             native GDAL path for large surveys and BigTIFFs
       geotiff/          GeoTIFF decoding, projections, depth grids, palettes,
                         relief shading
@@ -35,10 +36,14 @@ app, see the [README](README.md). For building, signing and the device test, see
                         the high-detail depths engine (from BathyPicker); World.java
                         adds the sources outside Australia, Lerc2.java reads LERC tiles
     app/src/main/assets/
-                        marine park zones, buoys and beacons, the built-in world
-                        coastline, map fonts, the PROJ database, licences.txt
+                        marine park zones, names and boat ramps (zones/), buoys and
+                        beacons (navmarks/), fishing layers (fishing/), the Queensland
+                        tide station list (tides/), the high-detail survey lists
+                        (bathypicker/), the 3D viewer (terrain3d/), the built-in world
+                        coastline, map fonts, the PROJ database, licenses.txt
     app/src/github/     what only the GitHub build has (its storage permissions)
     terrain3d-web/      source of the bundled 3D viewer (three.js, esbuild)
+    tools/              scripts that build the bundled data files (see below)
 
 ## Quick start
 
@@ -88,15 +93,16 @@ Each import is routed by size and format:
 
 ### Native GDAL
 
-`app/libs/gdal-3.7.0.aar` is the GDAL 3.7.0 release build from
-[GDAL4Android](https://github.com/kikitte/GDAL4Android), committed to the repository so a
-fresh clone builds with no NDK step. It has no Maven coordinates, so it is a local file
+`app/libs/gdal-3.7.0.aar` is GDAL 3.7.0 built with
+[GDAL4Android](https://github.com/kikitte/GDAL4Android) at commit `efebe20`, using its
+`docker/Dockerfile_16kb` (Android NDK r28) so the libraries are 16 KB page-aligned. It is
+committed to the repository so a fresh clone builds with no NDK step. It has no Maven coordinates, so it is a local file
 dependency in `app/build.gradle.kts`. It includes native libraries for `arm64-v8a` and
 `x86_64` only; on other ABIs the GDAL path is unavailable and the Kotlin reader handles
 what it can.
 
-To update it, replace the AAR with a newer release and change the file name in
-`app/build.gradle.kts` to match.
+To update it, rebuild it the same way (or with `tools/build-gdal.sh` on the `fdroid`
+branch), replace the AAR and change the file name in `app/build.gradle.kts` to match.
 
 ## Permissions
 
@@ -116,10 +122,12 @@ user picked, or the last position the app saw.
 
 The Google Play build has no storage permissions (Google Play restricts them). The GitHub
 build adds them (`app/src/github/AndroidManifest.xml`, "All files access") so offline maps
-can be saved to `SeaBathy/OfflineDownloads`. The Play build saves them to `Download/SeaBathy`
-instead (Android 11 and later let an app write its own files there), or to its own folder
-under `Android/data` before Android 11: see `offlineDownloadsDir` in `TileDownloadRunner.kt`.
-Check offline downloads on both builds; only the Play one takes that path. Surveys and charts are picked with the system
+can be saved to `SeaBathy/OfflineDownloads`. Without All files access (always on the Play
+build, and on the GitHub build when the user hasn't allowed it) offline maps go to
+`Download/SeaBathy` on Android 11 and later (an app may write its own files there), or to the
+app's own folder under `Android/data` before that: see `offlineFolderFor` and
+`offlineDownloadsDir` in `TileDownloadRunner.kt`. Check offline downloads on the Play build,
+and on the GitHub build with the access both on and off. Surveys and charts are picked with the system
 file picker, and Android won't let the app reopen a picked file by its path. So:
 
 - **Big GeoTIFFs (over 300 MB) and BigTIFFs** are read **in place**, at any size, never copied:
@@ -220,9 +228,31 @@ The native GDAL code (`GdalSupport`, `GdalTileSource`, `GdalTileCache` and most 
 with the smoke test in [BUILD_AND_TEST.md](BUILD_AND_TEST.md). Its WKT-to-EPSG parsing is
 plain Kotlin and has its own test (`GdalDepthImporterWktTest`).
 
+## Bundled data files
+
+The data files in `app/src/main/assets` are built by the scripts in `tools/` (each script's
+first lines say how to run it). Downloads are cached in a folder kept outside the repository,
+and the output files are then copied into the assets:
+
+- `tools/zones/fetch_capad.py`, then `tools/zones/build_zones.py`: `zones/zones.geojson`, the
+  marine park zones. The build stops if a no-take zone is lost, and checks the zone class at a
+  few places that once went wrong. `tools/zones/build.py`: `zones/places.geojson` (reef and
+  island names) and `zones/ramps.geojson` (boat ramps).
+- `tools/navmarks/build.py`, then `tools/navmarks/export_app.py`: `navmarks/navmarks.geojson`
+  and `navmarks/navlines.geojson` (buoys and beacons). The source files are downloads named in
+  `build.py`.
+- `tools/fishing_layers/build_fishing_layers.py`: `fishing/*.geojson`.
+- `tools/msq_tide_index.py`: `tides/msq_stations.json`.
+- `tools/build_ne_land.py`: `ne_land.bin`, the built-in world coastline, from Natural Earth's
+  1:10m land (version 5.1.2), in the format `Coastline.landPolygons()` reads.
+
+The web app ships the same `zones.geojson`; keep the two copies identical. The map font glyphs
+(`glyphs/Open Sans Regular/`, ranges 0-255, 256-511 and 8192-8447) are prebuilt MapLibre glyph
+files of Open Sans.
+
 ## F-Droid
 
-F-Droid builds every app from source, including native code, and doesn't normally accept
-prebuilt binaries such as the GDAL AAR. Publishing there would need GDAL built from source
-as part of the Gradle build, or an exception from the F-Droid maintainers. The APK on the
-Releases page is the supported way to install.
+F-Droid builds every app from source, including native code. Its releases come from the
+`fdroid` branch (tags `fdroid-vX.Y.Z`): there `tools/build-gdal.sh` builds GDAL from source and
+`fdroid/com.seabathy.app.yml` is the recipe. `main` is the GitHub and Google Play build; each
+F-Droid release is a commit on top of the matching `main` release.

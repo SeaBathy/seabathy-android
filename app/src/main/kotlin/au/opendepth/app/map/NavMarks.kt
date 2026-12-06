@@ -22,7 +22,7 @@ import java.net.URI
  * Buoys, beacons, lights and mooring areas from free government
  * data (and OpenStreetMap), bundled in assets/navmarks. Off at every start, and only shown after the
  * user has ticked, each time they turn it on, that it is not for navigation: positions can be old or wrong and many marks are
- * missing. The data is built by testing/navmarks in the dev folder.
+ * missing. The data is built by tools/navmarks.
  */
 class NavMarksController(private val mapHolder: MapHolder) {
 

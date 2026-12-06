@@ -88,20 +88,35 @@ object TrackRecorder {
         }.onFailure { DiagnosticLog.logError(TAG, "couldn't start track recording", it) }
     }
 
-    /** Stops recording and files the track. @return it, or null if the boat never moved. */
-    fun stop(context: Context): TrackSummary? {
-        val id = activeId(context) ?: return null
+    /** How [stop] went. */
+    sealed class StopResult {
+        class Saved(val summary: TrackSummary) : StopResult()
+        /** Fewer than two points: the boat never moved, nothing was kept. */
+        object Empty : StopResult()
+        /** The track couldn't be filed (storage full?): it is still recording, with its points kept. */
+        object Failed : StopResult()
+    }
+
+    /**
+     * Stops recording and files the track. If filing fails, nothing is cleared: the recording
+     * carries on with its points, so Stop can be pressed again once there is space.
+     */
+    fun stop(context: Context): StopResult {
+        val id = activeId(context) ?: return StopResult.Empty
         val name = activeName(context)
+        val summary = try {
+            store(context).finish(id, uniqueName(context, name))
+        } catch (e: Exception) {
+            DiagnosticLog.logError(TAG, "couldn't save the track", e)
+            return StopResult.Failed
+        }
         prefs(context).edit().remove(KEY_ID).remove(KEY_NAME).remove(KEY_STARTED).apply()
         context.stopService(Intent(context, TrackRecordingService::class.java))
-        val summary = runCatching { store(context).finish(id, uniqueName(context, name)) }
-            .onFailure { DiagnosticLog.logError(TAG, "couldn't save the track", it) }
-            .getOrNull()
         loadedId = null
         livePoints.clear()
         distanceM = 0.0
         notifyListeners()
-        return summary
+        return if (summary != null) StopResult.Saved(summary) else StopResult.Empty
     }
 
     /** A GPS fix from the service. */
@@ -115,8 +130,11 @@ object TrackRecorder {
             location.longitude,
             if (location.hasAccuracy()) location.accuracy.toDouble() else null
         ) ?: return
-        runCatching { store(context).append(id, point) }
+        // A point that couldn't be written isn't counted either: the distance shown is what is kept.
+        val written = runCatching { store(context).append(id, point) }
             .onFailure { DiagnosticLog.logError(TAG, "couldn't write a track point", it) }
+            .isSuccess
+        if (!written) return
         livePoints.lastOrNull()?.let { previous ->
             if (!TrackMath.isGap(previous, point)) distanceM += TrackMath.distanceM(previous, point)
         }

@@ -55,7 +55,7 @@ public final class World {
             "Depths: EMODnet Bathymetry Consortium (2024), EMODnet Digital Bathymetry (DTM 2024), CC BY 4.0";
     public static final String CREDIT_LINZ = "Depths: Toitū Te Whenua Land Information New Zealand, Coastal LiDAR DEM, CC BY 4.0";
     public static final String CREDIT_DEP =
-            "Depths (estimate): Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry, CC BY 4.0";
+            "Depths (estimate): Digital Earth Pacific, Pacific Community (SPC), satellite-derived bathymetry, CC BY 4.0; contains modified Copernicus Sentinel data 2024 (ESA)";
 
     static final String NOAA_SERVICE = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer";
     static final String NONNA_WCS = "https://nonna-geoserver.data.chs-shc.ca/geoserver/wcs";
@@ -880,8 +880,10 @@ public final class World {
             if (!(assets instanceof Map) || !(((Map<String, Object>) assets).get("depth") instanceof Map)) continue;
             String href = String.valueOf(((Map<String, Object>) ((Map<String, Object>) assets).get("depth")).get("href"));
             if (!href.startsWith(DEP_HOST) || !href.endsWith(".tif")) continue;
-            for (char c : " \"<>\\?#&".toCharArray()) if (href.indexOf(c) >= 0) href = null;
-            if (href == null) continue;
+            // A link with an odd character is left out on its own; the box keeps the other tiles.
+            boolean bad = false;
+            for (char c : " \"<>\\?#&".toCharArray()) if (href.indexOf(c) >= 0) { bad = true; break; }
+            if (bad) continue;
             Map<String, Object> props = f.get("properties") instanceof Map ? (Map<String, Object>) f.get("properties") : Collections.emptyMap();
             String when = String.valueOf(props.get("start_datetime") != null ? props.get("start_datetime") : props.get("datetime"));
             Object pb = props.get("proj:bbox");

@@ -217,13 +217,14 @@ object BaseMapLayers {
         style.addSource(GeoJsonSource(MapLayerIds.GPS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
         style.addLayer(
             CircleLayer(MapLayerIds.GPS_ACCURACY, MapLayerIds.GPS_SOURCE).withProperties(
-                // As big as the position is uncertain (never smaller than the usual ring).
+                // As big as the position is uncertain (never smaller than the usual ring). One stop
+                // per zoom level: with only two stops the 22 px floor was added on top of the real
+                // radius at the zooms in between, instead of acting as a floor.
                 PropertyFactory.circleRadius(
-                    org.maplibre.android.style.expressions.Expression.interpolate(
-                        org.maplibre.android.style.expressions.Expression.exponential(2f),
-                        org.maplibre.android.style.expressions.Expression.zoom(),
-                        org.maplibre.android.style.expressions.Expression.stop(0, accuracyRadius(1f)),
-                        org.maplibre.android.style.expressions.Expression.stop(22, accuracyRadius(4194304f))
+                    Expression.interpolate(
+                        Expression.exponential(2f),
+                        Expression.zoom(),
+                        *(0..22).map { z -> Expression.stop(z, accuracyRadius((1 shl z).toFloat())) }.toTypedArray()
                     )
                 ),
                 PropertyFactory.circleColor(Color.parseColor("#1500C8B4")),

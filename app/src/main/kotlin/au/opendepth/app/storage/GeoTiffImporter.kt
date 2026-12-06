@@ -105,18 +105,14 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
     }
 
     /**
-     * Copies a picked survey into [SURVEY_COPY_DIR] (a same-named copy of the
-     * same size is reused rather than copied again). Refuses up front when the
-     * phone hasn't the room, rather than filling it.
+     * Copies a picked survey into [SURVEY_COPY_DIR], always afresh: an earlier
+     * copy with the same name and size may hold different depths (a survey
+     * exported again after a correction), so it is never reused. Refuses up
+     * front when the phone hasn't the room, rather than filling it.
      */
     private fun copyIntoApp(uri: Uri, displayName: String): File {
         val dir = File(context.filesDir, SURVEY_COPY_DIR).apply { mkdirs() }
         val size = querySize(context, uri)
-        val safeName = FilenamePolicy.safeBaseName(displayName, FilenamePolicy.timestampedFallback("survey"))
-        File(dir, "$safeName.$EXTENSION").takeIf { it.isFile && size != null && it.length() == size }?.let {
-            DiagnosticLog.log(TAG, "reusing the app's copy of $displayName: ${it.name}")
-            return it
-        }
         if (size != null && dir.usableSpace < size + FREE_SPACE_MARGIN_BYTES) {
             val needGb = String.format(java.util.Locale.US, "%.1f", (size + FREE_SPACE_MARGIN_BYTES) / 1e9)
             throw IOException("Not enough free space on the phone to open this file: it needs about $needGb GB.")
@@ -208,7 +204,8 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
         val blockHeight = if (tiled) {
             directory.tileHeight.toLong()
         } else {
-            (directory.rowsPerStrip?.toLong() ?: height).coerceIn(1L, height)
+            // As TiffBlockReader reads it: 0 or anything past the height is one strip.
+            (directory.rowsPerStrip?.toLong() ?: height).let { if (it <= 0L || it >= height) height else it }
         }
         val samplesPerBlockPixel = if (directory.planarConfiguration == PLANAR_SEPARATE) 1 else directory.samplesPerPixel
         val blockBytes = GeoTiffImportRouter.estimateBlockBytes(blockWidth, blockHeight, samplesPerBlockPixel, bits)

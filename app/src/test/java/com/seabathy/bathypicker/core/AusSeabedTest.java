@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
 import org.junit.Assume;
 import org.junit.Test;
 
-/** Australia from AusSeabed while IMAS's composite is closed: the list, what a box gets, and (live) a real build. */
+/** Australia from AusSeabed when IMAS's server fails or refuses: the list, what a box gets, and (live) a real build. */
 public class AusSeabedTest {
 
     private static AusSeabed.Sources sources() throws Exception {
@@ -55,6 +55,66 @@ public class AusSeabedTest {
     public void detailIsTenMetresUnlessTheSizeLimitNeedsCoarser() {
         assertEquals(10.0, AusSeabed.resolution(HOBART, 500.0 * 1048576), 0.01);
         assertTrue(AusSeabed.resolution(new double[]{146.0, -44.0, 147.0, -43.0}, 100.0 * 1048576) > 10);
+    }
+
+    private static Surveys catalogue() throws Exception {
+        return Surveys.parse(new String(Files.readAllBytes(new File("src/main/assets/bathypicker/surveys.json").toPath()), StandardCharsets.UTF_8), "test");
+    }
+
+    private static AusSeabed.Layer byUrlEnd(AusSeabed.Sources s, String end) {
+        for (AusSeabed.Layer l : s.surveys) if (l.url != null && l.url.endsWith(end)) return l;
+        throw new AssertionError("no layer " + end);
+    }
+
+    @Test
+    public void surveysTakeTheCataloguesShiftToSeaLevelSizeAndOverviews() throws Exception {
+        AusSeabed.Sources s = sources();
+        assertEquals(0.0, byUrlEnd(s, "bathy4452_01m.tif").shiftM, 0.0);
+        AusSeabed.matchCatalogue(s, catalogue());
+        AusSeabed.Layer bynoe = byUrlEnd(s, "bathy4452_01m.tif");
+        assertEquals(1.33, bynoe.shiftM, 1e-9);
+        assertEquals(1, bynoe.sign);
+        assertTrue(bynoe.bytes > 0);
+        assertEquals(0, bynoe.overviews);
+        assertEquals(0.98, byUrlEnd(s, "Clarence_Strait_Bathymetry_2019_4m_20212201T2318.tif").shiftM, 1e-9);
+        long shifted = s.surveys.stream().filter(l -> l.shiftM != 0).count();
+        assertTrue("shifted " + shifted, shifted >= 10);
+        // Models and map-server layers keep no shift.
+        assertTrue(s.models.stream().allMatch(l -> l.shiftM == 0 && l.sign == 1));
+    }
+
+    @Test
+    public void aShiftInTheListItselfIsReadAndChecked() {
+        String json = "{\"wcs\":\"https://warehouse.ausseabed.gov.au/geoserver/ows\",\"models\":[],\"surveys\":["
+                + "{\"k\":\"cog\",\"name\":\"a\",\"res\":1,\"bbox\":[150,-30,150.1,-29.9],\"url\":\"https://x/a.tif\",\"shift_m\":1.2,\"bytes\":5000,\"overviews\":0},"
+                + "{\"k\":\"cog\",\"name\":\"b\",\"res\":1,\"bbox\":[150,-30,150.1,-29.9],\"url\":\"https://x/b.tif\",\"shift_m\":40}]}";
+        AusSeabed.Sources s = AusSeabed.parse(json);
+        assertEquals(1.2, s.surveys.get(0).shiftM, 1e-9);
+        assertEquals(5000, s.surveys.get(0).bytes);
+        assertEquals(0, s.surveys.get(0).overviews);
+        assertEquals("a shift over 10 m is not believed", 0.0, s.surveys.get(1).shiftM, 0.0);
+        assertEquals(-1, s.surveys.get(1).bytes);
+    }
+
+    @Test
+    public void theDownloadCountsSurveyFilesWithoutOverviewsAtTheirOwnDetail() throws Exception {
+        AusSeabed.Sources s = sources();
+        AusSeabed.matchCatalogue(s, catalogue());
+        double[] darwin = {130.80, -12.45, 130.90, -12.35};
+        double est = AusSeabed.estBytes(darwin, 10);
+        assertTrue(AusSeabed.downloadBytes(s, darwin, 10) > 5 * est);
+        assertEquals(est * 4.7 + 50e6, AusSeabed.needBytes(darwin, 10), 1);
+    }
+
+    @Test
+    public void surveyCellsFarBelowTheDepthsUnderThemAreDropped() {
+        assertTrue("an undeclared fill value", Builder.falseDepth(-9999f, -20f));
+        assertTrue("an empty cell averaged into an overview", Builder.falseDepth(-150f, -20f));
+        assertTrue("deeper than any sea", Builder.falseDepth(-11500f, Builder.NODATA));
+        assertFalse(Builder.falseDepth(-110f, -20f));
+        assertFalse(Builder.falseDepth(-2500f, -2000f));
+        assertFalse("nothing under it to compare", Builder.falseDepth(-3000f, Builder.NODATA));
+        assertFalse("shallower than the model is always kept", Builder.falseDepth(-2f, -40f));
     }
 
     /** A real build from AusSeabed's servers. Run with -Dausseabed.live=true (it downloads a few megabytes). */

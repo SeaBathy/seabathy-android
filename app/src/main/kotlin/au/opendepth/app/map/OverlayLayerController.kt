@@ -553,7 +553,7 @@ class OverlayLayerController(
                     }
 
                     is GeoTiffReader.Result.Image -> {
-                        imageBitmaps[id] = result.bitmap
+                        imageBitmaps[id] = mercatorPicture(result.bitmap, result.bounds)
                         null
                     }
                 }
@@ -1048,10 +1048,11 @@ class OverlayLayerController(
         file.canonicalPath.startsWith(context.filesDir.canonicalPath + File.separator)
     }.getOrDefault(false)
 
-    private fun hasSharedStorageAccess(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+    /** On Android 10 the storage permission only reaches shared storage in legacy mode, which this app never gets. */
+    private fun hasSharedStorageAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Environment.isExternalStorageLegacy() -> false
+        else -> ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
     }
 
@@ -1098,6 +1099,9 @@ class OverlayLayerController(
         .map { it to creditOf(it) }
         .filter { (_, text) -> text.isNotBlank() }
         .map { (layer, text) -> MapCredit(MapCredit.Group.LAYER, layer.name, text) }
+
+    /** The credit of layer [id] (see [creditOf]), or "" for no such layer; e.g. for the 3D view, which covers the chart's credit line. */
+    fun creditFor(id: String): String = layers.firstOrNull { it.id == id }?.let(::creditOf).orEmpty()
 
     /** A layer's credit: its own, or for a pack loaded without one, the one written in the file. */
     private fun creditOf(layer: OverlayLayer): String =
@@ -1346,7 +1350,7 @@ class OverlayLayerController(
 
                     is GeoTiffReader.Result.Image -> Prepared(
                         layer = record,
-                        bitmap = result.bitmap,
+                        bitmap = mercatorPicture(result.bitmap, result.bounds),
                         bounds = result.bounds
                     )
                 }
@@ -1612,6 +1616,35 @@ class OverlayLayerController(
         }
     }
 
+    /**
+     * An imported picture laid out for the map. The reader spaces its rows
+     * evenly in latitude, but MapLibre stretches an image evenly in Mercator
+     * between its corners, so a tall picture's middle sat toward the pole
+     * (about 126 m on one 1 degree tall at 27 S). Each drawn row takes the
+     * picture row at the latitude it is drawn at, as depth layers do (see
+     * [DepthGridRenderer.mercatorRows]). [bitmap] is recycled when replaced;
+     * on failure (low memory) it is kept as it is.
+     */
+    private fun mercatorPicture(bitmap: Bitmap, bounds: GeoBounds): Bitmap {
+        val rows = bitmap.height
+        val cols = bitmap.width
+        val rowMap = DepthGridRenderer.mercatorRows(rows, bounds.north, bounds.south)
+        if (rowMap.indices.all { rowMap[it] == it }) return bitmap
+        return runCatching {
+            val out = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888)
+            val line = IntArray(cols)
+            for (row in 0 until rows) {
+                bitmap.getPixels(line, 0, cols, 0, rowMap[row], cols, 1)
+                out.setPixels(line, 0, cols, 0, row, cols, 1)
+            }
+            bitmap.recycle()
+            out
+        }.getOrElse { error ->
+            DiagnosticLog.logError(TAG, "picture row layout FAILED; drawn as read", error)
+            bitmap
+        }
+    }
+
     private fun attachGeoTiff(style: Style, layer: OverlayLayer, below: String) {
         if (layer.gdalOnDemand) {
             attachGdalOnDemand(style, layer, below)
@@ -1669,9 +1702,11 @@ class OverlayLayerController(
         // than serving stale-coloured tiles out of its own client cache.
         // Size-versioned for the same reason: a quality change re-renders every tile.
         // And mark-versioned: the shallow-water stripes are drawn into the tiles too.
+        // And file-versioned: a survey replaced at the same place draws new tiles.
         val tileSize = source.colourTileSize
         val url = server.urlTemplateFor(layer.id, LocalTileServer.Kind.GDAL) +
-            "?ramp=${ramp.hashCode()}&px=$tileSize&v=${GdalTileSource.RENDER_VERSION}&shallow=${ShallowWater.markMetres}"
+            "?ramp=${ramp.hashCode()}&px=$tileSize&v=${GdalTileSource.RENDER_VERSION}&shallow=${ShallowWater.markMetres}" +
+            "&src=${source.sourceStamp}"
         val tileSet = TileSet(TILEJSON_VERSION, url).apply {
             minZoom = 0f
             maxZoom = gdalMaxTileZoom(layer, tileSize)
@@ -1910,7 +1945,7 @@ class OverlayLayerController(
         private const val VECTOR_CONTOUR_SOURCE_LAYER = "contours"
         private val VECTOR_FORMATS = setOf("pbf", "mvt")
 
-        /** Left out at each end when fitting colours to a layer's depths. */
+        /** Left out at the deep end when fitting colours to a layer's depths. */
         private const val FIT_TAIL = 0.01
 
         /**
@@ -1919,13 +1954,14 @@ class OverlayLayerController(
          * the shallow colours and squash the water into a few.
          */
         fun fitRange(shallowestMetres: Double, deepestMetres: Double, histogram: au.opendepth.app.geotiff.DepthHistogram? = null): Pair<Double, Double> {
-            // The bulk of the survey: one deep hole or a spike shouldn't
-            // stretch the colours so the rest is all one shade.
+            // The bulk of the survey: one deep hole shouldn't stretch the
+            // colours so the rest is all one shade. Only the deep tail is
+            // trimmed: the shallowest few cells are reef tops, bommies and
+            // shoals, and the range must never hide them.
             if (histogram != null && !histogram.isEmpty) {
                 val deepest = histogram.percentile(FIT_TAIL)
-                val shallowest = histogram.percentile(1 - FIT_TAIL)
-                if (deepest.isFinite() && shallowest.isFinite() && shallowest - deepest >= 1.0) {
-                    return fitRange(shallowest, deepest)
+                if (deepest.isFinite() && shallowestMetres - deepest >= 1.0) {
+                    return fitRange(shallowestMetres, deepest)
                 }
             }
             val deep = floor(deepestMetres)

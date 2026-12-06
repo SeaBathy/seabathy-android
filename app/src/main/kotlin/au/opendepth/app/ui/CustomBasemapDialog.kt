@@ -141,14 +141,15 @@ class CustomBasemapDialog(
                 }
             }
         )
-        body.addView(
-            panels.caption(
-                "Saved maps stay at the top of this panel until you delete them. Saving the same link again changes its name and credit.",
-                topPaddingDp = 4
-            )
+        val savedNote = panels.caption(
+            "Saved maps stay at the top of this panel until you delete them. Saving the same link again changes its name and credit.",
+            topPaddingDp = 4
         )
+        body.addView(savedNote)
 
         dialog = panels.showPanel("Custom basemap", body)
+        // A panel draws any text that reads like "delete" as a warning; this note is not one.
+        savedNote.setTextColor(palette.secondaryText)
         dialog.setOnDismissListener { onDismissed() }
     }
 }

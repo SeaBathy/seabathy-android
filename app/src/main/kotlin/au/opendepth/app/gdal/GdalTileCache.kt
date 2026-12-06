@@ -65,6 +65,17 @@ class GdalTileCache private constructor(
         database.version = contentKey
     }
 
+    /** A value recorded with [setMeta], or null. */
+    fun meta(name: String): String? =
+        database.rawQuery("SELECT value FROM meta WHERE name = ? LIMIT 1", arrayOf(name)).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+
+    /** Records a small value beside the tiles, such as which file they were drawn from. */
+    fun setMeta(name: String, value: String) {
+        database.execSQL("INSERT OR REPLACE INTO meta (name, value) VALUES (?, ?)", arrayOf(name, value))
+    }
+
     /** Drops every cached tile — used when a depth-ramp change makes them all stale colour-wise. */
     fun clear() {
         database.execSQL("DELETE FROM tiles")
@@ -97,6 +108,7 @@ class GdalTileCache private constructor(
                         "data BLOB NOT NULL, " +
                         "PRIMARY KEY (zoom_level, tile_col, tile_row))"
                 )
+                database.execSQL("CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
                 if (database.version != contentKey) {
                     database.execSQL("DELETE FROM tiles")
                     database.version = contentKey
