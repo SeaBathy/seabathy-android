@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.5 — 2026-12-07
+
+- **Wrecks, artificial reefs and shark gear stay on the chart.** Their icons are always drawn, as
+  waypoints are, so they no longer come and go as you zoom (a place name, ramp or another wreck
+  used to hide them), and they sit on top: above the zones, names, nav marks, tracks and your own
+  layers, under only the route, the boat and waypoints.
+- **Changing the basemap keeps them.** The app now reads these layers itself and hands them to each
+  new basemap, so switching (say from None to your own satellite map) can't leave them empty.
+
 ## 1.5.4 — 2026-12-07
 
 - **Wreck cards are short, with a History button.** Tapping a wreck shows its name, when it was

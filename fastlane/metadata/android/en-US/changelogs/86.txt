@@ -1,0 +1,1 @@
+Wrecks, artificial reefs and shark gear stay on the chart: always drawn on top like waypoints, so they no longer come and go as you zoom, and changing the basemap keeps them.

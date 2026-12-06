@@ -51,6 +51,7 @@ class FishingLayersController(
     private val mapHolder: MapHolder,
     private val prefs: SharedPreferences
 ) {
+    private val assets = context.applicationContext.assets
     var wrecks: Boolean = prefs.getBoolean(KEY_WRECKS, false)
         private set
     var reefs: Boolean = prefs.getBoolean(KEY_REEFS, false)
@@ -91,20 +92,27 @@ class FishingLayersController(
 
     // The map ---------------------------------------------------------------------------------------
 
-    /** Bundled files whose data this style has been given. */
-    private val loaded = mutableSetOf<String>()
+    /**
+     * Each bundled file's text, read once off the main thread and kept, so a new basemap (a new
+     * style) gets the layers back at once. The map is handed the text rather than asked to fetch
+     * the file itself, so a basemap swapped while it loads can't leave a layer empty.
+     */
+    private val fileText = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "fishing-data").apply { isDaemon = true } }
+    /** The style the bundled files were last given to, and which of its sources have theirs. */
+    private var givenStyle: Style? = null
+    private val given = mutableSetOf<String>()
 
     /**
      * Puts the layers on a style that has just loaded: the areas just above the user's own layers
-     * (under the marine park zones), the points under the buoys and beacons, reef and island
-     * names and boat ramps (which are placed first, so a wreck icon or a closure's name gives way
-     * to them). Every source starts empty; [apply] gives each its data once its layer is turned on.
+     * (under the marine park zones), and the points (wrecks, artificial reefs, shark gear) on top of
+     * the chart, as waypoints are: above the nav marks, names, ramps and tracks, always drawn. Every
+     * source starts empty; [apply] gives each its data once its layer is turned on.
      */
     fun install() {
         val style = mapHolder.style ?: return
         // A style is installed once: a second call for the same one only refreshes it.
         val fresh = style.getLayer(WRECKS) == null
-        if (fresh) loaded.clear()
         if (fresh) runCatching {
             listOf(WRECKS_SOURCE, SITES_SOURCE, CLOSURES_SOURCE, NSW_SOURCE).forEach { id ->
                 if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, MapLayerIds.EMPTY_GEOJSON))
@@ -118,14 +126,15 @@ class FishingLayersController(
                 if (style.getLayer(anchor) != null) style.addLayerAbove(layer, anchor) else style.addLayer(layer)
                 previous = layer.id
             }
-            // Under the marks (and so the names and ramps above them); under the tracks if there are none.
-            val pointsBelow = listOf(NavMarksController.MARKS, MapLayerIds.TRACK_CASING).firstOrNull { style.getLayer(it) != null }
+            // On top of the chart: above every area, label, nav mark, ramp, track and the user's own
+            // layers, under only the route, measuring line, anchor ring, boat and waypoints.
+            val pointsBelow = listOf(MapLayerIds.ROUTE_CASING, NavMarksController.MARKS, MapLayerIds.TRACK_CASING).firstOrNull { style.getLayer(it) != null }
             fun point(layer: Layer) {
                 if (pointsBelow != null) style.addLayerBelow(layer, pointsBelow) else style.addLayer(layer)
             }
             areaLayers().forEach(::area)
             pointLayers(style).forEach(::point)
-        }.onFailure { DiagnosticLog.log(TAG, "install failed: ${it.message}") }
+        }.onFailure { DiagnosticLog.logError(TAG, "install failed", it) }
         watchCamera()
         apply()
         lastNswJson?.let { json -> runCatching { style.getSourceAs<GeoJsonSource>(NSW_SOURCE)?.setGeoJson(json) } }
@@ -202,6 +211,7 @@ class FishingLayersController(
             SymbolLayer(REEF_POINTS, SITES_SOURCE).withFilter(Expression.eq(k, Expression.literal("reef"))).withProperties(
                 PropertyFactory.iconImage(REEF_ICON),
                 PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(7, 0.55f), Expression.stop(13, 0.95f))),
                 PropertyFactory.textField(Expression.step(Expression.zoom(), Expression.literal(""), Expression.stop(10, Expression.get("n")))),
                 PropertyFactory.textFont(font),
@@ -215,9 +225,13 @@ class FishingLayersController(
             ).apply { minZoom = 7f },
             SymbolLayer(WRECKS, WRECKS_SOURCE).withProperties(
                 PropertyFactory.iconImage(WRECK_ICON),
+                // Always drawn, as waypoints are: a label, ramp or other wreck never hides one, so
+                // wrecks don't come and go as the chart zooms. Their names still give way when crowded.
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(),
                     Expression.stop(7, 0.45f), Expression.stop(12, 0.8f), Expression.stop(16, 1f))),
-                // Rough positions are faded, and give way to better ones where they crowd.
+                // Rough positions are faded, and drawn under better ones where they crowd.
                 PropertyFactory.iconOpacity(Expression.match(a, Expression.literal(1f), Expression.stop("p1", 0.5f), Expression.stop("nf", 0.55f))),
                 PropertyFactory.symbolSortKey(Expression.match(a, Expression.literal(2f),
                     Expression.stop("f", 0f), Expression.stop("g", 0f), Expression.stop("ae", 1f), Expression.stop("ch", 1f),
@@ -240,8 +254,27 @@ class FishingLayersController(
     fun apply() {
         val style = mapHolder.style ?: return
         fun vis(on: Boolean) = PropertyFactory.visibility(if (on) Property.VISIBLE else Property.NONE)
+        if (givenStyle !== style) {
+            givenStyle = style
+            given.clear()
+        }
         fun load(source: String, file: String) {
-            if (loaded.add(source)) runCatching { style.getSourceAs<GeoJsonSource>(source)?.setUri("asset://fishing/$file") }
+            if (source in given) return
+            val text = fileText[file]
+            if (text == null) {
+                // Read once in the background; shown when it's in.
+                runCatching {
+                    reader.execute {
+                        val read = runCatching { assets.open("fishing/$file").use { it.readBytes().decodeToString() } }
+                            .onFailure { DiagnosticLog.logError(TAG, "reading $file FAILED", it) }.getOrNull() ?: return@execute
+                        if (fileText.putIfAbsent(file, read) == null) main.post { apply() }
+                    }
+                }
+                return
+            }
+            val target = style.getSourceAs<GeoJsonSource>(source) ?: return
+            target.setGeoJson(text)
+            given += source
         }
         runCatching {
             if (wrecks) load(WRECKS_SOURCE, "wrecks.geojson")
@@ -382,6 +415,7 @@ class FishingLayersController(
     fun release() {
         reefRequest.incrementAndGet()
         worker.shutdownNow()
+        reader.shutdownNow()
         main.removeCallbacksAndMessages(null)
     }
 
