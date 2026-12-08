@@ -170,10 +170,12 @@ class PanelDialogs(private val context: Context) {
         }
         card.addView(
             contentCard,
+            // Weighted either way: content taller than the screen shrinks (and scrolls) instead of
+            // pushing the footer's buttons off the bottom; short content keeps its own height.
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 if (overMap) 0 else LinearLayout.LayoutParams.WRAP_CONTENT,
-                if (overMap) 1f else 0f
+                1f
             ).apply {
                 marginStart = context.dp(14)
                 marginEnd = context.dp(14)

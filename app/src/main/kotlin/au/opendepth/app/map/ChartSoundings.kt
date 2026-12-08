@@ -38,19 +38,25 @@ object ChartSoundings {
             while (bx < cols) {
                 var best = -1
                 var bestHeight = Float.NEGATIVE_INFINITY
+                var touchesDry = false
                 for (y in by until minOf(rows, by + step)) {
                     for (x in bx until minOf(cols, bx + step)) {
                         val i = y * cols + x
                         val v = values[i]
-                        // Water only: heights below zero.
-                        if (v.isNaN() || v >= 0f) continue
+                        if (v.isNaN()) continue
+                        // A patch on the shore gets none: its shallowest is the water's edge, which
+                        // would line every coast with zeros. The drying strip and lines show it.
+                        if (v >= 0f) {
+                            touchesDry = true
+                            continue
+                        }
                         if (v > bestHeight) {
                             bestHeight = v
                             best = i
                         }
                     }
                 }
-                if (best >= 0 && -bestHeight <= deepestMetres) {
+                if (best >= 0 && !touchesDry && -bestHeight <= deepestMetres) {
                     out += Sounding((best % cols).toDouble(), (best / cols).toDouble(), -bestHeight.toDouble())
                 }
                 bx += step

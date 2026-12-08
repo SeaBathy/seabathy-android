@@ -107,7 +107,13 @@ object ChartLayers {
                         PropertyFactory.textField(Expression.get("t")),
                         PropertyFactory.textFont(arrayOf(MapStyleFactory.labelFont(style))),
                         PropertyFactory.textSize(10f),
-                        PropertyFactory.textPadding(2f),
+                        // Sparse when zoomed out, as on a small-scale chart; closer together zoomed in.
+                        PropertyFactory.textPadding(
+                            Expression.interpolate(
+                                Expression.linear(), Expression.zoom(),
+                                Expression.stop(12, 22f), Expression.stop(15, 8f), Expression.stop(17, 2f)
+                            )
+                        ),
                         // Where they crowd, the shallowest are kept.
                         PropertyFactory.symbolSortKey(Expression.get("d")),
                         PropertyFactory.textColor(if (dusk) "#E6E6E6" else "#333333"),
@@ -146,7 +152,8 @@ object ChartLayers {
 
     private fun label(style: Style, id: String, sourceId: String, fineOnes: Boolean, dusk: Boolean, opacity: Float): SymbolLayer =
         SymbolLayer(id, sourceId)
-            .withFilter(Expression.all(isKind("l"), flag("f", fineOnes)))
+            // The 0 line is the water's edge: a "0" every few millimetres along the shore says nothing.
+            .withFilter(Expression.all(isKind("l"), flag("f", fineOnes), Expression.neq(Expression.get("d"), Expression.literal(0))))
             .withProperties(
                 PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
                 PropertyFactory.symbolSpacing(320f),
