@@ -786,6 +786,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupMap(savedState: Bundle?) {
         views.mapView.onCreate(savedState)
+        // A chart app needs no more than 30 frames a second: on a 90 or 120 Hz phone this halves or
+        // quarters the drawing while the map moves, which is most of what makes a phone warm.
+        views.mapView.setMaximumFps(MAP_MAX_FPS)
         views.mapView.addOnDidFailLoadingMapListener { errorMessage ->
             DiagnosticLog.log(
                 TAG,
@@ -2139,108 +2142,110 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Makes the chart off the main thread, with a progress panel whose
-     * Cancel stops it, and puts it on the map: as a new layer, or in place
-     * of [chart]. [done] runs at the end, whatever happens.
+     * Puts the chart on the map: a new layer, or [chart] with its new
+     * settings. Nothing is built first: the chart is drawn tile by tile from
+     * the depth file as the map asks for it (see ChartTiles), at the file's
+     * full detail. [done] runs at the end, whatever happens.
      */
     private fun buildChart(
         depthLayer: OverlayLayer,
         source: au.opendepth.app.geotiff.DepthSource,
         chart: OverlayLayer?,
         spec: au.opendepth.app.model.ChartSpec,
-        area: au.opendepth.app.ui.ChartMakerDialog.Area,
+        @Suppress("UNUSED_PARAMETER") area: au.opendepth.app.ui.ChartMakerDialog.Area,
         done: () -> Unit
     ) {
-        val part: GeoBounds? = when (area) {
-            au.opendepth.app.ui.ChartMakerDialog.Area.WHOLE -> null
-            au.opendepth.app.ui.ChartMakerDialog.Area.SAME -> chart?.chart?.bounds
-            au.opendepth.app.ui.ChartMakerDialog.Area.SCREEN -> {
-                val view = mapHolder.map?.let { au.opendepth.app.fishing.ScreenDepths.viewOf(it) }
-                val onScreen = view?.let { au.opendepth.app.fishing.ScreenDepths.partOf(it.bounds, source.bounds) }
-                if (onScreen == null) {
-                    done()
-                    toastLong("${depthLayer.name} isn't on screen. Move the map to it, or make a chart of the whole layer.")
-                    return
-                }
-                onScreen
+        try {
+            // Checked here, so a setting that can't make a chart is said at once, not as blank tiles.
+            au.opendepth.app.map.ChartTiles.lookFor(spec, source.shallowestMetres, source.deepestMetres)
+            val bounds = source.bounds
+            val info = au.opendepth.app.model.ChartInfo(
+                spec = spec.copy(onScreen = false), fromLayerId = depthLayer.id, fromLayerName = depthLayer.name,
+                west = bounds.west, south = bounds.south, east = bounds.east, north = bounds.north, cellMetres = 0.0
+            )
+            if (chart != null) {
+                if (!overlays.replaceChart(chart.id, info)) toast("That chart was removed meanwhile")
+            } else {
+                overlays.addChart("${depthLayer.name} chart".take(LayerPanelBinder.MAX_NAME_LENGTH), depthLayer, info, overlays.creditFor(depthLayer.id))
             }
-        }
-        val maxTileZoom = overlays.depthTileZoom(depthLayer.id)
-        val file = overlays.newChartFile()
-        var job: Job? = null
-        val progress = importProgressDialog.show("Making a chart", "Reading the depths…", onCancel = { job?.cancel() })
-        job = scope.launch {
-            try {
-                val (result, cellMetres) = withContext(Dispatchers.Default) {
-                    val grid = au.opendepth.app.map.ChartBuilder.gridFor(source, part, maxTileZoom) { !isActive }
-                        ?: throw au.opendepth.app.map.ChartLevels.SpecError("There are too few depths here for a chart")
-                    val (across, down) = au.opendepth.app.fishing.ScreenDepths.cellMetres(grid)
-                    val cell = (across + down) / 2
-                    au.opendepth.app.map.ChartBuilder.build(
-                        grid, spec, cell, file,
-                        progress = { text, fraction ->
-                            progress.update(if (fraction != null) "$text… ${(fraction * 100).toInt()}%" else "$text…")
-                        },
-                        cancelled = { !isActive }
-                    ) to cell
-                }
-                val bounds = result.bounds
-                val info = au.opendepth.app.model.ChartInfo(
-                    spec = spec, fromLayerId = depthLayer.id, fromLayerName = depthLayer.name,
-                    west = bounds.west, south = bounds.south, east = bounds.east, north = bounds.north, cellMetres = cellMetres
-                )
-                if (chart != null) {
-                    if (!overlays.replaceChart(chart.id, file, info)) toast("That chart was removed meanwhile")
-                } else {
-                    overlays.addChart("${depthLayer.name} chart".take(LayerPanelBinder.MAX_NAME_LENGTH), file, info, overlays.creditFor(depthLayer.id))
-                }
-                toastLong("Chart made: ${result.lines} lines. Not for navigation.")
-            } catch (stopped: au.opendepth.app.map.ChartBuilder.Stopped) {
-                file.delete()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                file.delete()
-                throw cancelled
-            } catch (error: au.opendepth.app.map.ChartLevels.SpecError) {
-                file.delete()
-                toastLong(error.message ?: "These settings can't make a chart")
-            } catch (memory: OutOfMemoryError) {
-                file.delete()
-                toastLong("Not enough memory for this chart. Try a smaller area, a wider line spacing or more smoothing.")
-            } catch (error: Exception) {
-                file.delete()
-                DiagnosticLog.logError(TAG, "chart FAILED: layer=${depthLayer.name}", error)
-                toastLong("Could not make the chart")
-            } finally {
-                progress.dismiss()
-                done()
-            }
+            toastLong("Chart made. It draws in full detail as you zoom in. Not for navigation.")
+        } catch (error: au.opendepth.app.map.ChartLevels.SpecError) {
+            toastLong(error.message ?: "These settings can't make a chart")
+        } catch (error: Exception) {
+            DiagnosticLog.logError(TAG, "chart FAILED: layer=${depthLayer.name}", error)
+            toastLong("Could not make the chart")
+        } finally {
+            done()
         }
     }
 
-    /** Shares a chart layer's file as GeoJSON (for QGIS or another map app). */
+    /**
+     * Shares a chart as GeoJSON (for QGIS or another map app): traced from
+     * its depth file to its settings, at up to about 1,700 cells a side, so
+     * a big survey's copy is less detailed than the chart on the map.
+     */
     private fun shareChart(chart: OverlayLayer) {
-        scope.launch {
-            val intent = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = java.io.File(filesDir, "exports").apply { mkdirs() }
-                    // Charts shared before have already been handed on.
-                    dir.listFiles { f -> f.extension == "geojson" }?.forEach { it.delete() }
-                    val name = chart.name.replace(Regex("[^A-Za-z0-9 _.-]"), "").trim().ifBlank { "chart" }.take(60)
-                    val copy = java.io.File(dir, "$name.geojson")
-                    java.io.File(chart.source).copyTo(copy, overwrite = true)
-                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", copy)
-                    Intent.createChooser(
+        val current = overlays.stackTopFirst.firstOrNull { it.id == chart.id } ?: chart
+        val spec = current.chart?.spec ?: au.opendepth.app.model.ChartSpec()
+        overlays.whenAwake(current.id, au.opendepth.app.map.LayerUse.CHART) { opened, done ->
+            val source = overlays.depthSourceFor(opened.id)
+            if (source == null) {
+                done()
+                toast("Could not read ${opened.name}'s depths")
+                return@whenAwake
+            }
+            var job: Job? = null
+            val progress = importProgressDialog.show("Sharing the chart", "Reading the depths…", onCancel = { job?.cancel() })
+            job = scope.launch {
+                val dir = java.io.File(filesDir, "exports").apply { mkdirs() }
+                val name = opened.name.replace(Regex("[^A-Za-z0-9 _.-]"), "").trim().ifBlank { "chart" }.take(60)
+                val file = java.io.File(dir, "$name.geojson")
+                try {
+                    withContext(Dispatchers.Default) {
+                        // Charts shared before have already been handed on.
+                        dir.listFiles { f -> f.extension == "geojson" }?.forEach { it.delete() }
+                        val grid = au.opendepth.app.map.ChartBuilder.gridFor(source, null, 0) { !isActive }
+                            ?: throw au.opendepth.app.map.ChartLevels.SpecError("There are too few depths here for a chart")
+                        val (across, down) = au.opendepth.app.fishing.ScreenDepths.cellMetres(grid)
+                        au.opendepth.app.map.ChartBuilder.build(
+                            grid, spec, (across + down) / 2, file,
+                            progress = { text, fraction ->
+                                progress.update(if (fraction != null) "$text… ${(fraction * 100).toInt()}%" else "$text…")
+                            },
+                            cancelled = { !isActive }
+                        )
+                    }
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                    val intent = Intent.createChooser(
                         Intent(Intent.ACTION_SEND).apply {
                             type = "application/geo+json"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "${chart.name} (not for navigation)")
+                            putExtra(Intent.EXTRA_SUBJECT, "${opened.name} (not for navigation)")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         },
                         "Share chart"
                     )
-                }.getOrNull()
+                    runCatching { startActivity(intent) }
+                } catch (stopped: au.opendepth.app.map.ChartBuilder.Stopped) {
+                    file.delete()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    file.delete()
+                    throw cancelled
+                } catch (error: au.opendepth.app.map.ChartLevels.SpecError) {
+                    file.delete()
+                    toastLong(error.message ?: "Could not share ${opened.name}")
+                } catch (memory: OutOfMemoryError) {
+                    file.delete()
+                    toastLong("Not enough memory to share this chart")
+                } catch (error: Exception) {
+                    file.delete()
+                    DiagnosticLog.logError(TAG, "chart share FAILED: layer=${opened.name}", error)
+                    toast("Could not share ${opened.name}")
+                } finally {
+                    progress.dismiss()
+                    done()
+                }
             }
-            if (intent == null) toast("Could not share ${chart.name}") else runCatching { startActivity(intent) }
         }
     }
 
@@ -2520,6 +2525,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Public: the download service uses these to build its notification's intent. */
     companion object {
+        /** The map's frame-rate cap (see setupMap). */
+        private const val MAP_MAX_FPS = 30
         /** A fix older than this is too stale to say where the phone is (man overboard has its own, stricter check: [MobFix]). */
         private const val MOB_FIX_MAX_AGE_MS = 30_000L
         /** Still no good fix this long after MOB was pressed: said again. */

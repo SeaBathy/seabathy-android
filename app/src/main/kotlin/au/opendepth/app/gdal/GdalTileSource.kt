@@ -304,6 +304,14 @@ class GdalTileSource private constructor(
         return tileValues(z, x, y, size)
     }
 
+    /**
+     * How many of the survey's own cells span tile (z, x, y) across: fewer
+     * than [size] once zoomed in past its detail, when each cell fills
+     * several tile pixels. Null where the tile misses the survey.
+     */
+    fun cellsAcrossTile(z: Int, x: Int, y: Int, size: Int = colourTileSize): Double? =
+        tileWindowFor(z, x, y, size)?.cellsAcross
+
     /** The depth at [lat]/[lng] read straight from the file (the nearest cell), whatever the tiles show. */
     override fun sampleMetres(lat: Double, lng: Double): Double? {
         if (!bounds.contains(lat, lng)) return null

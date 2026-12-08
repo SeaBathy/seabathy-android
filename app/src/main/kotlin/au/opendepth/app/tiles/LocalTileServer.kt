@@ -22,6 +22,7 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
     private val mbtilesIsVector = ConcurrentHashMap<String, Boolean>()
     private val gdalSources = ConcurrentHashMap<String, GdalTileSource>()
     private val gdalRamps = ConcurrentHashMap<String, DepthRampSettings>()
+    private val charts = ConcurrentHashMap<String, au.opendepth.app.map.ChartTiles.Renderer>()
 
     // Diagnostic only: which (kind, layer) pairs have had at least one
     // request, and how many misses have been logged, so the log shows
@@ -36,7 +37,12 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
     private val loggedUnroutable = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** How many layers currently rely on this server — 0 means it is safe to [stop]. */
-    val activeLayerCount: Int get() = mbtilesDatabases.size + gdalSources.size
+    val activeLayerCount: Int get() = mbtilesDatabases.size + gdalSources.size + charts.size
+
+    /** A chart layer, drawn tile by tile from its depth file ([au.opendepth.app.map.ChartTiles]). */
+    fun putChart(layerId: String, renderer: au.opendepth.app.map.ChartTiles.Renderer) {
+        charts[layerId] = renderer
+    }
 
     fun putMbtiles(layerId: String, database: SQLiteDatabase, isVector: Boolean) {
         mbtilesDatabases[layerId] = database
@@ -58,16 +64,18 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
         if (gdalSources.containsKey(layerId)) gdalRamps[layerId] = ramp
     }
 
+    /** Takes a depth layer, or a chart drawn from one, off the server. */
     fun removeGdal(layerId: String) {
         gdalSources.remove(layerId)
         gdalRamps.remove(layerId)
+        charts.remove(layerId)
     }
 
     /** The `{z}/{x}/{y}` URL template MapLibre's `TileSet` should point at for this layer. */
     fun urlTemplateFor(layerId: String, kind: Kind): String =
         "http://$LOOPBACK_HOST:$listeningPort/${kind.segment}/$layerId/{z}/{x}/{y}.png"
 
-    enum class Kind(val segment: String) { MBTILES("mbtiles"), GDAL("gdal") }
+    enum class Kind(val segment: String) { MBTILES("mbtiles"), GDAL("gdal"), CHART("chart") }
 
     override fun serve(session: IHTTPSession): Response {
         val request = parseTilePath(session.uri)
@@ -79,7 +87,8 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
             return notFound()
         }
 
-        val registered = mbtilesDatabases.containsKey(request.layerId) || gdalSources.containsKey(request.layerId)
+        val registered = mbtilesDatabases.containsKey(request.layerId) || gdalSources.containsKey(request.layerId) ||
+            charts.containsKey(request.layerId)
         if (registered && seenRequests.add("${request.kind}/${request.layerId}")) {
             DiagnosticLog.log(
                 TAG,
@@ -91,7 +100,17 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
         return when (request.kind) {
             Kind.MBTILES -> serveMbtiles(request)
             Kind.GDAL -> serveGdal(request)
+            Kind.CHART -> serveChart(request)
         }
+    }
+
+    private fun serveChart(request: TileRequest): Response {
+        val renderer = charts[request.layerId] ?: return notFound()
+        val tile = rendering {
+            runCatching { renderer.tile(request.z, request.x, request.y) }
+                .onFailure { error -> logTileError("chart tile FAILED", request, error) }
+        }
+        return tileResponse(tile)
     }
 
     private fun serveMbtiles(request: TileRequest): Response {
@@ -277,6 +296,7 @@ internal fun parseTilePath(uri: String): TileRequest? {
     val kind = when (parts[0]) {
         "mbtiles" -> LocalTileServer.Kind.MBTILES
         "gdal" -> LocalTileServer.Kind.GDAL
+        "chart" -> LocalTileServer.Kind.CHART
         else -> return null
     }
     val layerId = parts[1].takeIf { it.isNotBlank() } ?: return null

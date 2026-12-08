@@ -55,7 +55,7 @@ object ChartLevels {
     const val WHITE = 0xFFFFFF
 
     /** The most lines one chart takes. */
-    const val MAX_LINES = 400
+    const val MAX_LINES = 2000
 
     /** The most colour steps of a soft style: past this every other line gets one. */
     private const val MAX_STEPS = 40

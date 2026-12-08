@@ -50,7 +50,6 @@ class ChartMakerDialog(private val context: Context, private val panels: PanelDi
         onMake: (ChartSpec, Area) -> Unit
     ) {
         var spec = initial.normalised()
-        var area = if (editing && spec.onScreen && hadArea) Area.SAME else if (spec.onScreen) Area.SCREEN else Area.WHOLE
         val unit = spec.unit
         val body = panels.body()
         val refreshers = ArrayList<() -> Unit>()
@@ -292,35 +291,16 @@ class ChartMakerDialog(private val context: Context, private val panels: PanelDi
 
         // ------------------------------------------------------------ detail
         body.addView(panels.sectionHeader("DETAIL"))
-        val areas = buildList {
-            add(Area.WHOLE to "The whole layer")
-            add(Area.SCREEN to "What's on screen now (more detail for a big survey)")
-            if (editing && hadArea) add(Area.SAME to "The same area as before")
-        }
-        valueRow("Area", { areas.first { it.first == area }.second }) {
-            panels.showChoicePanel("Area", areas.map { it.second }, areas.indexOfFirst { it.first == area }) { i ->
-                area = areas[i].first
-                refresh()
-            }
-        }
+        body.addView(
+            panels.caption(
+                "Drawn from every depth in the file: zoom in for the survey's full detail. Zoomed out, lines too " +
+                    "close together to read are thinned out (the bold ones stay)."
+            )
+        )
         val smoothings = listOf("Off", "Light (recommended)", "Strong")
         valueRow("Smoothing", { smoothings[spec.smoothing] + ". Never makes water deeper than the file says" }) {
             panels.showChoicePanel("Smoothing", smoothings, spec.smoothing) { i ->
                 spec = spec.copy(smoothing = i)
-                refresh()
-            }
-        }
-        val dips = listOf(0.0, 25.0, 50.0, 100.0)
-        valueRow(
-            "Small holes",
-            { if (spec.leaveOutDipsMetres > 0) "Deeper patches under ${spec.leaveOutDipsMetres.toInt()} m across left out" else "All kept" }
-        ) {
-            panels.showChoicePanel(
-                "Small holes",
-                listOf("Keep all") + dips.drop(1).map { "Leave out deeper patches under ${it.toInt()} m across" },
-                dips.indexOfFirst { it == spec.leaveOutDipsMetres }
-            ) { i ->
-                spec = spec.copy(leaveOutDipsMetres = dips[i])
                 refresh()
             }
         }
@@ -341,7 +321,7 @@ class ChartMakerDialog(private val context: Context, private val panels: PanelDi
             onAction = {
                 made = true
                 dialog.dismiss()
-                onMake(spec.copy(onScreen = area != Area.WHOLE), area)
+                onMake(spec.copy(onScreen = false), Area.WHOLE)
             },
             onDismiss = { if (!made) onCancel() }
         )

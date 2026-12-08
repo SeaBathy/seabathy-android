@@ -209,7 +209,8 @@ class OverlayLayerController(
 
     /** Whether [layer] holds depths (so has colours, contour lines and a 3D view), known even while its file is closed. */
     fun isDepthLayer(layer: OverlayLayer): Boolean =
-        depthSources.containsKey(layer.id) || (layer.id in asleep && LayerStack.holdsDepths(layer))
+        layer.kind != LayerKind.CHART &&
+            (depthSources.containsKey(layer.id) || (layer.id in asleep && LayerStack.holdsDepths(layer)))
 
     /** True for a hidden layer whose file is closed. */
     fun isAsleep(id: String): Boolean = id in asleep
@@ -319,7 +320,7 @@ class OverlayLayerController(
         val addedBeforeRestore = layers.toList()
         layers.clear()
 
-        val saved = repository.load()
+        val saved = chartsOnTheirDepthFiles(repository.load())
         restoreSaved = saved
         restoreAddedEarly = addedBeforeRestore
         DiagnosticLog.log(
@@ -538,49 +539,68 @@ class OverlayLayerController(
 
     // Charts ----------------------------------------------------------------
 
-    /** A new file for a chart to be written to: app-owned, removed with its layer. */
-    fun newChartFile(): File =
-        File(File(context.filesDir, CHART_DIR), "chart_${System.currentTimeMillis()}_${(0..9999).random()}.geojson")
+    /** A tile cache for a chart's own reading of its depth file: app-owned, removed with the chart. */
+    private fun newChartCachePath(): String =
+        File(File(context.filesDir, CHART_DIR), "chart_${System.currentTimeMillis()}_${(0..9999).random()}.tiles").absolutePath
 
     /**
-     * Adds a chart made from a depth layer ([file], written by
-     * [ChartBuilder]) as a layer of its own, on top of the stack, with the
-     * depth layer's credit, and returns its id.
+     * A chart of depth layer [from] as a layer of its own, on top of the
+     * stack, with [from]'s credit: it reads [from]'s file itself (so it draws
+     * whether [from] is shown or not) and draws it tile by tile as a chart
+     * ([ChartTiles]). Nothing is built first. Returns its id.
      */
-    fun addChart(name: String, file: File, info: ChartInfo, attribution: String): String {
+    fun addChart(name: String, from: OverlayLayer, info: ChartInfo, attribution: String): String {
         val id = OverlayLayerRepository.newLayerId()
         info.bounds?.let { layerBounds[id] = it }
+        // Opened like a hidden depth layer, and put on the map once its file is open.
+        asleep += id
         appendLayer(
             OverlayLayer(
                 id = id,
                 kind = LayerKind.CHART,
                 name = name,
-                source = file.absolutePath,
+                source = from.source,
                 attribution = attribution,
+                gdalOnDemand = from.gdalOnDemand,
+                gdalCachePath = if (from.gdalOnDemand) newChartCachePath() else null,
+                maxZoom = from.maxZoom,
                 chart = info
             )
         )
+        wake(id)
         return id
     }
 
-    /**
-     * Puts a chart made again ([file]) in place of chart layer [id]'s old
-     * one, keeping its name, place, opacity and visibility. The old file is
-     * deleted. False, deleting [file], when the layer is gone.
-     */
-    fun replaceChart(id: String, file: File, info: ChartInfo): Boolean {
-        val before = layers.firstOrNull { it.id == id && it.kind == LayerKind.CHART }
-        if (before == null) {
-            RELEASE_EXECUTOR.execute { artifacts.delete(file.absolutePath) }
-            return false
-        }
-        val layer = updateLayer(id) { it.copy(source = file.absolutePath, chart = info) } ?: return false
-        info.bounds?.let { layerBounds[id] = it } ?: layerBounds.remove(id)
+    /** Chart layer [id] with new settings: drawn again in its place. False when the layer is gone. */
+    fun replaceChart(id: String, info: ChartInfo): Boolean {
+        if (layers.none { it.id == id && it.kind == LayerKind.CHART }) return false
+        val layer = updateLayer(id) { it.copy(chart = info) } ?: return false
+        info.bounds?.let { layerBounds[id] = it }
         attach(layer, mapHolder.generation)
-        deleteArtifactsOf(before)
         persist()
         onStackChanged()
         return true
+    }
+
+    /**
+     * Charts saved by 1.5.6 were a GeoJSON file of their own; now a chart
+     * reads its depth layer's file. Each such chart is pointed at the file
+     * of the depth layer it was made from (its old file is then swept up as
+     * unused); one whose depth layer is gone is left as it was, and can't open.
+     */
+    private fun chartsOnTheirDepthFiles(saved: List<OverlayLayer>): List<OverlayLayer> {
+        val byId = saved.associateBy { it.id }
+        return saved.map { layer ->
+            if (layer.kind != LayerKind.CHART || !layer.source.endsWith(".geojson")) return@map layer
+            val from = layer.chart?.fromLayerId?.let(byId::get)?.takeIf { it.kind == LayerKind.GEOTIFF } ?: return@map layer
+            DiagnosticLog.log(TAG, "chart ${layer.name}: now drawn from ${from.name}'s file")
+            layer.copy(
+                source = from.source,
+                gdalOnDemand = from.gdalOnDemand,
+                gdalCachePath = if (from.gdalOnDemand) newChartCachePath() else null,
+                maxZoom = from.maxZoom
+            )
+        }
     }
 
     /** Adds the imported file as a new layer and returns its id. */
@@ -1297,6 +1317,8 @@ class OverlayLayerController(
     private fun releaseContentUriPermission(layer: OverlayLayer) {
         if (layer.kind == LayerKind.XYZ) return
         if (!layer.source.startsWith("content://")) return
+        // A chart reads the same file as the depth layer it came from: keep the grant while either is here.
+        if ((unloaded + layers).any { it.id != layer.id && it.source == layer.source }) return
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
                 Uri.parse(layer.source),
@@ -1384,8 +1406,15 @@ class OverlayLayerController(
 
         LayerKind.GEOTIFF -> if (record.gdalOnDemand) prepareGdalOnDemand(record) else prepareGeoTiff(record)
 
-        // The map reads a chart's file itself: here it is only checked to be there.
-        LayerKind.CHART -> if (existsOffMain(File(record.source))) Prepared(record, bounds = record.chart?.bounds) else null
+        // A chart reads its depth layer's file, opened the same way.
+        LayerKind.CHART -> when {
+            record.source.endsWith(".geojson") -> {
+                say("${record.name} was made by an older version: make it again from its depth layer")
+                null
+            }
+            record.gdalOnDemand -> prepareGdalOnDemand(record)
+            else -> prepareGeoTiff(record)
+        }
     }
 
     /** A GeoTIFF layer saved before on-demand rendering: a tile pyramid on disk, or the whole file in memory. */
@@ -1560,10 +1589,7 @@ class OverlayLayerController(
                     attachContours(style, layer)
                 }
                 LayerKind.XYZ -> attachXyz(style, layer, below)
-                LayerKind.CHART -> {
-                    layer.chart?.bounds?.let { layerBounds[layer.id] = it }
-                    ChartLayers.attach(style, layer, below)
-                }
+                LayerKind.CHART -> attachChart(style, layer, below)
             }
         }.onSuccess {
             val mode = if (layer.kind == LayerKind.GEOTIFF) {
@@ -1792,6 +1818,43 @@ class OverlayLayerController(
         )
     }
 
+    /**
+     * A chart as a raster source from [LocalTileServer], each tile drawn from
+     * its depth file to its settings ([ChartTiles]): the survey's full detail
+     * zoomed in, and nothing big for the map to hold or lay out again.
+     */
+    private fun attachChart(style: Style, layer: OverlayLayer, below: String) {
+        val source = depthSources[layer.id]
+            ?: throw GeoTiffReader.UnsupportedGeoTiffException("This chart's depth file is not open")
+        val info = layer.chart ?: ChartInfo()
+        val bounds = layerBounds[layer.id] ?: info.bounds ?: source.bounds
+        val renderer = ChartTiles.Renderer(source, info.spec)
+        val server = ensureTileServer()
+        server.putChart(layer.id, renderer)
+        val gdal = source as? GdalTileSource
+        val tileSize = gdal?.colourTileSize ?: 512
+        // Settings-versioned, so a chart made again is fetched afresh rather than from MapLibre's own cache.
+        val url = server.urlTemplateFor(layer.id, LocalTileServer.Kind.CHART) +
+            "?spec=${info.spec.hashCode()}&px=$tileSize&v=$CHART_RENDER_VERSION&src=${gdal?.sourceStamp ?: 0}"
+        val tileSet = TileSet(TILEJSON_VERSION, url).apply {
+            minZoom = 0f
+            // Two zooms past the survey's own detail: lines stay sharp when zoomed right in.
+            maxZoom = (if (gdal != null) gdalMaxTileZoom(layer, tileSize) else layer.sanitisedMaxZoom).plus(2f).coerceAtMost(22f)
+            setBounds(bounds.west.toFloat(), bounds.south.toFloat(), bounds.east.toFloat(), bounds.north.toFloat())
+        }
+        val sourceId = MapLayerIds.sourceFor(layer.id)
+        style.addSource(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE))
+        style.addLayerBelow(
+            RasterLayer(MapLayerIds.layerFor(layer.id), sourceId).withProperties(
+                PropertyFactory.rasterOpacity(paintOpacity(layer)),
+                PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
+                PropertyFactory.rasterFadeDuration(0f)
+            ),
+            below
+        )
+        DiagnosticLog.log(TAG, "attachChart: layer=${layer.name} url=$url bounds=$bounds")
+    }
+
     private fun attachXyz(style: Style, layer: OverlayLayer, below: String) {
         val sourceId = MapLayerIds.sourceFor(layer.id)
         val tileSet = TileSet(TILEJSON_VERSION, layer.source).apply {
@@ -1978,6 +2041,9 @@ class OverlayLayerController(
 
         /** Charts made on the phone from depth layers: the app's own files, removed with their layer. */
         const val CHART_DIR = "charts"
+
+        /** Raised when chart tiles are drawn differently, so old ones aren't shown from MapLibre's cache. */
+        private const val CHART_RENDER_VERSION = 1
 
         /** Private GeoTIFF copies made by pre-1.0 builds; read for those layers, never written. */
         private const val LEGACY_GEOTIFF_DIR = "geotiff"

@@ -14,7 +14,8 @@ import org.junit.Test
 
 class ChartLevelsTest {
 
-    private val metres = ChartSpec()
+    /** The soft style with fine lines waiting until zoomed in close (no longer the default). */
+    private val metres = ChartSpec(fineLines = ChartFineLines.CLOSE)
 
     // ---------------------------------------------------------------- the lines
 
@@ -66,8 +67,8 @@ class ChartLevelsTest {
             }
         }
         try {
-            ChartLevels.lineDepths(metres.copy(lines = "0.1", widerInDeep = false), 100.0)
-            fail("a thousand lines were taken")
+            ChartLevels.lineDepths(metres.copy(lines = "0.1", widerInDeep = false), 1000.0)
+            fail("ten thousand lines were taken")
         } catch (expected: ChartLevels.SpecError) {
             assertTrue(expected.message!!.contains("wider spacing"))
         }
@@ -82,7 +83,7 @@ class ChartLevelsTest {
         assertTrue(level(55.0).bold)
         // The shoreline, where the file has ground above zero.
         assertTrue(level(0.0).bold)
-        // Fine lines wait until zoomed in close, by default.
+        // Fine lines wait until zoomed in close, when asked to.
         assertTrue(level(3.0).fine)
         assertFalse(level(5.0).fine)
     }

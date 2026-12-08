@@ -155,7 +155,8 @@ class FlowLinesView(context: Context, private val mapHolder: MapHolder) : View(c
                 step()
                 invalidate()
             }
-            postOnAnimation(this)
+            // Woken only when the next frame is due, not at every screen refresh: easier on the battery.
+            postDelayed(this, (FRAME_MS - (SystemClock.uptimeMillis() - lastFrame)).coerceIn(1L, FRAME_MS))
         }
     }
 
@@ -313,14 +314,16 @@ class FlowLinesView(context: Context, private val mapHolder: MapHolder) : View(c
     companion object {
         /** Positions kept per speck: its trail. */
         private const val TRAIL = 12
-        private const val FRAME_MS = 40L
+        /** 15 frames a second: smooth enough for drifting lines, at well under half the work of 25. */
+        private const val FRAME_MS = 66L
         private const val NEWEST_ALPHA = 230
         private const val OLDEST_ALPHA = 20
         private const val LINE_DP = 1.3f
-        private const val MAX_STEP_DP = 2.4f
+        /** Per frame; with [FRAME_MS] the lines move as fast as they did at 25 frames a second. */
+        private const val MAX_STEP_DP = 4.0f
         private const val PIXELS_PER_SPECK = 5200L
         private const val MIN_SPECKS = 200
-        private const val MAX_SPECKS = 900
+        private const val MAX_SPECKS = 600
         private const val MIN_LIFE = 50
         private const val MAX_LIFE = 140
         private const val SPAWN_TRIES = 6

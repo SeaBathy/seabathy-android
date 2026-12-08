@@ -35,7 +35,7 @@ object LayerStack {
      * tiles in memory), because the 3D view can still lay a pack over the
      * seabed that is hidden on the chart. An online layer has no file.
      */
-    fun closesWhenHidden(layer: OverlayLayer): Boolean = layer.kind == LayerKind.GEOTIFF
+    fun closesWhenHidden(layer: OverlayLayer): Boolean = layer.kind == LayerKind.GEOTIFF || layer.kind == LayerKind.CHART
 
     /**
      * Whether a saved layer holds depths, told without opening its file: a

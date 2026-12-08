@@ -41,7 +41,7 @@ data class ChartSpec(
     val widerInDeep: Boolean = true,
     /** Lines at multiples of this are bold, and show when zoomed out. */
     val boldEvery: Double = 5.0,
-    val fineLines: ChartFineLines = ChartFineLines.CLOSE,
+    val fineLines: ChartFineLines = ChartFineLines.ALWAYS,
     /** Lines only between these depths; [linesTo] 0 is every depth. */
     val linesFrom: Double = 0.0,
     val linesTo: Double = 0.0,

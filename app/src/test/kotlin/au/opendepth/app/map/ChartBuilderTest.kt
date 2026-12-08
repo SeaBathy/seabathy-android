@@ -1,5 +1,6 @@
 package au.opendepth.app.map
 
+import au.opendepth.app.model.ChartFineLines
 import au.opendepth.app.model.ChartSpec
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -71,7 +72,7 @@ class ChartBuilderTest {
     @Test
     fun `fine lines that wait for zooming in get colour areas for both`() {
         val out = tempFile()
-        ChartBuilder.build(reef(), ChartSpec(), cellMetres = 11.0, out = out)
+        ChartBuilder.build(reef(), ChartSpec(fineLines = ChartFineLines.CLOSE), cellMetres = 11.0, out = out)
         val zooms = features(out).filter { kind(it) == "a" }.map { it.getAsJsonObject("properties").get("z").asInt }.toSet()
         assertEquals(setOf(ChartBuilder.ZOOMED_OUT, ChartBuilder.ZOOMED_IN), zooms)
     }
