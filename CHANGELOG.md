@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Make a chart from a depth layer.** Contours → **Make a chart…** draws a chart of the layer's
+  depths to your own settings, as AT5 Chart Maker's depth charts do: the soft chart style (pale
+  yellow land, a green drying strip, blue getting lighter at every line, white deep water), paper
+  chart colours, a dusk version, soft blue or your own; lines every metre (wider in deep water), any
+  spacing or your own list of depths; bold lines, with the ones between appearing as you zoom in;
+  line depths, and water outside them left clear if you like; a safety depth (shallower water red
+  with a bold line), a highlighted depth range, depths along the lines and spot soundings. The colours
+  change exactly on the lines. Light smoothing never makes water look deeper than the file says, and
+  shallow patches are never left out. The chart is a layer of its own: hide it, change its opacity,
+  rename it, make it again with other settings, share it as GeoJSON or remove it. It is made on the
+  phone from your own depth file (no shading, and no plotter files: the app has its own 2D colours
+  and 3D view, and AT5 Chart Maker makes the plotter files). Not for navigation.
+
 ## 1.5.5 — 2026-12-07
 
 - **Wrecks, artificial reefs and shark gear stay on the chart.** Their icons are always drawn, as
