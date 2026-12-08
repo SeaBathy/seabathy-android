@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.6 — 2026-12-08
 
 - **Make a chart from a depth layer.** Contours → **Make a chart…** draws a chart of the layer's
   depths to your own settings, as AT5 Chart Maker's depth charts do: the soft chart style (pale
@@ -14,6 +14,8 @@
   rename it, make it again with other settings, share it as GeoJSON or remove it. It is made on the
   phone from your own depth file (no shading, and no plotter files: the app has its own 2D colours
   and 3D view, and AT5 Chart Maker makes the plotter files). Not for navigation.
+- **Long panels keep their buttons on screen.** A panel taller than the screen (Settings, for one)
+  scrolls inside, so its Close and other buttons no longer drop off the bottom.
 
 ## 1.5.5 — 2026-12-07
 
