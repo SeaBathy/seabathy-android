@@ -22,6 +22,26 @@ const BG = 0x07111c;
 const BOAT_PX = 8;
 /** Minimum time between frames: caps drawing at 60 fps on high-refresh screens. */
 const MIN_FRAME_MS = 1000 / 60 - 2;
+/** Turning by itself, untouched, it draws at 30 fps: a slow turn looks the same, at half the work. */
+const AUTO_ROTATE_FRAME_MS = 1000 / 30 - 2;
+/** After a touch, the auto-turn keeps the full frame rate this long (the glide, a second touch). */
+const TOUCH_GRACE_MS = 1500;
+/**
+ * The glide after a swipe ends once a frame moves the view less than this,
+ * in CSS pixels: what's left is jumped in one go (under a third of a pixel)
+ * instead of drawing another second or so of frames nobody can see.
+ */
+const GLIDE_STOP_PX = 0.02;
+/**
+ * Shadows, once still for this long after the sun, scale or clipping last
+ * changed, are worked out once into a picture of the survey from above
+ * (see #bakeShadows) and read from it, one look-up a pixel instead of 17.
+ */
+const BAKE_SETTLE_MS = 400;
+/** The shadow picture's longer side: twice the shadow map's detail across the survey. */
+const BAKE_SIDE = 2048;
+/** No-data cells go to the shadow picture as this (a NaN can't be told apart reliably on a GPU). */
+const BAKE_NO_DATA = -1e30;
 /** How long the camera must be still before a sharper map is fetched for the view. */
 const VIEW_SETTLE_MS = 200;
 const SHADOW_SETTLE_MS = 300;
@@ -124,8 +144,16 @@ export class Terrain3D {
       uSlopeMax: { value: 20 },
       // Water shallower than this many metres gets red stripes, uStripe screen dots apart; 0 = none.
       uShallow: { value: 0 },
-      uStripe: { value: 8 }
+      uStripe: { value: 8 },
+      // The sun's shadows worked out once (see #bakeShadows): the picture, whether to use it, and
+      // how a point's x and z (metres from the middle) fall on it.
+      uBake: { value: null },
+      uBakeOn: { value: 0 },
+      uBakeXf: { value: new THREE.Vector2(1, 1) }
     };
+    this.bakeValid = false;
+    this.bakeWanted = false;
+    this.bakeTimer = 0;
     this.ref = 0;
     this.contourLabels = [];
     this.needsRender = true;
@@ -136,6 +164,8 @@ export class Terrain3D {
     this.viewDirty = false;
     this.lastViewAt = 0;
     this.lastMoveAt = 0;
+    this.lastTouchAt = 0;
+    this.lastUpdateAt = 0;
     this.fence = null;
     this.fenceAt = 0;
     this.framesBehind = 0;
@@ -158,6 +188,8 @@ export class Terrain3D {
     new ResizeObserver(() => { this.#resize(); this.requestRender(); }).observe(container);
     // Camera changes from touch/mouse (OrbitControls updates the camera in its
     // own input handlers) and the damping glide afterwards.
+    this.controls.addEventListener('start', () => { this.lastTouchAt = performance.now(); });
+    this.controls.addEventListener('end', () => { this.lastTouchAt = performance.now(); });
     this.controls.addEventListener('change', () => {
       this.lastMoveAt = performance.now();
       this.viewDirty = true;
@@ -180,6 +212,8 @@ export class Terrain3D {
     const halfZ = ((rows - 1) * cellY) / 2;
     this.halfX = halfX;
     this.halfZ = halfZ;
+    this.uniforms.uBakeXf.value.set(halfX > 0 ? 1 / (2 * halfX) : 0, halfZ > 0 ? 1 / (2 * halfZ) : 0);
+    this.#dropBake();
     this.ref = (min + max) / 2;
     const normals = Terrain3D.#gridNormals(model);
     const drapeUv = this.#drapeCoordinates();
@@ -189,9 +223,9 @@ export class Terrain3D {
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 drapeUv;\nvarying float vElev;\nvarying vec2 vDrapeUv;\nvarying vec3 vObjNormal;')
+        .replace('#include <common>', '#include <common>\nattribute vec2 drapeUv;\nvarying float vElev;\nvarying vec2 vDrapeUv;\nvarying vec3 vObjNormal;\nuniform vec2 uBakeXf;\nvarying vec2 vBakeUv;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvObjNormal = objectNormal;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvElev = position.y;\nvDrapeUv = drapeUv;');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvElev = position.y;\nvDrapeUv = drapeUv;\nvBakeUv = vec2(position.x * uBakeXf.x + 0.5, position.z * uBakeXf.y + 0.5);');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
 uniform sampler2D uPalette;
@@ -215,6 +249,9 @@ uniform float uColorMode;
 uniform float uSlopeMax;
 uniform float uShallow;
 uniform float uStripe;
+uniform sampler2D uBake;
+uniform float uBakeOn;
+varying vec2 vBakeUv;
 varying float vElev;
 varying vec2 vDrapeUv;
 varying vec3 vObjNormal;
@@ -273,7 +310,9 @@ vec3 slopeColour(float t) {
   return mix(c3, c4, (t - 0.75) / 0.25);
 }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
+#ifdef CLIP_DEPTHS
 if (vElev < uClipMin || vElev > uClipMax) discard;
+#endif
 float tDepth = clamp((vElev - uMin) / max(uMax - uMin, 1e-6), 0.0, 1.0);
 diffuseColor.rgb = texture2D(uPalette, vec2(tDepth, 0.5)).rgb;
 if (uColorMode > 0.5) {
@@ -311,10 +350,16 @@ if (uShallow > 0.0) {
   float perPixel = fwidth(vElev);
   float fromLimit = min(abs(vElev), abs(vElev + uShallow));
   if (perPixel > 1e-6 && fromLimit < perPixel * uStripe / 8.0) diffuseColor.rgb = vec3(0.90, 0.08, 0.12);
-}`);
+}`)
+        .replace('#include <lights_fragment_begin>', 'float bakedSun = uBakeOn > 0.5 ? texture2D(uBake, vBakeUv).r : 1.0;\n' +
+          THREE.ShaderChunk.lights_fragment_begin.replace(
+            'getDirectionalLightInfo( directionalLight, directLight );',
+            'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= bakedSun;'));
     };
 
+    material.defines = material.defines ?? {};
     this.terrainMaterial = material;
+    this.#applyClipDefine();
     // Once on the GPU the mesh isn't read again (picking uses the grid), so the page needn't hold a second copy.
     const freeAfterUpload = function freeAfterUpload() { this.array = null; };
     this.freeAfterUpload = freeAfterUpload;
@@ -685,6 +730,20 @@ if (uShallow > 0.0) {
   setClip(deep, shallow) {
     this.uniforms.uClipMin.value = deep ?? -1e9;
     this.uniforms.uClipMax.value = shallow ?? 1e9;
+    // A shader that can discard pixels keeps the GPU from skipping hidden ones early, so the
+    // test is only built in while something is clipped (built again, once, when that changes).
+    this.clipping = deep != null || shallow != null;
+    this.#applyClipDefine();
+  }
+
+  #applyClipDefine() {
+    const material = this.terrainMaterial;
+    if (!material) return;
+    const on = !!this.clipping;
+    if (('CLIP_DEPTHS' in material.defines) === on) return;
+    if (on) material.defines.CLIP_DEPTHS = '';
+    else delete material.defines.CLIP_DEPTHS;
+    material.needsUpdate = true;
   }
 
   /** Caps the drawing resolution, for the lighter settings after the GPU has run short. */
@@ -846,6 +905,7 @@ if (uShallow > 0.0) {
 
   setShadows(enabled) {
     this.sun.castShadow = enabled;
+    if (!enabled) this.#dropBake();
   }
 
   setSeaSurface(visible) {
@@ -1378,8 +1438,18 @@ if (uShallow > 0.0) {
       this.animation(now);
       this.needsRender = true;
     }
-    // True while damping is still gliding the camera, and while auto-rotating.
-    if (this.controls.update()) this.needsRender = true;
+    // True while damping is still gliding the camera, and while auto-rotating. The auto-turn goes
+    // by the time passed, so it turns at the same speed on a 60, 90 or 120 Hz screen and at 30 fps.
+    const dt = this.lastUpdateAt ? Math.min(0.1, Math.max(0, (now - this.lastUpdateAt) / 1000)) : 1 / 60;
+    this.lastUpdateAt = now;
+    if (this.controls.update(this.controls.autoRotate ? dt : null)) {
+      this.needsRender = true;
+      if (this.#glideUnseen()) {
+        this.controls.enableDamping = false;
+        this.controls.update();
+        this.controls.enableDamping = true;
+      }
+    }
     if (this.pendingHover && this.callbacks.onHover) {
       const { x, y } = this.pendingHover;
       this.pendingHover = null;
@@ -1399,18 +1469,28 @@ if (uShallow > 0.0) {
       if (!moving && this.lowerResolution) this.#lowerResolution();
       // 60 fps is plenty for a chart; on 120 Hz screens drawing every refresh
       // doubled the GPU work for no visible gain.
-      if (this.needsRender && now - this.lastRenderAt >= MIN_FRAME_MS) {
+      const onlyTurning = this.controls.autoRotate && !this.animation && this.controls.state === -1 && now - this.lastTouchAt > TOUCH_GRACE_MS;
+      if (this.needsRender && now - this.lastRenderAt >= (onlyTurning ? AUTO_ROTATE_FRAME_MS : MIN_FRAME_MS)) {
         this.needsRender = false;
         this.lastRenderAt = now;
         this.renderCount++;
         this.#chooseDetail();
         if (this.boat?.group.visible) this.#placeBoat();
         this.uniforms.uStripe.value = 8 * this.renderer.getPixelRatio();
+        if (this.bakeWanted && !this.renderer.shadowMap.needsUpdate && this.sun.castShadow) {
+          this.bakeWanted = false;
+          this.#bakeShadows();
+        }
         const shadows = this.renderer.shadowMap.needsUpdate && this.sun.castShadow;
+        // A new shadow map: drawn from it directly, as before, until it is baked once still.
+        if (shadows) this.#dropBake();
         if (this.caster) this.caster.visible = shadows;
         this.renderer.render(this.scene, this.camera);
         if (this.caster) this.caster.visible = false;
-        if (shadows) this.renderer.shadowMap.needsUpdate = false;
+        if (shadows) {
+          this.renderer.shadowMap.needsUpdate = false;
+          this.#bakeSoon();
+        }
         this.#renderLabels(moving);
         this.compass.style.transform = `rotate(${THREE.MathUtils.radToDeg(this.controls.getAzimuthalAngle())}deg)`;
         this.#startFence(now, moving);
@@ -1423,6 +1503,250 @@ if (uShallow > 0.0) {
       this.loopRunning = false;
     }
   };
+
+  /**
+   * The glide after a swipe has slowed below [GLIDE_STOP_PX] a frame: the
+   * damping, which stops only once the camera moves under about a millimetre
+   * a frame (the scene is in metres), would otherwise draw another second or
+   * so of unseen motion. Not while a finger is down, auto-turning or animating.
+   */
+  #glideUnseen() {
+    const camera = this.camera.position;
+    const target = this.controls.target;
+    this.lastCameraAt ??= camera.clone();
+    this.lastTargetAt ??= target.clone();
+    const moved = Math.max(camera.distanceTo(this.lastCameraAt), target.distanceTo(this.lastTargetAt));
+    this.lastCameraAt.copy(camera);
+    this.lastTargetAt.copy(target);
+    if (this.controls.autoRotate || this.animation || this.controls.state !== -1) return false;
+    return moved / this.#pixelSize(target) < GLIDE_STOP_PX;
+  }
+
+  /** Back to drawing shadows from the shadow map (it is changing, or shadows are off). */
+  #dropBake() {
+    clearTimeout(this.bakeTimer);
+    this.bakeWanted = false;
+    this.bakeValid = false;
+    this.uniforms.uBakeOn.value = 0;
+    for (const entry of this.chunks || []) entry.mesh.receiveShadow = true;
+  }
+
+  /** Bakes the shadows once the shadow map has stayed the same, and no finger is moving the view, for a moment. */
+  #bakeSoon() {
+    clearTimeout(this.bakeTimer);
+    this.bakeTimer = setTimeout(() => {
+      if (!this.model || !this.sun.castShadow) return;
+      const touching = this.controls.state !== -1 || performance.now() - this.lastTouchAt < VIEW_SETTLE_MS;
+      if (touching) {
+        this.#bakeSoon();
+        return;
+      }
+      this.bakeWanted = true;
+      this.requestRender();
+    }, BAKE_SETTLE_MS);
+  }
+
+  /**
+   * Works the sun's shadow out once for every point of the survey, seen from
+   * above, into a picture the terrain then reads in one look-up a pixel. The
+   * shadow map's own test reads it 17 times for every pixel of every frame;
+   * the terrain is a height grid, so its shadow depends only on where across
+   * the survey a point is, and changes only with the sun, the vertical scale
+   * or the clipping, each of which brings a new shadow map (and a new bake).
+   *
+   * Each texel does what the terrain's own shader did at that point: the
+   * point on the grid (between its four corners), moved along its normal by
+   * the shadow's normal bias, tested with the same 17 reads as three.js's
+   * PCF shadows. At twice the shadow map's detail, it looks the same.
+   */
+  #bakeShadows() {
+    const model = this.model;
+    const map = this.sun.shadow.map;
+    if (!model || !map || !this.chunks?.length) return;
+    const { cols, rows, values, cellX, cellY } = model;
+    const renderer = this.renderer;
+    const maxSide = renderer.capabilities.maxTextureSize;
+    if (cols < 2 || rows < 2 || cols > maxSide || rows > maxSide) return;
+    const long = Math.min(BAKE_SIDE, maxSide);
+    const wide = this.halfX >= this.halfZ;
+    const width = wide ? long : Math.max(2, Math.round((long * this.halfX) / this.halfZ));
+    const height = wide ? Math.max(2, Math.round((long * this.halfZ) / this.halfX)) : long;
+    let heights = null;
+    try {
+      if (!this.bakeTarget || this.bakeTarget.width !== width || this.bakeTarget.height !== height) {
+        this.bakeTarget?.dispose();
+        this.bakeTarget = new THREE.WebGLRenderTarget(width, height, {
+          format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+          depthBuffer: false, generateMipmaps: false
+        });
+      }
+      const packed = new Float32Array(cols * rows);
+      for (let i = 0; i < packed.length; i++) {
+        const v = values[i];
+        packed[i] = Number.isNaN(v) ? BAKE_NO_DATA : v;
+      }
+      heights = new THREE.DataTexture(packed, cols, rows, THREE.RedFormat, THREE.FloatType);
+      heights.minFilter = THREE.NearestFilter;
+      heights.magFilter = THREE.NearestFilter;
+      heights.generateMipmaps = false;
+      heights.needsUpdate = true;
+      const bake = this.#bakePass();
+      const u = bake.material.uniforms;
+      u.uHeights.value = heights;
+      u.uGrid.value.set(cols, rows, cellX, cellY);
+      u.uHalf.value.set(this.halfX, this.halfZ);
+      u.uSize.value.set(width, height);
+      u.uRef.value = this.ref;
+      u.uExag.value = this.exaggeration;
+      u.uNormalBias.value = this.sun.shadow.normalBias;
+      u.uShadowMap.value = map.texture;
+      u.uShadowMatrix.value.copy(this.sun.shadow.matrix);
+      u.uShadowMapSize.value.copy(this.sun.shadow.mapSize);
+      u.uShadowBias.value = this.sun.shadow.bias;
+      u.uShadowRadius.value = this.sun.shadow.radius;
+      u.uShadowIntensity.value = this.sun.shadow.intensity ?? 1;
+      const before = renderer.getRenderTarget();
+      renderer.setRenderTarget(this.bakeTarget);
+      renderer.render(bake.scene, bake.camera);
+      renderer.setRenderTarget(before);
+      this.uniforms.uBake.value = this.bakeTarget.texture;
+      this.uniforms.uBakeOn.value = 1;
+      this.bakeValid = true;
+      for (const entry of this.chunks) entry.mesh.receiveShadow = false;
+    } catch (error) {
+      console.warn('shadow bake failed; drawing from the shadow map', error);
+      this.#dropBake();
+    } finally {
+      heights?.dispose();
+    }
+  }
+
+  /** The full-screen pass #bakeShadows draws, made once. */
+  #bakePass() {
+    if (this.bakeScene) return this.bakeScene;
+    const material = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uHeights: { value: null },
+        uGrid: { value: new THREE.Vector4() },
+        uHalf: { value: new THREE.Vector2() },
+        uSize: { value: new THREE.Vector2() },
+        uRef: { value: 0 },
+        uExag: { value: 1 },
+        uNormalBias: { value: 0 },
+        uShadowMap: { value: null },
+        uShadowMatrix: { value: new THREE.Matrix4() },
+        uShadowMapSize: { value: new THREE.Vector2() },
+        uShadowBias: { value: 0 },
+        uShadowRadius: { value: 1 },
+        uShadowIntensity: { value: 1 }
+      },
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `#include <packing>
+uniform highp sampler2D uHeights;
+uniform vec4 uGrid; // cols, rows, cellX, cellY
+uniform vec2 uHalf;
+uniform vec2 uSize;
+uniform float uRef;
+uniform float uExag;
+uniform float uNormalBias;
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMatrix;
+uniform vec2 uShadowMapSize;
+uniform float uShadowBias;
+uniform float uShadowRadius;
+uniform float uShadowIntensity;
+
+bool hasDepth(float h) { return h > -1e29; }
+float heightAt(ivec2 p) { return texelFetch(uHeights, p, 0).r; }
+
+// Grid point p as the terrain's shader placed it for its shadow: in the scene, moved along its
+// normal (as the mesh has it: one-sided at edges and beside no-data) by the normal bias. w = 0 for no-data.
+vec4 pointAt(ivec2 p) {
+  float v = heightAt(p);
+  if (!hasDepth(v)) return vec4(0.0);
+  ivec2 last = ivec2(uGrid.xy) - 1;
+  int c0 = max(0, p.x - 1);
+  int c1 = min(last.x, p.x + 1);
+  int r0 = max(0, p.y - 1);
+  int r1 = min(last.y, p.y + 1);
+  float hl = heightAt(ivec2(c0, p.y)); if (!hasDepth(hl)) hl = v;
+  float hr = heightAt(ivec2(c1, p.y)); if (!hasDepth(hr)) hr = v;
+  float hu = heightAt(ivec2(p.x, r0)); if (!hasDepth(hu)) hu = v;
+  float hd = heightAt(ivec2(p.x, r1)); if (!hasDepth(hd)) hd = v;
+  float nx = -(hr - hl) / (float(max(1, c1 - c0)) * uGrid.z);
+  float nz = -(hd - hu) / (float(max(1, r1 - r0)) * uGrid.w);
+  vec3 n = normalize(vec3(nx, 1.0, nz));
+  // The mesh is stretched upward by the exaggeration: its normals the other way.
+  vec3 world = normalize(vec3(n.x, n.y / uExag, n.z));
+  vec3 at = vec3(float(p.x) * uGrid.z - uHalf.x, (v - uRef) * uExag, float(p.y) * uGrid.w - uHalf.y);
+  return vec4(at + world * uNormalBias, 1.0);
+}
+
+float compareAt(vec2 uv, float compare) {
+  return step(compare, unpackRGBAToDepth(texture2D(uShadowMap, uv)));
+}
+
+// three.js's PCF shadow test, as the terrain's shader ran it.
+float shadowAt(vec4 shadowCoord) {
+  float shadow = 1.0;
+  shadowCoord.xyz /= shadowCoord.w;
+  shadowCoord.z += uShadowBias;
+  bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+  if (inFrustum && shadowCoord.z <= 1.0) {
+    vec2 texelSize = vec2(1.0) / uShadowMapSize;
+    float dx0 = -texelSize.x * uShadowRadius;
+    float dy0 = -texelSize.y * uShadowRadius;
+    float dx1 = texelSize.x * uShadowRadius;
+    float dy1 = texelSize.y * uShadowRadius;
+    float dx2 = dx0 / 2.0;
+    float dy2 = dy0 / 2.0;
+    float dx3 = dx1 / 2.0;
+    float dy3 = dy1 / 2.0;
+    vec2 c = shadowCoord.xy;
+    float z = shadowCoord.z;
+    shadow = (
+      compareAt(c + vec2(dx0, dy0), z) + compareAt(c + vec2(0.0, dy0), z) + compareAt(c + vec2(dx1, dy0), z) +
+      compareAt(c + vec2(dx2, dy2), z) + compareAt(c + vec2(0.0, dy2), z) + compareAt(c + vec2(dx3, dy2), z) +
+      compareAt(c + vec2(dx0, 0.0), z) + compareAt(c + vec2(dx2, 0.0), z) + compareAt(c, z) +
+      compareAt(c + vec2(dx3, 0.0), z) + compareAt(c + vec2(dx1, 0.0), z) +
+      compareAt(c + vec2(dx2, dy3), z) + compareAt(c + vec2(0.0, dy3), z) + compareAt(c + vec2(dx3, dy3), z) +
+      compareAt(c + vec2(dx0, dy1), z) + compareAt(c + vec2(0.0, dy1), z) + compareAt(c + vec2(dx1, dy1), z)
+    ) * (1.0 / 17.0);
+  }
+  return mix(1.0, shadow, uShadowIntensity);
+}
+
+void main() {
+  // Texel centres across the grid, as the terrain looks them up (u = column / (cols - 1)).
+  vec2 cr = gl_FragCoord.xy / uSize * (uGrid.xy - 1.0);
+  ivec2 p = clamp(ivec2(floor(cr)), ivec2(0), ivec2(uGrid.xy) - 2);
+  vec2 f = clamp(cr - vec2(p), 0.0, 1.0);
+  vec4 a = pointAt(p);
+  vec4 b = pointAt(p + ivec2(1, 0));
+  vec4 c = pointAt(p + ivec2(0, 1));
+  vec4 d = pointAt(p + ivec2(1, 1));
+  float wa = (1.0 - f.x) * (1.0 - f.y) * a.w;
+  float wb = f.x * (1.0 - f.y) * b.w;
+  float wc = (1.0 - f.x) * f.y * c.w;
+  float wd = f.x * f.y * d.w;
+  float total = wa + wb + wc + wd;
+  if (total <= 0.0) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+  vec3 world = (a.xyz * wa + b.xyz * wb + c.xyz * wc + d.xyz * wd) / total;
+  gl_FragColor = vec4(shadowAt(uShadowMatrix * vec4(world, 1.0)), 0.0, 0.0, 1.0);
+}`
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+    quad.frustumCulled = false;
+    const scene = new THREE.Scene();
+    scene.add(quad);
+    this.bakeScene = { scene, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), material };
+    return this.bakeScene;
+  }
 
   #gpuCaughtUp(now) {
     if (!this.fence) return true;

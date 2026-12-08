@@ -391,12 +391,24 @@ object ChartTiles {
      * layer) to [spec]. Thread-safe; the last few tiles drawn are kept, as
      * the map asks for the same ones again when panning back.
      */
+    /** Where a chart's drawn tiles are kept between visits and app starts (a file on the phone), see [Renderer]. */
+    interface Store : AutoCloseable {
+        fun read(z: Int, x: Int, y: Int): ByteArray?
+        fun write(z: Int, x: Int, y: Int, bytes: ByteArray)
+    }
+
     class Renderer(
         private val source: DepthSource,
         spec: ChartSpec,
         /** The built-in coastline (read on first use), or null for none. */
-        private val coast: () -> Coastline.Data? = { null }
-    ) {
+        private val coast: () -> Coastline.Data? = { null },
+        /**
+         * Tiles drawn before, for this chart's settings and file (null: none
+         * kept). Drawing a chart tile is heavy, and without this every tile
+         * past the last [RECENT_TILES] was drawn again on every visit.
+         */
+        private val store: Store? = null
+    ) : AutoCloseable {
         private val look: Look = lookFor(spec, source.shallowestMetres, source.deepestMetres)
 
         /**
@@ -437,10 +449,21 @@ object ChartTiles {
         fun tile(z: Int, x: Int, y: Int): ByteArray? {
             val key = "$z/$x/$y"
             synchronized(recent) { recent[key] }?.let { return it }
+            // The store is a help, never a need: closed under a request (the layer went) or failing, draw.
+            store?.let { s -> runCatching { s.read(z, x, y) }.getOrNull() }?.let { kept ->
+                synchronized(recent) { recent[key] = kept }
+                return kept
+            }
             val size = (source as? GdalTileSource)?.colourTileSize ?: DEFAULT_SIZE
             val png = draw(z, x, y, size) ?: return null
             synchronized(recent) { recent[key] = png }
+            store?.let { s -> runCatching { s.write(z, x, y, png) } }
             return png
+        }
+
+        /** Closes the [store]; tiles asked for after this are drawn, not kept. */
+        override fun close() {
+            store?.let { s -> runCatching { s.close() } }
         }
 
         private fun draw(z: Int, x: Int, y: Int, size: Int): ByteArray? {

@@ -920,6 +920,8 @@ window.__terrainTest = {
 window.__perf = {
   get frames() { return terrain.renderCount; },
   get triangles() { return terrain.lastTriangles; },
+  // 'baked' once the sun's shadows are read from their picture, 'map' while drawn from the shadow map.
+  get shadows() { return terrain.bakeValid ? 'baked' : 'map'; },
   get load() { return { bias: terrain.lodBias, ms: terrain.lastLoadMs, ratio: terrain.renderer.getPixelRatio() }; },
   get stream() { return stream && { ...stream.stats, levels: stream.active.map((l) => l.z), base: stream.base?.z, loaded: stream.base?.loaded, wanted: stream.wanted.size, inflight: stream.inflight.size }; }
 };

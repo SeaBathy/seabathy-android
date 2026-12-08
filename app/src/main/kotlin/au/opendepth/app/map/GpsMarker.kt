@@ -92,6 +92,44 @@ object GpsMarker {
         return minOf(apart, 360f - apart) >= COURSE_STEP_DEGREES
     }
 
+    /** Under way the marker is drawn again after this many metres: every fix, near enough. */
+    const val UNDER_WAY_REDRAW_M = 1f
+
+    /** Lying still, the marker isn't drawn again for less than this, metres, however good the fix. */
+    const val STILL_REDRAW_MIN_M = 3f
+
+    /** ... nor for less than this, metres, however rough the fix. */
+    const val STILL_REDRAW_MAX_M = 10f
+
+    /**
+     * How far, in metres, a fix must be from where the marker is drawn for it
+     * to be drawn again. Under way ([speedMps] at least [STOPPED_MPS]) every
+     * metre. Lying still (at anchor, at the ramp) a phone's GPS wanders a few
+     * metres from second to second, more for a rough fix; redrawing the chart
+     * for each wander only warms the phone, so half the fix's accuracy is let
+     * go, from [STILL_REDRAW_MIN_M] to [STILL_REDRAW_MAX_M]. Measured from
+     * where the marker is, so a slow drift still moves it in the end. The
+     * alarms get every fix whatever this says.
+     */
+    fun redrawMetres(speedMps: Float?, accuracyM: Float?): Float {
+        if (speedMps != null && speedMps >= STOPPED_MPS) return UNDER_WAY_REDRAW_M
+        val half = (accuracyM ?: STILL_REDRAW_MAX_M * 2f) / 2f
+        return half.coerceIn(STILL_REDRAW_MIN_M, STILL_REDRAW_MAX_M)
+    }
+
+    /**
+     * Whether the accuracy circle has to be drawn again although the boat
+     * hasn't moved: the fix's accuracy ([now], metres, null for none) is a
+     * quarter or more, and 2 m or more, from the one drawn ([shown]). So a
+     * rough first position's wide circle shrinks once the GPS settles, but
+     * the second-to-second flutter of a few tenths isn't drawn.
+     */
+    fun accuracyChanged(shown: Float?, now: Float?): Boolean {
+        if (shown == null || now == null) return shown != now
+        val apart = abs(now - shown)
+        return apart >= 2f && apart >= 0.25f * maxOf(shown, now)
+    }
+
     /**
      * The marker's properties as JSON: "r0", the accuracy's radius in screen
      * pixels at zoom 0 (see [BaseMapLayers]), and [COURSE] when there is an arrow.

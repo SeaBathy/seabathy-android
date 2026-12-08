@@ -44,6 +44,8 @@ object DepthGridRenderer {
 
         fun matches(grid: DepthGrid): Boolean = grid.cols == cols && grid.rows == rows
 
+        fun matches(cols: Int, rows: Int): Boolean = cols == this.cols && rows == this.rows
+
         /**
          * [block] colours the cells, a row for each row of depths; they are
          * then written into the picture, row [rowMap]`[j]` of them as its
@@ -67,6 +69,42 @@ object DepthGridRenderer {
     }
 
     fun newTarget(grid: DepthGrid): Target = Target(grid.cols, grid.rows)
+
+    /**
+     * A few [Target]s kept for map tiles, which come one after another at
+     * one size: a new picture and pixel array for every tile (some 4.7 MB at
+     * 768 pixels) kept the garbage collector busy while panning. At most
+     * [MAX_POOLED] are kept, a few megabytes; [releasePool] lets them go
+     * when the phone asks for memory back.
+     */
+    private val pooled = ArrayList<Target>(MAX_POOLED)
+    private const val MAX_POOLED = 2
+
+    /** A [Target] of [cols] by [rows] for one tile; give it back with [giveBack] once its picture is encoded. */
+    fun borrowTarget(cols: Int, rows: Int): Target =
+        synchronized(pooled) {
+            val i = pooled.indexOfFirst { it.matches(cols, rows) }
+            if (i >= 0) pooled.removeAt(i) else null
+        } ?: Target(cols, rows)
+
+    /** Returns a [borrowTarget]ed target; its picture must not be used after this. */
+    fun giveBack(target: Target) {
+        val spare = synchronized(pooled) {
+            if (pooled.size < MAX_POOLED) {
+                pooled += target
+                null
+            } else {
+                target
+            }
+        }
+        spare?.recycle()
+    }
+
+    /** Lets the kept targets go (the phone is short of memory). */
+    fun releasePool() {
+        val all = synchronized(pooled) { pooled.toList().also { pooled.clear() } }
+        all.forEach { it.recycle() }
+    }
 
     fun render(
         grid: DepthGrid,
@@ -218,8 +256,9 @@ object DepthGridRenderer {
                 }
             }
 
-            val position = rampPosition(value.toDouble(), ramp, span)
-            if (position == null) {
+            // The unboxed form: a Double? per pixel was up to half a million objects a tile.
+            val position = rampPositionOrNaN(value.toDouble(), ramp, span)
+            if (position.isNaN()) {
                 pixels[index] = TRANSPARENT
                 continue
             }
@@ -247,12 +286,16 @@ object DepthGridRenderer {
      * colour, and only dry land is left clear (when the range is all water),
      * so the chart's coastline shows through.
      */
-    fun rampPosition(value: Double, ramp: DepthRampSettings, span: Double = ramp.spanMetres.coerceAtLeast(MIN_SPAN_METRES)): Double? {
+    fun rampPosition(value: Double, ramp: DepthRampSettings, span: Double = ramp.spanMetres.coerceAtLeast(MIN_SPAN_METRES)): Double? =
+        rampPositionOrNaN(value, ramp, span).takeIf { !it.isNaN() }
+
+    /** [rampPosition] with NaN for "leave clear", for the per-pixel loop. */
+    private fun rampPositionOrNaN(value: Double, ramp: DepthRampSettings, span: Double): Double {
         // Depths are negative-down, so the shallow bound is the larger
         // number and positions grow towards the deep end of the ramp.
         val position = (ramp.shallowMetres - value) / span
-        if (!ramp.showOutside) return position.takeIf { it in 0.0..1.0 }
-        if (value > 0.0 && ramp.shallowMetres <= 0.0) return null
+        if (!ramp.showOutside) return if (position in 0.0..1.0) position else Double.NaN
+        if (value > 0.0 && ramp.shallowMetres <= 0.0) return Double.NaN
         return position.coerceIn(0.0, 1.0)
     }
 

@@ -148,4 +148,25 @@ class GpsMarkerTest {
             java.util.Locale.setDefault(previous)
         }
     }
+
+    @Test
+    fun `under way the marker is redrawn every metre, lying still only past the GPS wander`() {
+        assertEquals(1f, GpsMarker.redrawMetres(2.5f, 4f), 0f)
+        assertEquals(1f, GpsMarker.redrawMetres(0.3f, 30f), 0f)
+        // Still: half the accuracy, 3 m at least and 10 m at most.
+        assertEquals(3f, GpsMarker.redrawMetres(0.1f, 3f), 0f)
+        assertEquals(4f, GpsMarker.redrawMetres(0f, 8f), 0f)
+        assertEquals(10f, GpsMarker.redrawMetres(null, 80f), 0f)
+        assertEquals(10f, GpsMarker.redrawMetres(null, null), 0f)
+    }
+
+    @Test
+    fun `the accuracy circle is drawn again for a real change, not for flutter`() {
+        assertTrue(GpsMarker.accuracyChanged(30f, 4f))
+        assertTrue(GpsMarker.accuracyChanged(4f, 12f))
+        assertFalse(GpsMarker.accuracyChanged(4f, 4.6f))
+        assertFalse(GpsMarker.accuracyChanged(20f, 23f))
+        assertTrue(GpsMarker.accuracyChanged(null, 5f))
+        assertFalse(GpsMarker.accuracyChanged(null, null))
+    }
 }

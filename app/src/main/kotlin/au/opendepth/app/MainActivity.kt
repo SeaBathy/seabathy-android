@@ -170,6 +170,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gpxExport: GpxExportService
     private lateinit var debugLogShare: DebugLogShareService
     private lateinit var terrain3d: Terrain3DScreen
+
+    /** When the chart's place was last saved (elapsed realtime), see [CAMERA_SAVE_MS]. */
+    private var cameraSavedAt = 0L
     private lateinit var scaleBar: au.opendepth.app.ui.ChartScaleBar
     private lateinit var creditsPanel: au.opendepth.app.ui.MapCreditsPanel
     /** The structure finder, drift planner and chartplotter export. */
@@ -471,7 +474,8 @@ class MainActivity : AppCompatActivity() {
                 checkNoTake(location.latitude, location.longitude)
                 if (::fishingTools.isInitialized) fishingTools.onLocation(location)
             },
-            followBearing = { location -> navFeature.chartBearing(location) }
+            followBearing = { location -> navFeature.chartBearing(location) },
+            cameraPaused = { ::terrain3d.isInitialized && terrain3d.isOpen }
         )
 
         graticule = GraticuleController(mapHolder).apply {
@@ -629,6 +633,8 @@ class MainActivity : AppCompatActivity() {
             onShowingChanged = { showing ->
                 // The sea conditions' moving lines would keep drawing, unseen, under the 3D view.
                 if (showing) conditions.onPause() else conditions.onResume()
+                // Following, the chart stayed put under the 3D view: it catches up with the boat.
+                if (!showing) gpsController.cameraResumed()
                 // A hidden layer's file was opened to show it in 3D: closed again with the view.
                 if (!showing && ::overlays.isInitialized) overlays.restHidden()
             },
@@ -847,7 +853,12 @@ class MainActivity : AppCompatActivity() {
             map.addOnCameraIdleListener {
                 val position = map.cameraPosition
                 val target = position.target ?: return@addOnCameraIdleListener
-                settingsRepository.saveCameraPosition(position)
+                // Following the boat the chart rests every second or two: saved now and then, and on leaving the app.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - cameraSavedAt >= CAMERA_SAVE_MS) {
+                    cameraSavedAt = now
+                    settingsRepository.saveCameraPosition(position)
+                }
                 graticule.refresh()
                 // Contour lines are for the part of the chart on screen: worked out again once it rests.
                 overlays.refreshContours()
@@ -2465,6 +2476,7 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onPause() {
+        mapHolder.map?.cameraPosition?.let { settingsRepository.saveCameraPosition(it) }
         downloadPrompts.onPause()
         navFeature.onPause()
         conditions.onPause()
@@ -2486,6 +2498,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        au.opendepth.app.geotiff.DepthGridRenderer.releasePool()
         ResourceTracker.snapshot(this, "onTrimMemory level=$level", overlays.serverLayerCount)
     }
 
@@ -2528,6 +2541,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** The map's frame-rate cap (see setupMap). */
         private const val MAP_MAX_FPS = 30
+        /** The chart's place is saved at most this often while it moves, ms (and always on leaving). */
+        private const val CAMERA_SAVE_MS = 10_000L
         /** A fix older than this is too stale to say where the phone is (man overboard has its own, stricter check: [MobFix]). */
         private const val MOB_FIX_MAX_AGE_MS = 30_000L
         /** Still no good fix this long after MOB was pressed: said again. */

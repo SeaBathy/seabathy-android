@@ -20,11 +20,14 @@ class GpsController(
     private val mapHolder: MapHolder,
     private val onLocationChanged: (Location) -> Unit = {},
     /** Chart bearing to use when following (course up), or null to keep the current one. */
-    private val followBearing: (Location) -> Float? = { null }
+    private val followBearing: (Location) -> Float? = { null },
+    /** The chart is out of sight (under the 3D view): following doesn't move it until [cameraResumed]. */
+    private val cameraPaused: () -> Boolean = { false }
 ) {
     enum class Mode { OFF, LOCATE, FOLLOW }
 
     private val locationController = LocationController(context, ::handleLocation)
+    private val density = context.resources.displayMetrics.density
     private var centredOnce = false
     private var lastLocation: Location? = null
 
@@ -139,17 +142,28 @@ class GpsController(
         lastLocation = location
         receivedAt = System.currentTimeMillis()
         onLocationChanged(location)
-        // GPS reports every second even when still; the chart isn't redrawn for the same spot.
-        // Measured from where the marker is drawn, so a slow drift still moves it in the end.
-        val moved = drawnAt?.let { it.distanceTo(location) >= STILL_M } ?: true
+        // GPS reports every second even when still, wandering a few metres; the chart isn't
+        // redrawn for that (see GpsMarker.redrawMetres). Measured from where the marker is drawn,
+        // so a slow drift still moves it in the end.
+        val redrawM = GpsMarker.redrawMetres(
+            if (location.hasSpeed()) location.speed else null,
+            if (location.hasAccuracy()) location.accuracy else null
+        )
+        val moved = drawnAt?.let { it.distanceTo(location) >= redrawM } ?: true
+        val circleChanged = drawnAt?.let {
+            GpsMarker.accuracyChanged(
+                if (it.hasAccuracy()) it.accuracy else null,
+                if (location.hasAccuracy()) location.accuracy else null
+            )
+        } ?: true
         // Even on the same spot the arrow may have to change: it goes when the boat stops
         // (or fixes have had no course for a few seconds), comes back when it sets off, and follows a turn.
         arrow = GpsMarker.arrow(arrow, wayOf(location), SystemClock.elapsedRealtime())
         val course = arrow.course
         val arrowChanged = GpsMarker.courseChanged(drawnCourse, course)
-        if (centredOnce && !moved && !arrowChanged) return
+        if (centredOnce && !moved && !arrowChanged && !circleChanged) return
         drawMarker(location, course)
-        // The arrow alone doesn't move the chart.
+        // The arrow or the circle alone doesn't move the chart.
         if (centredOnce && !moved) return
 
         when (mode) {
@@ -164,7 +178,8 @@ class GpsController(
             }
 
             Mode.FOLLOW -> {
-                recentreOn(location)
+                // Under the 3D view the chart isn't seen: it catches up when the view closes.
+                if (!cameraPaused()) recentreOn(location, onlyIfVisiblyOff = true)
                 centredOnce = true
             }
 
@@ -192,10 +207,34 @@ class GpsController(
         return zoom.coerceIn(4.0, LOCATE_ZOOM)
     }
 
-    private fun recentreOn(location: Location) {
+    /** The chart was out of sight (see [cameraPaused]) and is back: following, it goes to the boat. */
+    fun cameraResumed() {
+        if (mode == Mode.FOLLOW) lastLocation?.let { recentreOn(it) }
+    }
+
+    /**
+     * Moves the chart to the boat. With [onlyIfVisiblyOff] (a fix while
+     * following) it is left where it is if the boat is still within
+     * [FOLLOW_SLACK_DP] of the centre and the course-up bearing within
+     * [FOLLOW_BEARING_DEGREES]: zoomed out a boat moves under a pixel a
+     * second, and moving the chart by nothing still drew it again and did
+     * all the work that follows a move. Within those it looks the same.
+     */
+    private fun recentreOn(location: Location, onlyIfVisiblyOff: Boolean = false) {
         val map = mapHolder.map ?: return
         val target = LatLng(location.latitude, location.longitude)
         val bearing = followBearing(location)
+        if (onlyIfVisiblyOff) {
+            val camera = map.cameraPosition
+            val centre = camera.target
+            val bearingOff = bearing?.let { angleApart(it.toDouble(), camera.bearing) } ?: 0.0
+            if (centre != null && bearingOff < FOLLOW_BEARING_DEGREES) {
+                val projection = map.projection
+                val at = projection.toScreenLocation(centre)
+                val boat = projection.toScreenLocation(target)
+                if (Math.hypot((boat.x - at.x).toDouble(), (boat.y - at.y).toDouble()) < FOLLOW_SLACK_DP * density) return
+            }
+        }
         if (bearing == null) {
             map.animateCamera(CameraUpdateFactory.newLatLng(target))
         } else {
@@ -210,9 +249,16 @@ class GpsController(
         }
     }
 
+    private fun angleApart(a: Double, b: Double): Double {
+        val apart = Math.abs(a - b) % 360.0
+        return minOf(apart, 360.0 - apart)
+    }
+
     private companion object {
         const val LOCATE_ZOOM = 14.0
-        /** Closer than this to the last fix counts as not having moved, metres. */
-        const val STILL_M = 1f
+        /** Following, the chart moves once the boat is this far from its centre, dp. */
+        const val FOLLOW_SLACK_DP = 2f
+        /** Following course up, the chart turns once the course is this far from its bearing, degrees. */
+        const val FOLLOW_BEARING_DEGREES = 1.5
     }
 }

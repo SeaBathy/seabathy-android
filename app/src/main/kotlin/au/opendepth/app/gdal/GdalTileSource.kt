@@ -229,17 +229,24 @@ class GdalTileSource private constructor(
             synchronized(valueCache) { valueCache[slopeKey] }
                 ?: tileSlopes(z, x, y, size, grid).also { cachePut(slopeKey, it) }
         }
-        val bitmap = DepthGridRenderer.render(
-            grid, ramp,
-            shade = shade,
-            slopes = slopes,
-            shallowMetres = shallowMetres,
-            stripePeriod = ShallowWater.tilePeriod(size),
-            mapTile = true
-        )
-        val t2 = System.nanoTime()
-        val png = encodePng(bitmap)
-        bitmap.recycle()
+        // A kept picture and pixel array, painted over in full, rather than new ones for every tile.
+        val target = DepthGridRenderer.borrowTarget(size, size)
+        val t2: Long
+        val png = try {
+            val bitmap = DepthGridRenderer.render(
+                grid, ramp,
+                target = target,
+                shade = shade,
+                slopes = slopes,
+                shallowMetres = shallowMetres,
+                stripePeriod = ShallowWater.tilePeriod(size),
+                mapTile = true
+            )
+            t2 = System.nanoTime()
+            encodePng(bitmap)
+        } finally {
+            DepthGridRenderer.giveBack(target)
+        }
         timing.add(t1 - t0, t2 - t1, System.nanoTime() - t2, size)
 
         synchronized(cacheLock) {
@@ -528,6 +535,14 @@ class GdalTileSource private constructor(
      * Cache hits stay off [lock] so they never wait behind a slow GDAL read;
      * a read that loses the race with [close] just counts as a miss.
      */
+    /**
+     * Tile (z, x, y) if it is already in the colour cache, else null: read
+     * without waiting for a turn to render (see LocalTileServer), so tiles
+     * drawn before don't queue behind slow new ones.
+     */
+    fun cachedTile(z: Int, x: Int, y: Int): ByteArray? =
+        if (colourCacheBypassed) null else readCached(cache, z, x, y)
+
     private fun readCached(store: GdalTileCache, z: Int, x: Int, y: Int): ByteArray? {
         if (closed) return null
         return try {

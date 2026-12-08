@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -384,7 +386,8 @@ class DepthContoursTest {
         assertEquals("LineString", lines[0].getAsJsonObject("geometry").get("type").asString)
         // The 10 m depth is at column 10, whose middle is ten and a half cells from the west edge.
         val tenMetres = lines[0].coordinates()
-        assertEquals(10, tenMetres.size)
+        // A straight line down the grid: only its two ends are worth drawing (see DepthContours.simplified).
+        assertEquals(2, tenMetres.size)
         tenMetres.forEach { (lng, lat) ->
             assertEquals(150.0 + 10.5 * 2.0 / 40, lng, 1e-6)
             assertTrue(lat < -20.0 && lat > -21.5)
@@ -494,5 +497,30 @@ class DepthContoursTest {
 
         assertTrue(features(DepthContours.geoJson(flat, 1, DepthUnit.METRES)).isEmpty())
         assertTrue(features(DepthContours.EMPTY).isEmpty())
+    }
+
+    @Test
+    fun `simplifying keeps the ends and the corners and drops points on a straight run`() {
+        // A straight run along x with a corner at (10, 0), then up to (10, 5): closed back to the start.
+        val pts = ArrayList<Double>()
+        for (x in 0..10) { pts += x.toDouble(); pts += 0.01 * (x % 2) }
+        for (y in 1..5) { pts += 10.0; pts += y.toDouble() }
+        pts += 0.0; pts += 0.0
+        val line = pts.toDoubleArray()
+        val out = DepthContours.simplified(line, 0.25)
+        val points = out.toList().chunked(2)
+        assertEquals(listOf(0.0, 0.0), points.first())
+        assertEquals(listOf(0.0, 0.0), points.last())
+        assertTrue(points.contains(listOf(10.0, 0.0)))
+        assertTrue(points.contains(listOf(10.0, 5.0)))
+        assertEquals(4, points.size)
+    }
+
+    @Test
+    fun `simplifying leaves a wiggle bigger than the tolerance`() {
+        val line = doubleArrayOf(0.0, 0.0, 1.0, 1.0, 2.0, 0.0, 3.0, 1.0, 4.0, 0.0)
+        assertArrayEquals(line, DepthContours.simplified(line, 0.25), 0.0)
+        val short = doubleArrayOf(0.0, 0.0, 5.0, 5.0)
+        assertSame(short, DepthContours.simplified(short, 0.25))
     }
 }

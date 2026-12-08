@@ -292,6 +292,12 @@ class ConditionsFeature(
     private var contourCache: Pair<String, String>? = null
     /** The lines now on the map, so an unchanged set isn't sent again each forecast step. */
     private var shownContours: String? = null
+
+    /** The arrows' GeoJSON on the map (null when not known): not given to the map again unchanged. */
+    private var shownArrows: String? = null
+
+    /** When the box was last filled during a move (uptime), see [BOX_MOVE_MS]. */
+    private var boxMovedAt = 0L
     private var drawingStyle: DirectionStyle? = null
     private var scaleCache: Pair<String, ColourScale>? = null
 
@@ -716,6 +722,8 @@ class ConditionsFeature(
     }
 
     fun onPause() {
+        pendingPreview?.let { (key, bitmap) -> writePreview(key, bitmap) }
+        pendingPreview = null
         ticker.removeCallbacks(tick)
         setPlaying(false)
         // No drawing while the app is in the background.
@@ -770,6 +778,7 @@ class ConditionsFeature(
         installContourLayers(style)
         // A new style starts with an empty source.
         shownContours = null
+        shownArrows = null
         // A new style has none of the layers: put the picture back (drawn
         // before, or saved last time) rather than drawing it again.
         val a = area
@@ -791,7 +800,16 @@ class ConditionsFeature(
         if (cameraListening) return
         val map = mapHolder.map ?: return
         cameraListening = true
-        map.addOnCameraMoveListener { updateBox() }
+        map.addOnCameraMoveListener {
+            flowLines.cameraMoved()
+            // A move calls this up to 30 times a second; the box keeps up a few times a second, and
+            // is filled once more when the map stops (cameraSettled).
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - boxMovedAt >= BOX_MOVE_MS) {
+                boxMovedAt = now
+                updateBox()
+            }
+        }
         map.addOnCameraIdleListener {
             ticker.removeCallbacks(cameraSettled)
             cameraSettled.run()
@@ -853,6 +871,7 @@ class ConditionsFeature(
             style.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(MapLayerIds.EMPTY_GEOJSON)
         }
         shownContours = null
+        shownArrows = null
         lastPictureKey = null
     }
 
@@ -922,7 +941,11 @@ class ConditionsFeature(
             }?.also { contourCache = linesKey to it } ?: MapLayerIds.EMPTY_GEOJSON
             val newLines = contourJson !== shownContours
             showPicture(a, picture, key, region)
-            mapHolder.style?.getSourceAs<GeoJsonSource>(ARROW_SOURCE)?.setGeoJson(arrowJson)
+            // Redrawn every minute while shown: the map parses and draws the arrows again only if they changed.
+            if (arrowJson != shownArrows) {
+                mapHolder.style?.getSourceAs<GeoJsonSource>(ARROW_SOURCE)?.setGeoJson(arrowJson)
+                shownArrows = arrowJson
+            }
             if (newLines) {
                 mapHolder.style?.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(contourJson)
                 shownContours = contourJson
@@ -1117,11 +1140,26 @@ class ConditionsFeature(
     private fun previewKey(a: ConditionsArea, choice: ColourChoice) = "${a.id}:${a.fetchedMillis}:$choice"
 
     /** Saves [bitmap] for the next start, at most every few minutes, off the main thread. */
+    /**
+     * Keeps the whole area's picture to show straight away next time. A new
+     * area or colour is written now; a newer picture of the same one (every
+     * 10 minutes, following the clock) only when leaving ([onPause]), not a
+     * full-size PNG every time.
+     */
     private fun savePreview(a: ConditionsArea, choice: ColourChoice, bitmap: Bitmap) {
         val key = previewKey(a, choice)
-        val now = System.currentTimeMillis()
-        if (key == preferences.getString(KEY_PREVIEW, null) && now - previewSavedAt < PICTURE_STEP_MS) return
-        previewSavedAt = now
+        if (key == preferences.getString(KEY_PREVIEW, null)) {
+            pendingPreview = key to bitmap
+            return
+        }
+        pendingPreview = null
+        writePreview(key, bitmap)
+    }
+
+    /** A newer picture of the saved area and colour, written on leaving. */
+    private var pendingPreview: Pair<String, Bitmap>? = null
+
+    private fun writePreview(key: String, bitmap: Bitmap) {
         scope.launch(work) {
             runCatching {
                 val temp = File(previewFile.parentFile, "preview.tmp")
@@ -1137,7 +1175,6 @@ class ConditionsFeature(
         return runCatching { android.graphics.BitmapFactory.decodeFile(previewFile.path) }.getOrNull()
     }
 
-    private var previewSavedAt = 0L
 
     private fun applyOpacity() {
         val style = mapHolder.style ?: return
@@ -3038,6 +3075,8 @@ class ConditionsFeature(
 
         private const val IMAGE_LAYER = "conditions-image"
         private const val ARROW_SOURCE = "conditions-arrows-src"
+        /** While the map moves the box is filled at most this often, ms. */
+        private const val BOX_MOVE_MS = 150L
         private const val ARROW_LAYER = "conditions-arrows"
         private const val ARROW_IMAGE = "conditions-arrow"
 

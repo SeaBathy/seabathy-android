@@ -523,8 +523,9 @@ object DepthContours {
             // Every fifth line is heavier, as in the 3D view.
             val major = count % 5 == 0L
             val properties = """{"label":"${labelFor(count, every, unit)}","major":$major,"depth":${metresText(-level.level)}}"""
-            for (line in level.lines) {
-                if (line.size < 6 || isSpeck(line)) continue
+            for (traced in level.lines) {
+                if (traced.size < 6 || isSpeck(traced)) continue
+                val line = simplified(traced, SIMPLIFY_CELLS)
                 if (any) json.append(',')
                 any = true
                 json.append("""{"type":"Feature","properties":""").append(properties)
@@ -542,6 +543,74 @@ object DepthContours {
         }
         json.append("]}")
         return json.toString()
+    }
+
+    /** Points closer than this to the line without them are left out, in grid cells (about a screen pixel or less). */
+    private const val SIMPLIFY_CELLS = 0.25
+
+    /**
+     * [line] (x, y pairs) with the points left out that lie within
+     * [tolerance] of the line drawn without them (Douglas-Peucker). Marching
+     * squares puts a point in every cell a line crosses, mostly along
+     * straight runs; the map turns every point into triangles and draws
+     * them every frame, so a quarter of a cell's wander, which can't be
+     * seen, isn't worth them. The ends are always kept, so a closed line
+     * stays closed and lines meet as before.
+     */
+    internal fun simplified(line: DoubleArray, tolerance: Double): DoubleArray {
+        val n = line.size / 2
+        if (n <= 2) return line
+        val keep = BooleanArray(n)
+        keep[0] = true
+        keep[n - 1] = true
+        val tolerance2 = tolerance * tolerance
+        var stack = IntArray(64)
+        var top = 0
+        stack[top++] = 0
+        stack[top++] = n - 1
+        while (top > 0) {
+            val b = stack[--top]
+            val a = stack[--top]
+            if (b - a < 2) continue
+            val ax = line[2 * a]
+            val ay = line[2 * a + 1]
+            val dx = line[2 * b] - ax
+            val dy = line[2 * b + 1] - ay
+            val length2 = dx * dx + dy * dy
+            var farthest = -1
+            var farthest2 = tolerance2
+            for (i in a + 1 until b) {
+                val px = line[2 * i] - ax
+                val py = line[2 * i + 1] - ay
+                // Distance to the segment a-b (to point a when a and b are the same, as on a closed line).
+                val t = if (length2 > 0.0) ((px * dx + py * dy) / length2).coerceIn(0.0, 1.0) else 0.0
+                val ex = px - t * dx
+                val ey = py - t * dy
+                val d2 = ex * ex + ey * ey
+                if (d2 > farthest2) {
+                    farthest2 = d2
+                    farthest = i
+                }
+            }
+            if (farthest < 0) continue
+            keep[farthest] = true
+            if (top + 4 > stack.size) stack = stack.copyOf(stack.size * 2)
+            stack[top++] = a
+            stack[top++] = farthest
+            stack[top++] = farthest
+            stack[top++] = b
+        }
+        var kept = 0
+        for (k in keep) if (k) kept++
+        if (kept == n) return line
+        val out = DoubleArray(kept * 2)
+        var o = 0
+        for (i in 0 until n) {
+            if (!keep[i]) continue
+            out[o++] = line[2 * i]
+            out[o++] = line[2 * i + 1]
+        }
+        return out
     }
 
     /** A depth in metres as a JSON number: whole where it is, else to the centimetre. */

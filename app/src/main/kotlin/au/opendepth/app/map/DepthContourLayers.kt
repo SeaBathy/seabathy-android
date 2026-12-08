@@ -117,8 +117,10 @@ class DepthContourLayers(
         val lineId = MapLayerIds.contourLineFor(layer.id)
         style.addSource(GeoJsonSource(sourceId, lastDrawn[layer.id] ?: DepthContours.EMPTY))
         val line = LineLayer(lineId, sourceId).withProperties(
-            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            // At these widths (a pixel or two) round corners and ends look no different from plain
+            // ones, and cost the map extra triangles at every point, drawn every frame.
+            PropertyFactory.lineJoin(Property.LINE_JOIN_BEVEL),
+            PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
             PropertyFactory.lineColor(LINE_COLOUR),
             // Every fifth line is heavier, as in the 3D view.
             PropertyFactory.lineWidth(Expression.switchCase(MAJOR, Expression.literal(1.6f), Expression.literal(0.9f)))

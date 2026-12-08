@@ -9,7 +9,8 @@ import java.io.File
  * are compared canonically, so `..` and links can't point outside.
  *
  * A GDAL cache is several files with one base name (`.gdaltiles`, `.values`,
- * old `.dem`, and SQLite's `-journal`/`-wal`/`-shm`), handled together via
+ * a chart's drawn tiles `.charttiles`, old `.dem`, and SQLite's
+ * `-journal`/`-wal`/`-shm`), handled together via
  * [baseNameOf]. Every method touches the disk: call them off the main thread.
  */
 class AppOwnedArtifacts(filesDir: File, subdirectories: List<String>) {
@@ -68,6 +69,8 @@ class AppOwnedArtifacts(filesDir: File, subdirectories: List<String>) {
     }
 
     internal companion object {
+        /** A chart's drawn tiles, beside its depth-file caches. */
+        const val CHART_TILES_SUFFIX = ".charttiles"
         private val SQLITE_SIDECARS = listOf("-journal", "-wal", "-shm")
         private const val DEM_SUFFIX = ".dem"
         private const val VALUES_SUFFIX = ".values"
@@ -80,6 +83,7 @@ class AppOwnedArtifacts(filesDir: File, subdirectories: List<String>) {
             SQLITE_SIDECARS.firstOrNull { base.endsWith(it) }?.let { base = base.removeSuffix(it) }
             if (base.endsWith(DEM_SUFFIX)) base = base.removeSuffix(DEM_SUFFIX)
             if (base.endsWith(VALUES_SUFFIX)) base = base.removeSuffix(VALUES_SUFFIX)
+            if (base.endsWith(CHART_TILES_SUFFIX)) base = base.removeSuffix(CHART_TILES_SUFFIX)
             if (base.endsWith(SOURCES_SUFFIX)) base = base.removeSuffix(SOURCES_SUFFIX)
             return base
         }

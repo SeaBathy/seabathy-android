@@ -28,7 +28,9 @@ class ChartHud(private val views: MainViews) {
     }
 
     fun showCoordinates(lat: Double, lng: Double) {
-        views.coordinates.text = CoordinateFormatter.format(lat, lng)
+        // Called for every frame of a move: setting the same text again still lays the screen out again.
+        val text = CoordinateFormatter.format(lat, lng)
+        if (views.coordinates.text?.toString() != text) views.coordinates.text = text
     }
 
     private var fullCredits = ""

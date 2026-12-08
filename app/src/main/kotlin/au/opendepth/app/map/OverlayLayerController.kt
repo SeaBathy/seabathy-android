@@ -1678,7 +1678,7 @@ class OverlayLayerController(
         val opacity = paintOpacity(layer)
 
         if (metadata.isVector) {
-            style.addSource(VectorSource(sourceId, tileSet))
+            style.addSource(local(VectorSource(sourceId, tileSet)))
             val contourLayer = LineLayer(layerId, sourceId).apply {
                 setSourceLayer(VECTOR_CONTOUR_SOURCE_LAYER)
                 setProperties(
@@ -1689,7 +1689,7 @@ class OverlayLayerController(
             }
             style.addLayerBelow(contourLayer, below)
         } else {
-            style.addSource(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE))
+            style.addSource(local(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE)))
             style.addLayerBelow(
                 RasterLayer(layerId, sourceId).withProperties(
                     PropertyFactory.rasterOpacity(opacity)
@@ -1797,7 +1797,7 @@ class OverlayLayerController(
         }
 
         val sourceId = MapLayerIds.sourceFor(layer.id)
-        style.addSource(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE))
+        style.addSource(local(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE)))
         style.addLayerBelow(
             RasterLayer(MapLayerIds.layerFor(layer.id), sourceId).withProperties(
                 PropertyFactory.rasterOpacity(paintOpacity(layer)),
@@ -1828,11 +1828,11 @@ class OverlayLayerController(
             ?: throw GeoTiffReader.UnsupportedGeoTiffException("This chart's depth file is not open")
         val info = layer.chart ?: ChartInfo()
         val bounds = layerBounds[layer.id] ?: info.bounds ?: source.bounds
-        val renderer = ChartTiles.Renderer(source, info.spec) { Coastline.load(context) }
-        val server = ensureTileServer()
-        server.putChart(layer.id, renderer)
         val gdal = source as? GdalTileSource
         val tileSize = gdal?.colourTileSize ?: 512
+        val renderer = ChartTiles.Renderer(source, info.spec, { Coastline.load(context) }, chartStore(layer, info, tileSize, gdal?.sourceStamp ?: 0))
+        val server = ensureTileServer()
+        server.putChart(layer.id, renderer)
         // Settings-versioned, so a chart made again is fetched afresh rather than from MapLibre's own cache.
         val url = server.urlTemplateFor(layer.id, LocalTileServer.Kind.CHART) +
             "?spec=${info.spec.hashCode()}&px=$tileSize&v=$CHART_RENDER_VERSION&src=${gdal?.sourceStamp ?: 0}"
@@ -1843,7 +1843,7 @@ class OverlayLayerController(
             setBounds(bounds.west.toFloat(), bounds.south.toFloat(), bounds.east.toFloat(), bounds.north.toFloat())
         }
         val sourceId = MapLayerIds.sourceFor(layer.id)
-        style.addSource(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE))
+        style.addSource(local(RasterSource(sourceId, tileSet, RASTER_TILE_SIZE)))
         style.addLayerBelow(
             RasterLayer(MapLayerIds.layerFor(layer.id), sourceId).withProperties(
                 PropertyFactory.rasterOpacity(paintOpacity(layer)),
@@ -1853,6 +1853,37 @@ class OverlayLayerController(
             below
         )
         DiagnosticLog.log(TAG, "attachChart: layer=${layer.name} url=$url bounds=$bounds")
+    }
+
+    /**
+     * A source of tiles from this phone's own tile server, kept out of
+     * MapLibre's tile cache on disk. The server keeps its own (see
+     * GdalTileCache), and its address changes every time the app starts, so
+     * stored copies were never found again; meanwhile every tile was written
+     * to the cache, crowding out downloaded map tiles, and one found there
+     * was asked for again anyway, because it said nothing of how long it keeps.
+     */
+    private fun <T : org.maplibre.android.style.sources.Source> local(source: T): T = source.apply { setVolatile(true) }
+
+    /**
+     * The file beside a chart's depth-file caches where its drawn tiles are
+     * kept ([ChartTiles.Store]), emptied when anything that changes how they
+     * look changes: the chart's settings, the tile size, the depth file, or
+     * the app (its drawing or coastline may have changed). Null if it can't
+     * be opened: the chart then simply draws every tile.
+     */
+    private fun chartStore(layer: OverlayLayer, info: ChartInfo, tileSize: Int, sourceStamp: Any): ChartTiles.Store? {
+        val base = layer.gdalCachePath ?: return null
+        val key = listOf(info.spec.toString(), CHART_RENDER_VERSION, tileSize, sourceStamp, au.opendepth.app.BuildConfig.VERSION_CODE)
+            .joinToString("|").hashCode()
+        val cache = runCatching { GdalTileCache.open(File(base + AppOwnedArtifacts.CHART_TILES_SUFFIX), key) }
+            .onFailure { DiagnosticLog.logError(TAG, "chart tile store unavailable", it) }
+            .getOrNull() ?: return null
+        return object : ChartTiles.Store {
+            override fun read(z: Int, x: Int, y: Int) = cache.readTile(z, x, y)
+            override fun write(z: Int, x: Int, y: Int, bytes: ByteArray) = cache.writeTile(z, x, y, bytes)
+            override fun close() = cache.close()
+        }
     }
 
     private fun attachXyz(style: Style, layer: OverlayLayer, below: String) {

@@ -202,6 +202,8 @@ class AppOwnedArtifactsTest {
         assertEquals("x.gdaltiles", AppOwnedArtifacts.baseNameOf("x.gdaltiles.values"))
         assertEquals("High detail 1S 2E.tif", AppOwnedArtifacts.baseNameOf("High detail 1S 2E.tif.sources.txt"))
         assertEquals("x.gdaltiles", AppOwnedArtifacts.baseNameOf("x.gdaltiles.values-journal"))
+        assertEquals("chart_1.tiles", AppOwnedArtifacts.baseNameOf("chart_1.tiles.charttiles"))
+        assertEquals("chart_1.tiles", AppOwnedArtifacts.baseNameOf("chart_1.tiles.charttiles-journal"))
         assertEquals("a.mbtiles", AppOwnedArtifacts.baseNameOf("a.mbtiles-wal"))
         assertEquals("a.mbtiles", AppOwnedArtifacts.baseNameOf("a.mbtiles"))
     }

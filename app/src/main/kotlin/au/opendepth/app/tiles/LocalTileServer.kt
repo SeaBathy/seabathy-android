@@ -41,7 +41,7 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
 
     /** A chart layer, drawn tile by tile from its depth file ([au.opendepth.app.map.ChartTiles]). */
     fun putChart(layerId: String, renderer: au.opendepth.app.map.ChartTiles.Renderer) {
-        charts[layerId] = renderer
+        charts.put(layerId, renderer)?.takeIf { it !== renderer }?.close()
     }
 
     fun putMbtiles(layerId: String, database: SQLiteDatabase, isVector: Boolean) {
@@ -68,7 +68,7 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
     fun removeGdal(layerId: String) {
         gdalSources.remove(layerId)
         gdalRamps.remove(layerId)
-        charts.remove(layerId)
+        charts.remove(layerId)?.close()
     }
 
     /** The `{z}/{x}/{y}` URL template MapLibre's `TileSet` should point at for this layer. */
@@ -152,6 +152,9 @@ class LocalTileServer private constructor(port: Int) : NanoHTTPD(LOOPBACK_HOST, 
     private fun serveGdal(request: TileRequest): Response {
         val source = gdalSources[request.layerId] ?: return notFound()
         val ramp = gdalRamps[request.layerId] ?: DepthRampSettings()
+        // Drawn before: straight from the cache, without waiting for a turn to render.
+        runCatching { source.cachedTile(request.z, request.x, request.y) }.getOrNull()
+            ?.let { return tileResponse(Result.success(it)) }
 
         val png = rendering {
             runCatching { source.renderTile(request.z, request.x, request.y, ramp) }
