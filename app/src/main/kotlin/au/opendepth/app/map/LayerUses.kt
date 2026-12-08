@@ -9,7 +9,10 @@ enum class LayerUse {
     VIEW_3D,
 
     /** Going to the layer on the chart, from the tap until the chart has moved. */
-    GO_TO
+    GO_TO,
+
+    /** Making a chart from the layer's depths, from the tap until the chart is made, stopped or the sheet closed. */
+    CHART
 }
 
 /**

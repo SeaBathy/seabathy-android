@@ -9,7 +9,10 @@ enum class LayerKind {
     GEOTIFF,
 
     /** A remote XYZ raster tile template. */
-    XYZ
+    XYZ,
+
+    /** A chart made on the phone from a depth layer: a GeoJSON file in app-private storage. */
+    CHART
 }
 
 /**
@@ -42,7 +45,8 @@ data class ContourSettings(
  * before it existed, is off). [maxZoom] is the most detail there is: the
  * provider's for XYZ, the file's for a GDAL layer. [gdalOnDemand] marks a
  * big GeoTIFF served through GDAL; [gdalCachePath] is its tile cache, kept
- * so tiles drawn before are reused after a restart.
+ * so tiles drawn before are reused after a restart. [chart] is a chart
+ * layer's own record: how it is drawn and what it was made from.
  */
 data class OverlayLayer(
     val id: String,
@@ -56,7 +60,8 @@ data class OverlayLayer(
     val maxZoom: Int = DEFAULT_MAX_ZOOM,
     val gdalOnDemand: Boolean = false,
     val gdalCachePath: String? = null,
-    val contours: ContourSettings? = null
+    val contours: ContourSettings? = null,
+    val chart: ChartInfo? = null
 ) {
     val sanitisedOpacity: Float
         get() = opacity.coerceIn(0f, 1f)

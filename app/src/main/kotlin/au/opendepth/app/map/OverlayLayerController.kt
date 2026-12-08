@@ -27,6 +27,7 @@ import au.opendepth.app.geotiff.GeoTiffReader
 import au.opendepth.app.geotiff.InMemoryDepthGrid
 import au.opendepth.app.geotiff.ShallowWater
 import au.opendepth.app.geotiff.TiledDepthPyramid
+import au.opendepth.app.model.ChartInfo
 import au.opendepth.app.model.ContourSettings
 import au.opendepth.app.model.DepthRampSettings
 import au.opendepth.app.model.GeoBounds
@@ -49,6 +50,7 @@ import au.opendepth.app.util.runCatchingCancellable
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -70,7 +72,7 @@ import kotlin.math.floor
 
 /**
  * Owns the ordered overlay stack: imported MBTiles archives, imported GeoTIFF
- * rasters and remote XYZ tile overlays.
+ * rasters, remote XYZ tile overlays and charts made on the phone.
  *
  * The list runs bottom to top. Every overlay is inserted below
  * [MapLayerIds.OVERLAY_ANCHOR], so appending puts a new layer on top of the
@@ -121,7 +123,7 @@ class OverlayLayerController(
         context.filesDir,
         listOf(
             MBTILES_DIR, GEOTIFF_TILE_CACHE_DIR, SEABED_DIR, GeoTiffImporter.SURVEY_COPY_DIR,
-            LEGACY_GEOTIFF_DIR, LEGACY_GEOTIFF_PYRAMID_DIR
+            LEGACY_GEOTIFF_DIR, LEGACY_GEOTIFF_PYRAMID_DIR, CHART_DIR
         )
     )
 
@@ -530,8 +532,55 @@ class OverlayLayerController(
                     }.getOrNull()
                 }
             }
-            LayerKind.GEOTIFF -> null
+            LayerKind.GEOTIFF, LayerKind.CHART -> null
         }
+    }
+
+    // Charts ----------------------------------------------------------------
+
+    /** A new file for a chart to be written to: app-owned, removed with its layer. */
+    fun newChartFile(): File =
+        File(File(context.filesDir, CHART_DIR), "chart_${System.currentTimeMillis()}_${(0..9999).random()}.geojson")
+
+    /**
+     * Adds a chart made from a depth layer ([file], written by
+     * [ChartBuilder]) as a layer of its own, on top of the stack, with the
+     * depth layer's credit, and returns its id.
+     */
+    fun addChart(name: String, file: File, info: ChartInfo, attribution: String): String {
+        val id = OverlayLayerRepository.newLayerId()
+        info.bounds?.let { layerBounds[id] = it }
+        appendLayer(
+            OverlayLayer(
+                id = id,
+                kind = LayerKind.CHART,
+                name = name,
+                source = file.absolutePath,
+                attribution = attribution,
+                chart = info
+            )
+        )
+        return id
+    }
+
+    /**
+     * Puts a chart made again ([file]) in place of chart layer [id]'s old
+     * one, keeping its name, place, opacity and visibility. The old file is
+     * deleted. False, deleting [file], when the layer is gone.
+     */
+    fun replaceChart(id: String, file: File, info: ChartInfo): Boolean {
+        val before = layers.firstOrNull { it.id == id && it.kind == LayerKind.CHART }
+        if (before == null) {
+            RELEASE_EXECUTOR.execute { artifacts.delete(file.absolutePath) }
+            return false
+        }
+        val layer = updateLayer(id) { it.copy(source = file.absolutePath, chart = info) } ?: return false
+        info.bounds?.let { layerBounds[id] = it } ?: layerBounds.remove(id)
+        attach(layer, mapHolder.generation)
+        deleteArtifactsOf(before)
+        persist()
+        onStackChanged()
+        return true
     }
 
     /** Adds the imported file as a new layer and returns its id. */
@@ -1236,7 +1285,7 @@ class OverlayLayerController(
         // GEOTIFF too: a layer imported by a pre-1.0 build may still load
         // from its private copy (or pyramid) in a legacy directory, and must
         // count as a reference so the sweep keeps that file.
-        layer.source.takeIf { layer.kind == LayerKind.MBTILES || layer.kind == LayerKind.GEOTIFF },
+        layer.source.takeIf { layer.kind == LayerKind.MBTILES || layer.kind == LayerKind.GEOTIFF || layer.kind == LayerKind.CHART },
         layer.gdalCachePath
     )
 
@@ -1334,6 +1383,9 @@ class OverlayLayerController(
         }
 
         LayerKind.GEOTIFF -> if (record.gdalOnDemand) prepareGdalOnDemand(record) else prepareGeoTiff(record)
+
+        // The map reads a chart's file itself: here it is only checked to be there.
+        LayerKind.CHART -> if (existsOffMain(File(record.source))) Prepared(record, bounds = record.chart?.bounds) else null
     }
 
     /** A GeoTIFF layer saved before on-demand rendering: a tile pyramid on disk, or the whole file in memory. */
@@ -1508,6 +1560,10 @@ class OverlayLayerController(
                     attachContours(style, layer)
                 }
                 LayerKind.XYZ -> attachXyz(style, layer, below)
+                LayerKind.CHART -> {
+                    layer.chart?.bounds?.let { layerBounds[layer.id] = it }
+                    ChartLayers.attach(style, layer, below)
+                }
             }
         }.onSuccess {
             val mode = if (layer.kind == LayerKind.GEOTIFF) {
@@ -1531,6 +1587,7 @@ class OverlayLayerController(
 
     private fun detach(style: Style, id: String) {
         contours.detach(style, id)
+        ChartLayers.detach(style, id)
         runCatching { style.removeLayer(MapLayerIds.layerFor(id)) }
         runCatching { style.removeSource(MapLayerIds.sourceFor(id)) }
     }
@@ -1822,6 +1879,7 @@ class OverlayLayerController(
             when (val mapLayer = mapHolder.style?.getLayer(MapLayerIds.layerFor(layer.id))) {
                 is RasterLayer -> mapLayer.setProperties(PropertyFactory.rasterOpacity(opacity))
                 is LineLayer -> mapLayer.setProperties(PropertyFactory.lineOpacity(opacity))
+                is FillLayer -> mapHolder.style?.let { style -> ChartLayers.applyPaint(style, layer) }
                 else -> Unit
             }
         }.onFailure { DiagnosticLog.logError(TAG, "opacity change FAILED: layer=${layer.name}", it) }
@@ -1917,6 +1975,9 @@ class OverlayLayerController(
 
         /** Seabed depths the app downloaded: its own files, removed with their layer. */
         const val SEABED_DIR = "seabed"
+
+        /** Charts made on the phone from depth layers: the app's own files, removed with their layer. */
+        const val CHART_DIR = "charts"
 
         /** Private GeoTIFF copies made by pre-1.0 builds; read for those layers, never written. */
         private const val LEGACY_GEOTIFF_DIR = "geotiff"

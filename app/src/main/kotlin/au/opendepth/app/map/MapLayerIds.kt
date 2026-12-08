@@ -69,5 +69,33 @@ object MapLayerIds {
 
     fun contourLabelFor(layerId: String): String = "$layerId-contours-label"
 
+    /**
+     * A chart layer's map layers above its first colour areas
+     * ([layerFor]), bottom to top: the colour areas for zoomed out and
+     * zoomed in, the fine lines, the other lines, the safety contour, the
+     * depths on the lines, and the soundings.
+     */
+    fun chartFillOutFor(layerId: String): String = "$layerId-chart-fill-out"
+
+    fun chartFillInFor(layerId: String): String = "$layerId-chart-fill-in"
+
+    fun chartFineLineFor(layerId: String): String = "$layerId-chart-line-fine"
+
+    fun chartLineFor(layerId: String): String = "$layerId-chart-line"
+
+    fun chartSafetyFor(layerId: String): String = "$layerId-chart-safety"
+
+    fun chartLabelFor(layerId: String): String = "$layerId-chart-label"
+
+    fun chartFineLabelFor(layerId: String): String = "$layerId-chart-label-fine"
+
+    fun chartSoundingFor(layerId: String): String = "$layerId-chart-soundings"
+
+    /** Every map layer of a chart besides [layerFor], top first. */
+    fun chartExtrasFor(layerId: String): List<String> = listOf(
+        chartSoundingFor(layerId), chartFineLabelFor(layerId), chartLabelFor(layerId), chartSafetyFor(layerId),
+        chartLineFor(layerId), chartFineLineFor(layerId), chartFillInFor(layerId), chartFillOutFor(layerId)
+    )
+
     const val EMPTY_GEOJSON = """{"type":"FeatureCollection","features":[]}"""
 }
