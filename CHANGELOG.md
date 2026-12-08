@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.5.8 — 2026-12-08
+
+The same app, looking and working the same, doing much less to get there: a cooler phone and a
+longer battery with the sea maps, 3D, charts and depth layers.
+
+- **Sea maps' moving lines.** The wind and current lines are drawn in one go rather than as some
+  6,600 separate lines 15 times a second: about a fifth of the work for the same look. With
+  none of the area's water on screen they stop until the map moves.
+- **3D.** The sun's shadows are worked out once when the view is still and then read in one look
+  per pixel instead of 17, with the same look. The glide after a swipe ends once it can no longer
+  be seen (about half the frames). Auto-rotate draws 30 frames a second and turns at the same
+  speed on every screen.
+- **Charts and depth layers.** A chart's tiles are kept on the phone, so panning back or opening
+  the app again shows them without drawing them again. Depth tiles drawn before come straight
+  from the phone without waiting behind new ones, and no longer fill the map's download cache.
+  Contour lines carry only the points that can be seen.
+- **GPS.** One location source, Android's fused location, instead of three (the phone's GPS and
+  network are asked too only if it falls silent), so no Wi-Fi scans every few seconds. Lying
+  still, the boat isn't redrawn for the GPS wandering a few metres; following, the chart moves
+  once the boat has visibly left the middle. Alarms, man overboard and navigation still get
+  every position.
+- Smaller: the sea conditions box keeps up a few times a second while the map moves, its
+  preview picture is saved on leaving the app, and the chart under the 3D view no longer
+  follows the boat until the 3D view closes.
+
 ## 1.5.7 — 2026-12-08
 
 - **Charts in the depth file's full detail.** A chart is now drawn tile by tile straight from its depth
