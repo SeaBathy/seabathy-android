@@ -54,8 +54,13 @@ data class ChartSpec(
     val whiteFrom: Double = 20.0,
     /** For [ChartColours.CUSTOM]: "min:83B295, 0:73B6EF, 2:98C5F2" (min is the drying strip). */
     val customColours: String = DEFAULT_CUSTOM,
-    /** Ground above the depth file's zero is drawn as land. */
+    /** Land is drawn (from the built-in coastline, or the depth file's ground above its zero). */
     val land: Boolean = true,
+    /**
+     * Land and shore from the depth file itself rather than the built-in coastline (Australian waters),
+     * e.g. for a lake or dam. Off by default (and off in charts saved before this existed).
+     */
+    val fileShore: Boolean = false,
     /** Water shallower than this is drawn green, as it dries at low tide. 0 for none. */
     val dryingStrip: Double = 1.5,
     /** Water shallower than this is red, with a bold line. 0 for none. */

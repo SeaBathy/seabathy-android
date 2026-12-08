@@ -2166,7 +2166,8 @@ class MainActivity : AppCompatActivity() {
             if (chart != null) {
                 if (!overlays.replaceChart(chart.id, info)) toast("That chart was removed meanwhile")
             } else {
-                overlays.addChart("${depthLayer.name} chart".take(LayerPanelBinder.MAX_NAME_LENGTH), depthLayer, info, overlays.creditFor(depthLayer.id))
+                val credit = listOf(overlays.creditFor(depthLayer.id), au.opendepth.app.map.Coastline.CREDIT).filter { it.isNotBlank() }.joinToString(" • ")
+                overlays.addChart("${depthLayer.name} chart".take(LayerPanelBinder.MAX_NAME_LENGTH), depthLayer, info, credit)
             }
             toastLong("Chart made. It draws in full detail as you zoom in. Not for navigation.")
         } catch (error: au.opendepth.app.map.ChartLevels.SpecError) {

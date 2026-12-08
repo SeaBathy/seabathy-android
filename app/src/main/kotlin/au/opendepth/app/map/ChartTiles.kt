@@ -3,6 +3,9 @@ package au.opendepth.app.map
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import au.opendepth.app.gdal.GdalTileSource
 import au.opendepth.app.geotiff.DepthGrid
@@ -388,8 +391,44 @@ object ChartTiles {
      * layer) to [spec]. Thread-safe; the last few tiles drawn are kept, as
      * the map asks for the same ones again when panning back.
      */
-    class Renderer(private val source: DepthSource, spec: ChartSpec) {
+    class Renderer(
+        private val source: DepthSource,
+        spec: ChartSpec,
+        /** The built-in coastline (read on first use), or null for none. */
+        private val coast: () -> Coastline.Data? = { null }
+    ) {
         private val look: Look = lookFor(spec, source.shallowestMetres, source.deepestMetres)
+
+        /**
+         * Land and shore come from the built-in coastline, as in AT5 Chart Maker, unless asked not to,
+         * or the layer is a lake or dam (most of its water lies inside the coastline's land).
+         */
+        private val coastline: Coastline.Data? by lazy {
+            if (look.spec.fileShore) null else coast()?.takeIf { !looksInland(it) }
+        }
+
+        private fun looksInland(data: Coastline.Data): Boolean {
+            val grid = runCatching { source.previewGrid() }.getOrNull() ?: return false
+            val b = grid.bounds
+            val rings = data.near(b.west, b.south, b.east, b.north)
+            if (rings.isEmpty()) return false
+            val water = ArrayList<Int>()
+            for (i in grid.values.indices) if (grid.values[i] < 0f) water += i
+            if (water.size < 20) return false
+            val step = (water.size / 300).coerceAtLeast(1)
+            var tried = 0
+            var inland = 0
+            var k = 0
+            while (k < water.size) {
+                val i = water[k]
+                val lng = b.west + (i % grid.cols + 0.5) / grid.cols * (b.east - b.west)
+                val lat = b.north - (i / grid.cols + 0.5) / grid.rows * (b.north - b.south)
+                tried++
+                if (data.isLand(Coastline.worldX(lng), Coastline.worldY(lat), rings)) inland++
+                k += step
+            }
+            return inland >= tried * 0.8
+        }
         private val recent = object : LinkedHashMap<String, ByteArray>(32, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > RECENT_TILES
         }
@@ -423,6 +462,8 @@ object ChartTiles {
             // read: from the seabed's slope in its cell, how far apart the lines lie there. Steep ground
             // keeps the bold lines (every other one, and so on, if even they crowd); flat ground shows all.
             // Decided cell by cell from the depths alone, so neighbouring tiles agree at their edges.
+            // The coastline's land on this tile, where it has any near: a mask, and outlines to draw.
+            val land = coastline?.let { landOn(it, z, x, y, size) }
             val levels = look.levels
             val fineAllowed = z >= fineFromZoom(spec.fineLines)
             val minGap = MIN_SPACING_DP * u
@@ -431,6 +472,11 @@ object ChartTiles {
             trace(grid, w, w, look.heights) { k, x1, y1, x2, y2 ->
                 val l = levels[k]
                 if (!l.bold && !fineAllowed && l.fine) return@trace
+                if (land != null) {
+                    // The coastline draws the shore: the depth file's own 0 line, and lines on land, are left out.
+                    if (l.depth <= 1e-9) return@trace
+                    if (land.at((x1 + x2) / 2 + off, (y1 + y2) / 2 + off)) return@trace
+                }
                 if (!l.safety && l.depth > 1e-9) {
                     val cx = floor((x1 + x2) / 2).toInt().coerceIn(0, w - 2)
                     val cy = floor((y1 + y2) / 2).toInt().coerceIn(0, w - 2)
@@ -462,11 +508,20 @@ object ChartTiles {
                 if (spec.areas || spec.land) {
                     val pixels = IntArray(size * size)
                     val perMetre = spec.unit.perMetre
+                    val landArgb = argb(look.colours.land)
                     for (j in 0 until size) {
                         val row = (j + margin) * w + margin
                         for (i in 0 until size) {
                             val v = grid[row + i]
-                            pixels[j * size + i] = if (v.isNaN()) 0 else bandsHere.colourAt(-v * perMetre)
+                            pixels[j * size + i] = when {
+                                land == null -> if (v.isNaN()) 0 else bandsHere.colourAt(-v * perMetre)
+                                land.mask[j * size + i] -> if (spec.land) landArgb else 0
+                                v.isNaN() -> 0
+                                // On the sea side of the coastline: ground the depth file calls dry is
+                                // drying ground (wharves and banks), unless it's well above the tides.
+                                v >= 0f -> if (v > DRY_LAND_METRES) (if (spec.land) landArgb else 0) else bandsHere.colourAt(0.0)
+                                else -> bandsHere.colourAt(-v * perMetre)
+                            }
                         }
                     }
                     bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
@@ -497,11 +552,112 @@ object ChartTiles {
                         if (s.size > 0) canvas.drawLines(s.data, 0, s.size, line)
                     }
                 }
-                if (spec.labels) drawLabels(canvas, segs, drawn, size, u)
+                if (land != null) {
+                    // Crisp land over everything, or a clean cut to the map below; then the shoreline.
+                    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                    if (spec.land && (spec.areas || spec.land)) {
+                        fill.color = argb(look.colours.land)
+                    } else {
+                        fill.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                    }
+                    canvas.save()
+                    canvas.clipRect(land.area)
+                    canvas.drawPath(land.path, fill)
+                    canvas.restore()
+                    line.color = argb(look.colours.boldLine)
+                    line.strokeWidth = 1.1f * u
+                    if (land.outline.size > 0) canvas.drawLines(land.outline.data, 0, land.outline.size, line)
+                    // Soundings count the coastline's land as dry ground.
+                    for (j in 0 until size) {
+                        val row = (j + margin) * w + margin
+                        for (i in 0 until size) if (land.mask[j * size + i]) grid[row + i] = 1f
+                    }
+                }
+                if (spec.labels) drawLabels(canvas, segs, drawn, size, u, land)
                 if (spec.soundings) drawSoundings(canvas, grid, w, margin, size, u)
                 return encode(bitmap)
             } finally {
                 bitmap.recycle()
+            }
+        }
+
+        /** The coastline's land on one tile: a pixel mask, a path to fill and the shoreline's segments. */
+        private inner class Land(val mask: BooleanArray, val path: Path, val outline: FloatList, val area: RectF, private val size: Int) {
+            fun at(px: Float, py: Float): Boolean {
+                val i = px.toInt()
+                val j = py.toInt()
+                if (px < 0 || py < 0 || i >= size || j >= size) return false
+                return mask[j * size + i]
+            }
+        }
+
+        /**
+         * The land of [data] on tile [z]/[x]/[y], or null when the coastline has none near (open sea,
+         * or outside Australia: the depth file's own shore is used there). Rings are clamped to just
+         * outside the tile, which keeps what is inside exact and turns the rest of a big coast into a
+         * few points on the edge.
+         */
+        private fun landOn(data: Coastline.Data, z: Int, x: Int, y: Int, size: Int): Land? {
+            val tiles = (1L shl z).toDouble()
+            val west = x / tiles * 360.0 - 180.0
+            val east = (x + 1) / tiles * 360.0 - 180.0
+            val north = Math.toDegrees(atan(sinh(PI * (1 - 2 * y / tiles))))
+            val south = Math.toDegrees(atan(sinh(PI * (1 - 2 * (y + 1) / tiles))))
+            val pad = (east - west) * 0.05
+            val rings = data.near(west - pad, south - pad, east + pad, north + pad)
+            if (rings.isEmpty()) return null
+            val scale = tiles * size
+            val ox = x.toDouble() * size
+            val oy = y.toDouble() * size
+            // Land only within the depth layer's own area, as a chart of it: the map shows round it.
+            val b = source.bounds
+            val area = RectF(
+                (Coastline.worldX(b.west) * scale - ox).toFloat(), (Coastline.worldY(b.north) * scale - oy).toFloat(),
+                (Coastline.worldX(b.east) * scale - ox).toFloat(), (Coastline.worldY(b.south) * scale - oy).toFloat()
+            )
+            if (area.right <= 0f || area.bottom <= 0f || area.left >= size || area.top >= size) return null
+            val lo = -4.0
+            val hi = size + 4.0
+            val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
+            val outline = FloatList()
+            for (r in rings) {
+                var lastX = Double.NaN
+                var lastY = Double.NaN
+                var prevX = r.x[r.x.size - 1] * scale - ox
+                var prevY = r.y[r.y.size - 1] * scale - oy
+                for (i in r.x.indices) {
+                    val px = r.x[i] * scale - ox
+                    val py = r.y[i] * scale - oy
+                    val cx = px.coerceIn(lo, hi)
+                    val cy = py.coerceIn(lo, hi)
+                    if (i == 0) path.moveTo(cx.toFloat(), cy.toFloat())
+                    else if (cx != lastX || cy != lastY) path.lineTo(cx.toFloat(), cy.toFloat())
+                    lastX = cx
+                    lastY = cy
+                    if ((px in lo..hi && py in lo..hi) || (prevX in lo..hi && prevY in lo..hi)) {
+                        val mx = ((px + prevX) / 2).toFloat()
+                        val my = ((py + prevY) / 2).toFloat()
+                        if (mx >= area.left && mx <= area.right && my >= area.top && my <= area.bottom) {
+                            outline.add(prevX.toFloat(), prevY.toFloat(), px.toFloat(), py.toFloat())
+                        }
+                    }
+                    prevX = px
+                    prevY = py
+                }
+                path.close()
+            }
+            val maskBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+            try {
+                Canvas(maskBitmap).apply { clipRect(area) }.drawPath(path, Paint().apply { color = 0xFF000000.toInt() })
+                val bytes = java.nio.ByteBuffer.allocate(maskBitmap.rowBytes * size)
+                maskBitmap.copyPixelsToBuffer(bytes)
+                val raw = bytes.array()
+                val row = maskBitmap.rowBytes
+                val mask = BooleanArray(size * size) { k -> raw[(k / size) * row + k % size].toInt() != 0 }
+                if (mask.none { it } && outline.size == 0) return null
+                return Land(mask, path, outline, area, size)
+            } finally {
+                maskBitmap.recycle()
             }
         }
 
@@ -530,7 +686,7 @@ object ChartTiles {
         }
 
         /** Depths along the lines drawn, spaced out and kept clear of each other and the tile's edges. */
-        private fun drawLabels(canvas: Canvas, segs: Array<FloatList>, drawn: BooleanArray, size: Int, u: Float) {
+        private fun drawLabels(canvas: Canvas, segs: Array<FloatList>, drawn: BooleanArray, size: Int, u: Float, land: Land?) {
             val (fill, halo) = textPaints(u, 10.5f)
             val placed = ArrayList<RectF>()
             val gap = 230f * u
@@ -551,6 +707,7 @@ object ChartTiles {
                     val cx = (x1 + x2) / 2
                     val cy = (y1 + y2) / 2
                     if (cx < edge || cy < edge || cx > size - edge || cy > size - edge) continue
+                    if (land != null && land.at(cx, cy)) continue
                     val angle = directionNear(s, cx, cy, reach) ?: continue
                     val text = level.label
                     val half = fill.measureText(text) / 2 + 2 * u
@@ -645,6 +802,9 @@ object ChartTiles {
     /** Lines closer together than this (dp) are too tight to read: there the chart leaves some out. */
     const val MIN_SPACING_DP = 6f
     private const val SOUNDINGS_ACROSS = 5
+
+    /** On the sea side of the coastline, ground higher than this (metres) is land the coastline missed, not drying ground. */
+    private const val DRY_LAND_METRES = 2f
 
     /** Water shallower than this (metres) gets no sounding: it would only read 0. */
     const val EDGE_METRES = 0.05f

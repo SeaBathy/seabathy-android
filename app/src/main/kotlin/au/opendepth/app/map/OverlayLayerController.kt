@@ -1828,7 +1828,7 @@ class OverlayLayerController(
             ?: throw GeoTiffReader.UnsupportedGeoTiffException("This chart's depth file is not open")
         val info = layer.chart ?: ChartInfo()
         val bounds = layerBounds[layer.id] ?: info.bounds ?: source.bounds
-        val renderer = ChartTiles.Renderer(source, info.spec)
+        val renderer = ChartTiles.Renderer(source, info.spec) { Coastline.load(context) }
         val server = ensureTileServer()
         server.putChart(layer.id, renderer)
         val gdal = source as? GdalTileSource

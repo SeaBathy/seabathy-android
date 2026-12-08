@@ -128,9 +128,15 @@ class ChartMakerDialog(private val context: Context, private val panels: PanelDi
             }
         }
         switchRow("Colour the water", "Off draws the lines only", { spec.areas }) { on -> spec = spec.copy(areas = on) }
-        switchRow("Land", "Ground above the depth file's zero is drawn as land", { spec.land }, shown = { spec.areas }) { on ->
+        switchRow("Land", "Off leaves the map below to show the land", { spec.land }, shown = { spec.areas }) { on ->
             spec = spec.copy(land = on)
         }
+        switchRow(
+            "Shore from the depth file",
+            "Off: land and shore from Geoscience Australia's coastline in Australian waters (crisp, as AT5 Chart Maker). " +
+                "On: from the depth file, e.g. for a lake or dam (found by itself) or outside Australia",
+            { spec.fileShore }
+        ) { on -> spec = spec.copy(fileShore = on) }
         valueRow(
             "Drying strip",
             { if (spec.dryingStrip > 0) "Green where shallower than ${depth(spec.dryingStrip)}, as it dries at low tide" else "Off" },

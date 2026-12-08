@@ -22,6 +22,7 @@ keeps its source's licence, credited in the sections below:
 | `bathypicker/*.json` | lists of AusSeabed surveys and models (names, links, credits), from Geoscience Australia's catalogue, CC BY 4.0 |
 | `ne_land.bin` | Natural Earth, public domain |
 | `placenames/placenames.bin` (names suggested for new tide spots) | [GeoNames](https://www.geonames.org/), CC BY 4.0 |
+| `coastlines/australia_coast.land` (land and shore of charts made in the app) | [GEODATA COAST 100K 2004](https://pid.geoscience.gov.au/dataset/ga/61395), © Commonwealth of Australia (Geoscience Australia), CC BY 4.0; packed as AT5 Chart Maker packs it (`tools/make_land.py` there) |
 
 The scripts that build them are in `tools/` (`tools/zones`, `tools/navmarks`,
 `tools/fishing_layers`, `msq_tide_index.py`, `build_ne_land.py`, `build_place_names.py`).

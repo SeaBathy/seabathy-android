@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.7 — 2026-12-08
+
+- **Charts in the depth file's full detail.** A chart is now drawn tile by tile straight from its depth
+  file as you look at it: zoomed in, every depth in the survey; zoomed out, about one per screen
+  pixel. Before, a chart of a whole layer was traced from the layer's small preview, and finer
+  lines waited until zoomed in close, so 0.5 m lines showed as 5 m ones.
+- **Your line spacing, readable at every zoom.** Lines are only left out where they'd lie closer
+  than about 6 dp: on a steep bank zoomed out the bold lines stay (every other one if even they
+  crowd), and the rest come back as you zoom in. No more black charts from lines packed solid.
+- **Crisp land and shore from Geoscience Australia's coastline** (GEODATA COAST 100K, CC BY 4.0),
+  as AT5 Chart Maker draws them, instead of the depth file's blocky land: water is coloured up
+  to the shore, and lines stop at it. Lakes and dams are noticed and use the depth file's own
+  shore, as do charts outside Australia; **Shore from the depth file** turns it off.
+- **Making a chart is instant**, and a chart keeps drawing with its depth layer hidden. Depths on
+  the lines and spot soundings are part of the chart picture; no "0" soundings at the water's edge.
+- **Cooler phone.** A chart is now pictures the map simply shows, rather than a huge file it laid
+  out again at every zoom. The map draws at most 30 frames a second, and the moving lines of the
+  sea maps run at 15.
+- **Share** makes a GeoJSON copy of a chart when asked (simplified for a big survey). Charts made
+  with 1.5.6 move over by themselves.
+
 ## 1.5.6 — 2026-12-08
 
 - **Make a chart from a depth layer.** Contours → **Make a chart…** draws a chart of the layer's
