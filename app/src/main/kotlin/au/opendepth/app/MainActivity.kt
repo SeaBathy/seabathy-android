@@ -96,6 +96,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -159,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var waypointEditDialog: WaypointEditDialog
     private lateinit var depthRampDialog: DepthRampDialog
     private lateinit var contourLinesDialog: au.opendepth.app.ui.ContourLinesDialog
+    private lateinit var chartMakerDialog: au.opendepth.app.ui.ChartMakerDialog
     private lateinit var settingsPanel: SettingsPanel
     private lateinit var storagePanel: au.opendepth.app.ui.StoragePanel
     private lateinit var xyzDialog: XyzTileDialog
@@ -639,6 +641,7 @@ class MainActivity : AppCompatActivity() {
         )
         depthRampDialog = DepthRampDialog(this, panels)
         contourLinesDialog = au.opendepth.app.ui.ContourLinesDialog(this, panels)
+        chartMakerDialog = au.opendepth.app.ui.ChartMakerDialog(this, panels)
         xyzDialog = XyzTileDialog(this, panels)
         dataSourceDialog = DataSourceDialog(this, panels)
         downloadZoneDialog = DownloadZoneDialog(this, panels)
@@ -687,7 +690,9 @@ class MainActivity : AppCompatActivity() {
             onOpen3d = ::open3d,
             onEditContours = ::showContourLinesDialog,
             onShowLayer = ::showLayer,
-            onFindStructure = fishingTools.structure::find
+            onFindStructure = fishingTools.structure::find,
+            onEditChart = ::editChart,
+            onShareChart = ::shareChart
         )
 
         waypointEditDialog = WaypointEditDialog(this, panels, coordinateEditor, java.io.File(filesDir, PHOTOS_DIR))
@@ -2091,8 +2096,151 @@ class MainActivity : AppCompatActivity() {
         val current = overlays.stackTopFirst.firstOrNull { it.id == layer.id } ?: layer
         // The sheet leaves the map visible; the layer list would cover it.
         sidePanel.close()
-        contourLinesDialog.show(current.name, current.contourSettings) { settings ->
+        contourLinesDialog.show(current.name, current.contourSettings, onMakeChart = { makeChart(current, null) }) { settings ->
             overlays.setContours(current.id, settings)
+        }
+    }
+
+    /**
+     * The chart maker for [depthLayer]: a new chart of its depths, or
+     * [chart] made again with changed settings. A hidden layer's file is
+     * opened for it, and closed again once the chart is made or the sheet
+     * is closed.
+     */
+    private fun makeChart(depthLayer: OverlayLayer, chart: OverlayLayer?) {
+        useLayer(depthLayer, au.opendepth.app.map.LayerUse.CHART) { opened, done ->
+            val source = overlays.depthSourceFor(opened.id)
+            if (source == null) {
+                done()
+                toast("${opened.name} has no depths to make a chart from")
+                return@useLayer
+            }
+            sidePanel.close()
+            val info = chart?.chart
+            chartMakerDialog.show(
+                layerName = opened.name,
+                initial = info?.spec ?: au.opendepth.app.model.ChartSpec.defaultsFor(navFeature.settings.units.depth),
+                editing = chart != null,
+                hadArea = info != null && info.spec.onScreen && info.bounds != null,
+                onCancel = done
+            ) { spec, area -> buildChart(opened, source, chart, spec, area, done) }
+        }
+    }
+
+    /** A chart layer's settings: made again from the depth layer it came from, if that is still here. */
+    private fun editChart(chart: OverlayLayer) {
+        val current = overlays.stackTopFirst.firstOrNull { it.id == chart.id } ?: chart
+        val from = current.chart?.fromLayerId?.let { id -> overlays.stackTopFirst.firstOrNull { it.id == id } }
+        if (from == null) {
+            toastLong("The depth layer this chart was made from has been removed, so it can't be made again. You can still show, share or remove it.")
+            return
+        }
+        makeChart(from, current)
+    }
+
+    /**
+     * Makes the chart off the main thread, with a progress panel whose
+     * Cancel stops it, and puts it on the map: as a new layer, or in place
+     * of [chart]. [done] runs at the end, whatever happens.
+     */
+    private fun buildChart(
+        depthLayer: OverlayLayer,
+        source: au.opendepth.app.geotiff.DepthSource,
+        chart: OverlayLayer?,
+        spec: au.opendepth.app.model.ChartSpec,
+        area: au.opendepth.app.ui.ChartMakerDialog.Area,
+        done: () -> Unit
+    ) {
+        val part: GeoBounds? = when (area) {
+            au.opendepth.app.ui.ChartMakerDialog.Area.WHOLE -> null
+            au.opendepth.app.ui.ChartMakerDialog.Area.SAME -> chart?.chart?.bounds
+            au.opendepth.app.ui.ChartMakerDialog.Area.SCREEN -> {
+                val view = mapHolder.map?.let { au.opendepth.app.fishing.ScreenDepths.viewOf(it) }
+                val onScreen = view?.let { au.opendepth.app.fishing.ScreenDepths.partOf(it.bounds, source.bounds) }
+                if (onScreen == null) {
+                    done()
+                    toastLong("${depthLayer.name} isn't on screen. Move the map to it, or make a chart of the whole layer.")
+                    return
+                }
+                onScreen
+            }
+        }
+        val maxTileZoom = overlays.depthTileZoom(depthLayer.id)
+        val file = overlays.newChartFile()
+        var job: Job? = null
+        val progress = importProgressDialog.show("Making a chart", "Reading the depths…", onCancel = { job?.cancel() })
+        job = scope.launch {
+            try {
+                val (result, cellMetres) = withContext(Dispatchers.Default) {
+                    val grid = au.opendepth.app.map.ChartBuilder.gridFor(source, part, maxTileZoom) { !isActive }
+                        ?: throw au.opendepth.app.map.ChartLevels.SpecError("There are too few depths here for a chart")
+                    val (across, down) = au.opendepth.app.fishing.ScreenDepths.cellMetres(grid)
+                    val cell = (across + down) / 2
+                    au.opendepth.app.map.ChartBuilder.build(
+                        grid, spec, cell, file,
+                        progress = { text, fraction ->
+                            progress.update(if (fraction != null) "$text… ${(fraction * 100).toInt()}%" else "$text…")
+                        },
+                        cancelled = { !isActive }
+                    ) to cell
+                }
+                val bounds = result.bounds
+                val info = au.opendepth.app.model.ChartInfo(
+                    spec = spec, fromLayerId = depthLayer.id, fromLayerName = depthLayer.name,
+                    west = bounds.west, south = bounds.south, east = bounds.east, north = bounds.north, cellMetres = cellMetres
+                )
+                if (chart != null) {
+                    if (!overlays.replaceChart(chart.id, file, info)) toast("That chart was removed meanwhile")
+                } else {
+                    overlays.addChart("${depthLayer.name} chart".take(LayerPanelBinder.MAX_NAME_LENGTH), file, info, overlays.creditFor(depthLayer.id))
+                }
+                toastLong("Chart made: ${result.lines} lines. Not for navigation.")
+            } catch (stopped: au.opendepth.app.map.ChartBuilder.Stopped) {
+                file.delete()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                file.delete()
+                throw cancelled
+            } catch (error: au.opendepth.app.map.ChartLevels.SpecError) {
+                file.delete()
+                toastLong(error.message ?: "These settings can't make a chart")
+            } catch (memory: OutOfMemoryError) {
+                file.delete()
+                toastLong("Not enough memory for this chart. Try a smaller area, a wider line spacing or more smoothing.")
+            } catch (error: Exception) {
+                file.delete()
+                DiagnosticLog.logError(TAG, "chart FAILED: layer=${depthLayer.name}", error)
+                toastLong("Could not make the chart")
+            } finally {
+                progress.dismiss()
+                done()
+            }
+        }
+    }
+
+    /** Shares a chart layer's file as GeoJSON (for QGIS or another map app). */
+    private fun shareChart(chart: OverlayLayer) {
+        scope.launch {
+            val intent = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(filesDir, "exports").apply { mkdirs() }
+                    // Charts shared before have already been handed on.
+                    dir.listFiles { f -> f.extension == "geojson" }?.forEach { it.delete() }
+                    val name = chart.name.replace(Regex("[^A-Za-z0-9 _.-]"), "").trim().ifBlank { "chart" }.take(60)
+                    val copy = java.io.File(dir, "$name.geojson")
+                    java.io.File(chart.source).copyTo(copy, overwrite = true)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", copy)
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "application/geo+json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "${chart.name} (not for navigation)")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        },
+                        "Share chart"
+                    )
+                }.getOrNull()
+            }
+            if (intent == null) toast("Could not share ${chart.name}") else runCatching { startActivity(intent) }
         }
     }
 

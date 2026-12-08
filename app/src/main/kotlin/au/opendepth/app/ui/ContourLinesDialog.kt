@@ -16,7 +16,8 @@ import com.google.android.material.switchmaterial.SwitchMaterial
  * Contour lines for one depth layer: on or off, and how far apart, in
  * round numbers of the depth unit chosen in Boat & navigation. Each change
  * goes to the caller at once, and the panel leaves the chart in view, so the
- * lines can be seen while choosing.
+ * lines can be seen while choosing. From here a chart can also be made of
+ * the layer's depths, to the user's own settings ([ChartMakerDialog]).
  */
 class ContourLinesDialog(
     private val context: Context,
@@ -30,7 +31,13 @@ class ContourLinesDialog(
 ) {
     private val palette = AppTheme.palette
 
-    fun show(layerName: String, initial: ContourSettings, onChanged: (ContourSettings) -> Unit) {
+    fun show(
+        layerName: String,
+        initial: ContourSettings,
+        /** Opens the chart maker for this layer; no chart section without it. */
+        onMakeChart: (() -> Unit)? = null,
+        onChanged: (ContourSettings) -> Unit
+    ) {
         var settings = initial
         val unit = depthUnit()
         val choices = DepthContours.choices(unit)
@@ -67,7 +74,19 @@ class ContourLinesDialog(
         everyRow.visibility = if (settings.on) View.VISIBLE else View.GONE
         panels.addRow(body, everyRow)
 
-        panels.showPanel(TITLE, body, overMap = true)
+        lateinit var dialog: android.app.Dialog
+        onMakeChart?.let { make ->
+            body.addView(panels.sectionHeader("CHART"))
+            panels.addRow(
+                body,
+                panels.row(MAKE_CHART, "Coloured water, lines and depths from this layer, to your own settings") {
+                    dialog.dismiss()
+                    make()
+                }
+            )
+        }
+
+        dialog = panels.showPanel(TITLE, body, overMap = true)
     }
 
     private fun everyLabel(everyMetres: Double, unit: DepthUnit): String {
@@ -118,5 +137,6 @@ class ContourLinesDialog(
         const val TITLE = "Contour lines"
         const val EVERY = "A line every"
         const val AUTO_LABEL = "Auto: to suit the depths on screen"
+        const val MAKE_CHART = "Make a chart…"
     }
 }

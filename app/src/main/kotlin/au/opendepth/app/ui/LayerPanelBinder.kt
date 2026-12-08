@@ -32,7 +32,11 @@ class LayerPanelBinder(
     /** Tapping a layer's name goes to it on the map. */
     private val onShowLayer: ((OverlayLayer) -> Unit)? = null,
     /** Looks for fishing structure in a depth layer's depths. */
-    private val onFindStructure: ((OverlayLayer) -> Unit)? = null
+    private val onFindStructure: ((OverlayLayer) -> Unit)? = null,
+    /** A chart layer's settings, to make it again with changes. */
+    private val onEditChart: ((OverlayLayer) -> Unit)? = null,
+    /** Shares a chart layer as a GeoJSON file. */
+    private val onShareChart: ((OverlayLayer) -> Unit)? = null
 ) {
     private val palette = AppTheme.palette
 
@@ -269,6 +273,21 @@ class LayerPanelBinder(
                 })
             }
         }
+
+        // A chart made on the phone: its settings, to make it again, and sharing it as a file.
+        if (layer.kind == LayerKind.CHART && (onEditChart != null || onShareChart != null)) {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, context.dp(6), 0, 0)
+                onEditChart?.let { edit ->
+                    addView(wideChip(chip("CHART SETTINGS", "Change the settings of ${layer.name}") { edit(layer) }, last = onShareChart == null))
+                }
+                onShareChart?.let { share ->
+                    addView(wideChip(chip("SHARE", "Share ${layer.name} as a GeoJSON file") { share(layer) }, last = true))
+                }
+            })
+        }
     }
 
     /** A chip that can't do anything right now: dimmed and not tappable. */
@@ -349,6 +368,8 @@ class LayerPanelBinder(
             }
 
             LayerKind.XYZ -> "Online tiles • $opacity"
+
+            LayerKind.CHART -> "Chart from ${layer.chart?.fromLayerName?.ifBlank { null } ?: "a depth layer"} • $opacity"
         }
     }
 
