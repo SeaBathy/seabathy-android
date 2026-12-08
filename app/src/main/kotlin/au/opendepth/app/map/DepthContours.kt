@@ -337,16 +337,17 @@ object DepthContours {
     /**
      * The part of a whole depth grid under [part] of the chart (and a margin
      * round it), every cell or every second, fourth... so that it stays
-     * about [MAX_SIDE] samples a side at most. Null when that is less than
-     * two cells each way.
+     * about [maxSide] samples a side at most. Null when that is less than
+     * two cells each way. A chart made from the depths ([ChartBuilder])
+     * takes more of them, and no margin.
      */
-    fun gridFromCells(grid: DepthGrid, part: GeoBounds): Grid? {
+    fun gridFromCells(grid: DepthGrid, part: GeoBounds, maxSide: Int = MAX_SIDE, margin: Double = MARGIN): Grid? {
         val bounds = grid.bounds
         val lngSpan = bounds.east - bounds.west
         val latSpan = bounds.north - bounds.south
         if (!(lngSpan > 0.0) || !(latSpan > 0.0)) return null
-        val marginX = (part.east - part.west) * MARGIN
-        val marginY = (part.north - part.south) * MARGIN
+        val marginX = (part.east - part.west) * margin
+        val marginY = (part.north - part.south) * margin
         // A cell's depth belongs to its middle: cell c is at (c + 0.5) cells from the west edge.
         fun column(lng: Double) = (lng - bounds.west) / lngSpan * grid.cols - 0.5
         fun line(lat: Double) = (bounds.north - lat) / latSpan * grid.rows - 0.5
@@ -357,7 +358,7 @@ object DepthContours {
         if (c1 <= c0 || r1 <= r0) return null
 
         var stride = 1
-        while (max(c1 - c0, r1 - r0) / stride + 1 > MAX_SIDE - 2 * BLOCK) stride *= 2
+        while (max(c1 - c0, r1 - r0) / stride + 1 > maxSide - 2 * BLOCK) stride *= 2
         val block = stride * BLOCK
         c0 = c0 / block * block
         r0 = r0 / block * block
@@ -393,12 +394,12 @@ object DepthContours {
     /**
      * The tiles of depths under [part] of the chart: at [zoom], the zoom the
      * layer's own tiles are drawn at, or a coarser one when that would be
-     * more than [MAX_TILES] of them.
+     * more than [maxTiles] of them.
      */
-    fun tilesUnder(part: GeoBounds, zoom: Int): Tiles {
+    fun tilesUnder(part: GeoBounds, zoom: Int, maxTiles: Int = MAX_TILES): Tiles {
         var z = zoom.coerceAtLeast(0)
         var tiles = tilesAt(part, z)
-        while (z > 0 && tiles.count > MAX_TILES) {
+        while (z > 0 && tiles.count > maxTiles) {
             z -= 1
             tiles = tilesAt(part, z)
         }
@@ -420,14 +421,14 @@ object DepthContours {
      * The depths of [tiles] as one grid, the tiles side by side. Each tile is
      * [size] samples a side as [tile] gives it (null for a tile with no
      * depths); every sample is used, or every second, third... so the grid
-     * stays [MAX_SIDE] a side at most. Samples are evenly spaced across the
+     * stays [maxSide] a side at most. Samples are evenly spaced across the
      * tiles' edges, so the lines meet where the tiles do.
      */
-    fun gridFromTiles(tiles: Tiles, size: Int, tile: (x: Int, y: Int) -> FloatArray?): Grid? {
+    fun gridFromTiles(tiles: Tiles, size: Int, maxSide: Int = MAX_SIDE, tile: (x: Int, y: Int) -> FloatArray?): Grid? {
         if (size < 2) return null
         val across = (tiles.x1 - tiles.x0 + 1) * size
         val down = (tiles.y1 - tiles.y0 + 1) * size
-        val stride = max(1, ceil(max(across, down) / MAX_SIDE.toDouble()).toInt())
+        val stride = max(1, ceil(max(across, down) / maxSide.toDouble()).toInt())
         val cols = (across - 1) / stride + 1
         val rows = (down - 1) / stride + 1
         if (cols < 2 || rows < 2) return null
