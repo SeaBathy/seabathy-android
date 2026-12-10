@@ -170,10 +170,11 @@ object ChartTiles {
                         6, 9 -> emit(k, fx + cross(a, b, t), fy, fx + cross(d, c, t), fy + 1f)
                         7, 8 -> emit(k, fx, fy + cross(a, d, t), fx + cross(a, b, t), fy)
                         5, 10 -> {
-                            // A saddle: the cell's middle decides which corners join.
+                            // A saddle: the corners on the middle's side of the level join across it,
+                            // and the other two are cut off.
                             val middleAbove = (a + b + c + d) / 4f >= t
-                            val joinAC = (case == 10) == middleAbove
-                            if (joinAC) {
+                            val cutOffAC = (case == 5) == middleAbove
+                            if (cutOffAC) {
                                 emit(k, fx, fy + cross(a, d, t), fx + cross(a, b, t), fy)
                                 emit(k, fx + cross(d, c, t), fy + 1f, fx + 1f, fy + cross(b, c, t))
                             } else {
@@ -262,21 +263,22 @@ object ChartTiles {
      * The shallowest water in each [patch]-pixel square of the tile part of
      * [grid] ([size] pixels from [margin] in), one a square. A square on the
      * shore (with dry ground in it) gets none: its shallowest is just the
-     * water's edge. Squares are fixed to the tile, so neighbours don't double up.
+     * water's edge. Squares are fixed to the tile, so neighbours don't double up;
+     * the few pixels left over where they don't divide it get none.
      */
     fun soundings(grid: FloatArray, w: Int, margin: Int, size: Int, patch: Int): List<Sounding> {
         val out = ArrayList<Sounding>()
         var py = 0
-        while (py < size) {
+        while (py + patch <= size) {
             var px = 0
-            while (px < size) {
+            while (px + patch <= size) {
                 var best = Float.NEGATIVE_INFINITY
                 var bx = -1
                 var by = -1
                 var dry = false
-                loop@ for (y in py until min(size, py + patch)) {
+                loop@ for (y in py until py + patch) {
                     val row = (y + margin) * w + margin
-                    for (x in px until min(size, px + patch)) {
+                    for (x in px until px + patch) {
                         val v = grid[row + x]
                         if (v.isNaN()) continue
                         if (v >= 0f) {
@@ -295,6 +297,81 @@ object ChartTiles {
                 px += patch
             }
             py += patch
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ land
+
+    /** A growing list of points, x then y. */
+    class Points(capacity: Int = 64) {
+        var data = DoubleArray(capacity * 2)
+        /** How many points. */
+        var count = 0
+        fun add(x: Double, y: Double) {
+            if (count * 2 + 2 > data.size) data = data.copyOf(data.size * 2)
+            data[count * 2] = x
+            data[count * 2 + 1] = y
+            count++
+        }
+        fun x(i: Int) = data[i * 2]
+        fun y(i: Int) = data[i * 2 + 1]
+    }
+
+    /**
+     * The closed ring [xs], [ys] in a tile's pixels ([scale] pixels to the
+     * world, the tile's corner at [ox], [oy]), cut to the square from [lo] to
+     * [hi] both ways: the same land inside it, and nothing outside. Where the
+     * ring leaves the square the cut runs along its edge. Moving each far
+     * point to the nearest edge instead would bend every line that crosses it.
+     */
+    fun ringOnTile(xs: DoubleArray, ys: DoubleArray, scale: Double, ox: Double, oy: Double, lo: Double, hi: Double): Points {
+        fun off(x: Double, y: Double) =
+            (if (x < lo) 1 else if (x > hi) 2 else 0) or (if (y < lo) 4 else if (y > hi) 8 else 0)
+        // A coast can have very many points: first drop each run of them all off one side of the square.
+        var points = Points()
+        var px = xs[0] * scale - ox
+        var py = ys[0] * scale - oy
+        var here = off(px, py)
+        var kept = 0
+        for (i in xs.indices) {
+            val j = if (i + 1 < xs.size) i + 1 else 0
+            val nx = xs[j] * scale - ox
+            val ny = ys[j] * scale - oy
+            val next = off(nx, ny)
+            if (i == 0 || (kept and here and next) == 0) {
+                points.add(px, py)
+                kept = here
+            }
+            px = nx
+            py = ny
+            here = next
+        }
+        points = cut(points, true, lo, 1)
+        points = cut(points, true, hi, -1)
+        points = cut(points, false, lo, 1)
+        return cut(points, false, hi, -1)
+    }
+
+    /** The part of the ring [points] where x (or y, not [acrossX]) is at least [limit] ([side] 1) or at most it (-1). */
+    private fun cut(points: Points, acrossX: Boolean, limit: Double, side: Int): Points {
+        val out = Points(points.count + 4)
+        if (points.count == 0) return out
+        var px = points.x(points.count - 1)
+        var py = points.y(points.count - 1)
+        var wasIn = ((if (acrossX) px else py) - limit) * side >= 0
+        for (i in 0 until points.count) {
+            val x = points.x(i)
+            val y = points.y(i)
+            val isIn = ((if (acrossX) x else y) - limit) * side >= 0
+            if (isIn != wasIn) {
+                if (acrossX) out.add(limit, py + (y - py) * ((limit - px) / (x - px)))
+                else out.add(px + (x - px) * ((limit - py) / (y - py)), limit)
+            }
+            if (isIn) out.add(x, y)
+            px = x
+            py = y
+            wasIn = isIn
         }
         return out
     }
@@ -586,10 +663,10 @@ object ChartTiles {
                     canvas.save()
                     canvas.clipRect(land.area)
                     canvas.drawPath(land.path, fill)
-                    canvas.restore()
                     line.color = argb(look.colours.boldLine)
                     line.strokeWidth = 1.1f * u
                     if (land.outline.size > 0) canvas.drawLines(land.outline.data, 0, land.outline.size, line)
+                    canvas.restore()
                     // Soundings count the coastline's land as dry ground.
                     for (j in 0 until size) {
                         val row = (j + margin) * w + margin
@@ -616,9 +693,8 @@ object ChartTiles {
 
         /**
          * The land of [data] on tile [z]/[x]/[y], or null when the coastline has none near (open sea,
-         * or outside Australia: the depth file's own shore is used there). Rings are clamped to just
-         * outside the tile, which keeps what is inside exact and turns the rest of a big coast into a
-         * few points on the edge.
+         * or outside Australia: the depth file's own shore is used there). Rings are cut just outside
+         * the tile ([ringOnTile]), which keeps what is inside exact and a big coast small.
          */
         private fun landOn(data: Coastline.Data, z: Int, x: Int, y: Int, size: Int): Land? {
             val tiles = (1L shl z).toDouble()
@@ -644,25 +720,20 @@ object ChartTiles {
             val path = Path().apply { fillType = Path.FillType.EVEN_ODD }
             val outline = FloatList()
             for (r in rings) {
-                var lastX = Double.NaN
-                var lastY = Double.NaN
-                var prevX = r.x[r.x.size - 1] * scale - ox
-                var prevY = r.y[r.y.size - 1] * scale - oy
-                for (i in r.x.indices) {
-                    val px = r.x[i] * scale - ox
-                    val py = r.y[i] * scale - oy
-                    val cx = px.coerceIn(lo, hi)
-                    val cy = py.coerceIn(lo, hi)
-                    if (i == 0) path.moveTo(cx.toFloat(), cy.toFloat())
-                    else if (cx != lastX || cy != lastY) path.lineTo(cx.toFloat(), cy.toFloat())
-                    lastX = cx
-                    lastY = cy
-                    if ((px in lo..hi && py in lo..hi) || (prevX in lo..hi && prevY in lo..hi)) {
-                        val mx = ((px + prevX) / 2).toFloat()
-                        val my = ((py + prevY) / 2).toFloat()
-                        if (mx >= area.left && mx <= area.right && my >= area.top && my <= area.bottom) {
-                            outline.add(prevX.toFloat(), prevY.toFloat(), px.toFloat(), py.toFloat())
-                        }
+                val ring = ringOnTile(r.x, r.y, scale, ox, oy, lo, hi)
+                if (ring.count < 3) continue
+                var prevX = ring.x(ring.count - 1)
+                var prevY = ring.y(ring.count - 1)
+                for (i in 0 until ring.count) {
+                    val px = ring.x(i)
+                    val py = ring.y(i)
+                    if (i == 0) path.moveTo(px.toFloat(), py.toFloat()) else path.lineTo(px.toFloat(), py.toFloat())
+                    // The shoreline is the ring's own pieces, not the cuts along the square's edge.
+                    val isCut = (px == prevX && (px == lo || px == hi)) || (py == prevY && (py == lo || py == hi))
+                    if (!isCut && max(px, prevX) >= area.left && min(px, prevX) <= area.right &&
+                        max(py, prevY) >= area.top && min(py, prevY) <= area.bottom
+                    ) {
+                        outline.add(prevX.toFloat(), prevY.toFloat(), px.toFloat(), py.toFloat())
                     }
                     prevX = px
                     prevY = py

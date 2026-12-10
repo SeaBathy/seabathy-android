@@ -839,6 +839,7 @@ class ConditionsFeature(
             else if (f != null && a.windFromBackup) add("NOAA GFS (PacIOOS)")
             if (a.satellites.keys.any { it != SatelliteKind.TEMP_BELOW }) add("NOAA CoastWatch")
             if (SatelliteKind.SEA_TEMP in a.satellites) add("NASA JPL MUR")
+            if (SatelliteKind.WATER_CLARITY in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
             if (SatelliteKind.SEA_LEVEL in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("contains modified Copernicus Sentinel data")
             if (SatelliteKind.SEA_LEVEL in a.satellites) add("AVISO+")
             if (SatelliteKind.TEMP_BELOW in a.satellites) add("HYCOM")

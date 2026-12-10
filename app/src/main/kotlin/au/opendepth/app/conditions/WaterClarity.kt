@@ -3,8 +3,8 @@ package au.opendepth.app.conditions
 import au.opendepth.app.nav.NavFormat
 
 /**
- * Water clarity from NOAA CoastWatch's satellite Kd490 (VIIRS, about 4 km,
- * public domain): how fast blue-green light fades with depth, per metre.
+ * Water clarity from NASA's satellite Kd490 (Aqua MODIS, about 4 km, open
+ * data, through NOAA CoastWatch): how fast blue-green light fades with depth, per metre.
  * Clear blue ocean is about 0.02 to 0.05 per metre; green coastal water
  * 0.1 to 0.3; a muddy river plume 1 or more.
  *

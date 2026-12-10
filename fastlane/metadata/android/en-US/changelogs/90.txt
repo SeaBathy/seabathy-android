@@ -1,0 +1,1 @@
+Water clarity works again: its satellite ended in November, so it now comes from NASA's Aqua. Chlorophyll is up to date, and old satellite pictures are passed over for newer ones. Charts: land and shoreline are drawn exactly where they are when zoomed right in, with no slivers of depth numbers at tile edges. Credits updated. Not for navigation.

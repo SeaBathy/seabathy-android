@@ -48,12 +48,19 @@ class ChartTilesTest {
     }
 
     @Test
-    fun `a saddle makes two segments`() {
-        val grid = floatArrayOf(-1f, -5f, -1f, -5f).let { floatArrayOf(it[0], it[1], it[3], it[2]) }
-        // Corners: top left -1, top right -5, bottom left -5, bottom right -1.
-        val saddle = floatArrayOf(-1f, -5f, -5f, -1f)
-        assertEquals(2, traced(saddle, 2, 2, doubleArrayOf(-3.0)).size)
-        assertTrue(grid.isNotEmpty())
+    fun `a saddle joins the corners its middle belongs with`() {
+        // Shallow top left and bottom right, deep in the other two.
+        fun pieces(shallow: Float, deep: Float) = traced(floatArrayOf(shallow, deep, deep, shallow), 2, 2, doubleArrayOf(-3.0))
+        // Whether a line passes between the top left corner and the cell's middle.
+        fun topLeftCutOff(segs: List<Seg>) = segs.any { (it.x1 + it.x2) / 2 < 0.5f && (it.y1 + it.y2) / 2 < 0.5f }
+        // The middle is shallow (-2.5 m): the shallow corners join across it, and the deep ones are cut off.
+        val bank = pieces(-1f, -4f)
+        assertEquals(2, bank.size)
+        assertFalse(topLeftCutOff(bank))
+        // The middle is deep (-3.5 m): the shallow corners are cut off.
+        val channel = pieces(-2f, -5f)
+        assertEquals(2, channel.size)
+        assertTrue(topLeftCutOff(channel))
     }
 
     @Test
@@ -104,6 +111,73 @@ class ChartTilesTest {
         val topLeft = found.first { it.x < 2 && it.y < 2 }
         assertEquals(-2f, topLeft.height, 0f)
         assertFalse(found.any { it.x >= 2 && it.y >= 2 })
+    }
+
+    @Test
+    fun `squares that don't divide the tile leave no sliver of soundings at its edge`() {
+        // The phone's own sizes: five squares of 102 pixels across 512 leave 2 over.
+        val w = 512 + 2
+        val found = ChartTiles.soundings(FloatArray(w * w) { -10f }, w, 1, 512, 512 / 5)
+        assertEquals(25, found.size)
+        assertTrue(found.all { it.x < 510 && it.y < 510 })
+    }
+
+    /** Whether a point is inside the ring [p]: odd crossings to its left. */
+    private fun inside(p: ChartTiles.Points, x: Double, y: Double): Boolean {
+        var odd = false
+        var j = p.count - 1
+        for (i in 0 until p.count) {
+            if ((p.y(i) > y) != (p.y(j) > y) && x < (p.x(j) - p.x(i)) * (y - p.y(i)) / (p.y(j) - p.y(i)) + p.x(i)) odd = !odd
+            j = i
+        }
+        return odd
+    }
+
+    @Test
+    fun `a shore that crosses the tile between two far points stays where it is`() {
+        // Land below a line from 1000 pixels left of the tile to 3000 right of it, at a slant.
+        val xs = doubleArrayOf(-1000.0, 3512.0, 3512.0, -1000.0)
+        val ys = doubleArrayOf(0.0, 600.0, 9000.0, 9000.0)
+        val ring = ChartTiles.ringOnTile(xs, ys, 1.0, 0.0, 0.0, -4.0, 516.0)
+        for (i in 0 until ring.count) {
+            assertTrue(ring.x(i) in -4.0..516.0)
+            assertTrue(ring.y(i) in -4.0..516.0)
+        }
+        fun shore(x: Double) = (x + 1000) / 4512 * 600
+        for (x in listOf(1.0, 200.0, 511.0)) {
+            assertFalse(inside(ring, x, shore(x) - 0.5))
+            assertTrue(inside(ring, x, shore(x) + 0.5))
+        }
+    }
+
+    @Test
+    fun `a tile wholly on land is all land, and one beside it has none`() {
+        val xs = doubleArrayOf(-900.0, 900.0, 900.0, -900.0)
+        val ys = doubleArrayOf(-900.0, -900.0, 900.0, 900.0)
+        assertTrue(inside(ChartTiles.ringOnTile(xs, ys, 1.0, 0.0, 0.0, -4.0, 516.0), 256.0, 256.0))
+        assertEquals(0, ChartTiles.ringOnTile(xs, ys, 1.0, 2000.0, 0.0, -4.0, 516.0).count)
+    }
+
+    @Test
+    fun `land on zoomed-in tiles matches the real coastline`() {
+        val coast = Coastline.parse(java.io.File("src/main/assets/${Coastline.ASSET}").readBytes())
+        val random = java.util.Random(7)
+        val pool = coast.rings.filter { it.x.size in 30..6000 }
+        assertTrue(pool.size > 100)
+        repeat(200) {
+            val r = pool[random.nextInt(pool.size)]
+            val i = random.nextInt(r.x.size)
+            val tiles = (1 shl (14 + it % 6)).toDouble()
+            val ox = Math.floor(r.x[i] * tiles) * 512
+            val oy = Math.floor(r.y[i] * tiles) * 512
+            val scale = tiles * 512
+            val ring = ChartTiles.ringOnTile(r.x, r.y, scale, ox, oy, -4.0, 516.0)
+            repeat(60) {
+                val x = random.nextDouble() * 512
+                val y = random.nextDouble() * 512
+                assertEquals(coast.isLand((x + ox) / scale, (y + oy) / scale, listOf(r)), inside(ring, x, y))
+            }
+        }
     }
 
     @Test

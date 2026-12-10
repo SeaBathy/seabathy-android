@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.9 — 2026-12-10
+
+- **Water clarity works again.** The satellite it came from, NOAA's S-NPP, ended in November 2026, and
+  the map had stayed at 19 November since. It now comes from NASA's Aqua.
+- **Up-to-date chlorophyll.** Its first source had stalled at 20 November. A satellite picture more than
+  10 days old is now passed over for a newer one from another satellite, when there is one.
+- **Charts: land where it really is when zoomed in.** On tiles from about zoom 15 the land's edge could
+  stray from the shoreline near the edges of a tile, and a piece of shoreline could be missing.
+- **Charts, smaller:** no slivers of depth numbers along tile edges, and where two shallow and two deep
+  corners meet, the contour lines join the right pair.
+- Credits: NASA Ocean Biology added; Western Australia's navigation aids are now CC BY 4.0.
+
 ## 1.5.8 — 2026-12-08
 
 The same app, looking and working the same, doing much less to get there: a cooler phone and a

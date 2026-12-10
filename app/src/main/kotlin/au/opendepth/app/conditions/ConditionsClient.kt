@@ -22,8 +22,8 @@ import kotlin.math.max
  *   one exists, as these servers do go down or slow to a crawl: daily satellite sea
  *   temperature (NASA JPL MUR, about 1 km, cloud-free; then NOAA Coral Reef Watch
  *   CoralTemp and NOAA Geo-polar Blended, about 5 km),
- *   chlorophyll (a 5-day blend from about 4 km pictures, so clouds leave few
- *   gaps), sea level anomaly from altimetry and salinity (both about 25 km).
+ *   chlorophyll and water clarity (5-day blends from about 4 km pictures, so clouds
+ *   leave few gaps), sea level anomaly from altimetry and salinity (both about 25 km).
  * - HYCOM: sea temperature below the surface, from its ocean model (about 9 km).
  * - When Open-Meteo can't be had: [BackupForecast] (NOAA GFS wind and WaveWatch III waves).
  *
@@ -46,6 +46,9 @@ class ConditionsClient(
 ) {
     /** Satellite servers that failed just now (host → until when they're left alone). */
     private val downHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Data sets found to have stopped updating (see [STALE_MS]): asked last from then on. */
+    private val staleDatasets: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * The forecast for [grid], [days] days from now; [onProgress] gets 0..1. The wind is asked
@@ -272,8 +275,10 @@ class ConditionsClient(
 
     /**
      * The latest picture of [kind] over the area, at most [MAX_SATELLITE_SIDE]
-     * points a side: from the first of its sources that has it, asking a busy
-     * server once more before moving on. [belowDepthM] is for [SatelliteKind.TEMP_BELOW].
+     * points a side: from the first of its sources that has it and is still
+     * updating, or else the newest there is. Satellites end and feeds stall, and
+     * their servers go on answering with the last day they had.
+     * [belowDepthM] is for [SatelliteKind.TEMP_BELOW].
      */
     fun satellite(
         kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double,
@@ -285,14 +290,30 @@ class ConditionsClient(
         var failure: Exception? = null
         var noData: NoDataException? = null
         var slow: String? = null
-        for (url in satelliteUrls(kind, south, west, north, east)) {
+        var newest: SatelliteGrid? = null
+        val stoppedHere = mutableSetOf<String>()
+        /** Whether [picture], from [url], is recent; if not it is kept in case nothing is. */
+        fun isRecent(picture: SatelliteGrid, url: String): Boolean {
+            if (clock() - picture.dateMillis <= STALE_MS) {
+                staleDatasets -= datasetOf(url)
+                return true
+            }
+            staleDatasets += datasetOf(url)
+            stoppedHere += datasetOf(url)
+            if (picture.dateMillis > (newest?.dateMillis ?: Long.MIN_VALUE)) newest = picture
+            return false
+        }
+        for (url in satelliteUrls(kind, south, west, north, east).sortedBy { datasetOf(it) in staleDatasets }) {
+            // The same data set on another server is no newer.
+            if (datasetOf(url) in stoppedHere) continue
             val host = hostOf(url)
             if ((downHosts[host] ?: 0L) > clock()) {
                 failure = failure ?: IOException("${kind.label}: its server is down just now")
                 continue
             }
             try {
-                return parseErddapCsv(satelliteHttp(url), kind)
+                val picture = parseErddapCsv(satelliteHttp(url), kind)
+                if (isRecent(picture, url)) return picture
             } catch (e: NoDataException) {
                 // The server works and has nothing here today: another source may.
                 noData = e
@@ -311,13 +332,16 @@ class ConditionsClient(
         val again = slow
         if (again != null && patientHttp != null) {
             try {
-                return parseErddapCsv(patientHttp.invoke(again), kind).also { downHosts.remove(hostOf(again)) }
+                val picture = parseErddapCsv(patientHttp.invoke(again), kind)
+                downHosts.remove(hostOf(again))
+                if (isRecent(picture, again)) return picture
             } catch (e: NoDataException) {
                 noData = e
             } catch (e: IOException) {
                 failure = e
             }
         }
+        newest?.let { return it }
         throw noData ?: failure ?: IOException("No source for ${kind.label}")
     }
 
@@ -386,7 +410,11 @@ class ConditionsClient(
         /** The second, patient try of a slow one. */
         private const val SATELLITE_PATIENT_TIMEOUT_S = 45L
 
+        /** A source whose newest day is older than this has stalled or ended: a fresher one is looked for. */
+        const val STALE_MS = 10 * 24 * 3_600_000L
+
         private fun hostOf(url: String) = url.substringAfter("://").substringBefore('/')
+        private fun datasetOf(url: String) = url.substringAfter("/griddap/").substringBefore(".csv")
         private const val POINTS_PER_REQUEST = 48
         const val MAX_SATELLITE_SIDE = 250
         /** Five days of pictures come back as one row per point per day. */
@@ -522,7 +550,8 @@ class ConditionsClient(
                     listOfNotNull(
                         url(NOAA, "noaacwN20VIIRSchlaDaily", "chlor_a", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE),
                         url(POLARWATCH, "noaacwN20VIIRSchlaDaily", "chlor_a", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE),
-                        url(NOAA, "noaacwS3AOLCIchlaDaily", "chlor_a", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE)
+                        url(NOAA, "noaacwS3AOLCIchlaDaily", "chlor_a", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE),
+                        url(PFEG, "erdMH1chla1day_R2022NRT", "chlorophyll", 1.0 / 24, days, northFirst = true, maxSide = MAX_BLEND_SIDE)
                     )
                 }
                 SatelliteKind.SEA_LEVEL -> listOfNotNull(
@@ -535,14 +564,12 @@ class ConditionsClient(
                     url(NOAA, "noaacwSMOSsssDaily", "sss", 0.25, altitude = true)
                 )
                 SatelliteKind.TEMP_BELOW -> emptyList()
-                // VIIRS S-NPP Kd490, 4 km, blended over days like chlorophyll as clouds leave gaps in each.
-                SatelliteKind.WATER_CLARITY -> {
-                    val days = "last-${BLEND_DAYS - 1}:1:last"
-                    listOfNotNull(
-                        url(NOAA, CLARITY_DATASET, "kd_490", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE),
-                        url(POLARWATCH, CLARITY_DATASET, "kd_490", 0.0375, days, altitude = true, northFirst = true, maxSide = MAX_BLEND_SIDE)
-                    )
-                }
+                // NASA's Aqua MODIS Kd490, 4 km, blended over days like chlorophyll as clouds leave gaps in
+                // each. NOAA's S-NPP, used until 1.5.8, ended in November 2026, and no other satellite's
+                // Kd490 was served worldwide and up to date then.
+                SatelliteKind.WATER_CLARITY -> listOfNotNull(
+                    url(PFEG, "erdMH1kd4901day_R2022NRT", "Kd_490", 1.0 / 24, "last-${BLEND_DAYS - 1}:1:last", northFirst = true, maxSide = MAX_BLEND_SIDE)
+                )
             }
         }
 
@@ -552,8 +579,6 @@ class ConditionsClient(
         /** NOAA PolarWatch: another door to [NOAA]'s datasets, which has answered when that one refused. */
         private const val POLARWATCH = "https://polarwatch.noaa.gov/erddap"
         private const val NOAA = "https://coastwatch.noaa.gov/erddap"
-        /** NOAA CoastWatch's near-real-time Kd490 (also served by PFEG as nesdisVHNkd490Daily, which redirects here). */
-        private const val CLARITY_DATASET = "noaacwNPPVIIRSkd490Daily"
         private const val HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_t3z/FMRC_ESPC-D-V02_t3z_best.ncd"
         private const val HYCOM_STEP = 0.08
         /** HYCOM's server often fails at random for a moment ("No space left on device"), and has no backup. */

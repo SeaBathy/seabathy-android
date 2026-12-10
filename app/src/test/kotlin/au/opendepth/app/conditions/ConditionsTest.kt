@@ -395,7 +395,8 @@ UTC,m,degrees_north,degrees_east,mg m^-3
                 "time,latitude,longitude,analysed_sst\nUTC,degrees_north,degrees_east,degree_C\n" +
                     "2026-11-02T12:00:00Z,-20.0,149.0,27.5\n2026-11-02T12:00:00Z,-20.0,149.05,27.6\n"
             },
-            pause = {}
+            pause = {},
+            clock = { java.time.Instant.parse("2026-11-03T12:00:00Z").toEpochMilli() }
         )
         val sst = client.satellite(SatelliteKind.SEA_TEMP, -20.0, 149.0, -19.9, 149.1)
         assertEquals(27.5f, sst.values[0], 0.001f)
@@ -482,6 +483,53 @@ UTC,m,degrees_north,degrees_east,mg m^-3
         now += ConditionsClient.HOST_DOWN_MS + 1
         runCatching { client.satellite(SatelliteKind.SALINITY, -19.0, 179.0, -18.5, 179.5) }
         assertEquals(4, asked.size)
+    }
+
+    /** A one-cell chlorophyll picture of [day] for whichever source [url] asks. */
+    private fun chlorophyll(url: String, day: String): String {
+        val noAltitude = "erdMH1" in url
+        return (if (noAltitude) "time,latitude,longitude,chlorophyll\nUTC,degrees_north,degrees_east,mg\n" else "time,altitude,latitude,longitude,chlor_a\nUTC,m,degrees_north,degrees_east,mg\n") +
+            "${day}T12:00:00Z,${if (noAltitude) "" else "0.0,"}-20.0,149.0,0.4\n"
+    }
+
+    @Test
+    fun `a satellite that has stopped is passed over for one still going`() {
+        val asked = mutableListOf<String>()
+        val client = ConditionsClient(
+            satelliteHttp = { url ->
+                asked += url
+                chlorophyll(url, if ("noaacwN20" in url) "2026-11-20" else "2026-12-07")
+            },
+            clock = { java.time.Instant.parse("2026-12-10T00:00:00Z").toEpochMilli() }
+        )
+        val first = client.satellite(SatelliteKind.CHLOROPHYLL, -20.0, 149.0, -19.9, 149.1)
+        assertEquals(java.time.Instant.parse("2026-12-07T12:00:00Z").toEpochMilli(), first.dateMillis)
+        // The stalled one's copy on the other server would be no newer: not asked.
+        assertEquals(2, asked.size)
+        assertTrue(asked[0], "noaacwN20VIIRSchlaDaily" in asked[0])
+        assertTrue(asked[1], "noaacwS3AOLCIchlaDaily" in asked[1])
+        // Next time the live one is asked first, so nothing is downloaded for nothing.
+        client.satellite(SatelliteKind.CHLOROPHYLL, -20.0, 149.0, -19.9, 149.1)
+        assertEquals(3, asked.size)
+        assertTrue(asked[2], "noaacwS3AOLCIchlaDaily" in asked[2])
+    }
+
+    @Test
+    fun `with every satellite stopped the newest picture is kept`() {
+        val client = ConditionsClient(
+            satelliteHttp = { url ->
+                when {
+                    "noaacwS3A" in url -> chlorophyll(url, "2026-11-25")
+                    "noaacwN20" in url -> chlorophyll(url, "2026-11-20")
+                    else -> throw ConditionsClient.ServiceBusyException("503")
+                }
+            },
+            clock = { java.time.Instant.parse("2026-12-20T00:00:00Z").toEpochMilli() }
+        )
+        repeat(2) {
+            val picture = client.satellite(SatelliteKind.CHLOROPHYLL, -20.0, 149.0, -19.9, 149.1)
+            assertEquals(java.time.Instant.parse("2026-11-25T12:00:00Z").toEpochMilli(), picture.dateMillis)
+        }
     }
 
     @Test

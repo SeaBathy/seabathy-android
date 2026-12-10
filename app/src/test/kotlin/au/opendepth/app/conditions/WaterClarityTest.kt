@@ -10,16 +10,15 @@ import org.junit.Test
 class WaterClarityTest {
 
     @Test
-    fun `the clarity comes from NOAA CoastWatch's Kd490, blended over five days`() {
+    fun `the clarity comes from NASA's Aqua, blended over five days`() {
         val urls = ConditionsClient.satelliteUrls(SatelliteKind.WATER_CLARITY, -27.5, 153.2, -27.0, 153.6)
-        assertEquals(2, urls.size)
-        val first = urls.first()
-        assertTrue(first, first.startsWith("https://coastwatch.noaa.gov/erddap/griddap/noaacwNPPVIIRSkd490Daily.csv?kd_490"))
-        assertTrue(urls[1], urls[1].startsWith("https://polarwatch.noaa.gov/erddap/griddap/noaacwNPPVIIRSkd490Daily.csv?kd_490"))
-        // Five days, the surface, north first (as the dataset stores it).
-        assertTrue(first, "%5Blast-4:1:last%5D%5B(0.0)%5D" in first)
-        assertTrue(first, "%5B(-27.000):1:(-27.500)%5D" in first)
-        assertTrue(first, "%5B(153.200):1:(153.600)%5D" in first)
+        // Not from S-NPP, whose last day is in November 2026.
+        assertTrue(urls.none { "NPP" in it })
+        val first = urls.single()
+        assertTrue(first, first.startsWith("https://coastwatch.pfeg.noaa.gov/erddap/griddap/erdMH1kd4901day_R2022NRT.csv?Kd_490"))
+        // Five days, north first (as the dataset stores it, with no altitude), and a cell beyond the area.
+        assertTrue(first, "Kd_490%5Blast-4:1:last%5D%5B(-26.958):1:(-27.542)%5D" in first)
+        assertTrue(first, "%5B(153.158):1:(153.642)%5D" in first)
         // A big area is thinned to keep the download small.
         val wide = ConditionsClient.satelliteUrls(SatelliteKind.WATER_CLARITY, -30.0, 150.0, -20.0, 160.0).first()
         assertTrue(wide, ":3:" in wide)

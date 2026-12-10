@@ -91,10 +91,10 @@ phone or PC only. SeaBathy shows their credit on the map while they're shown.
 | Wind and gusts | Open-Meteo Forecast API (ECMWF, NOAA GFS and other national models) | CC BY 4.0; free for non-commercial use |
 | Backup forecast (wind, waves and swell), shown only when Open-Meteo can't be reached or is at its limit | NOAA GFS and NOAA WaveWatch III, via PacIOOS ERDDAP (University of Hawaii) | U.S. Government models, free and open; credited on the map while shown |
 | Satellite sea temperature | NASA JPL MUR SST v4.1, via NOAA CoastWatch ERDDAP; backups NOAA Coral Reef Watch CoralTemp, then NOAA Geo-polar Blended (GHRSST) | Free and open; credit the source |
-| Satellite chlorophyll | NOAA-20 VIIRS daily, via NOAA CoastWatch; backup Copernicus Sentinel-3A OLCI | Free to use and redistribute. Sentinel data must carry "Contains modified Copernicus Sentinel data" |
+| Satellite chlorophyll, 5 days blended | NOAA-20 VIIRS daily, via NOAA CoastWatch; then Copernicus Sentinel-3A OLCI, then NASA Aqua MODIS: the first with a picture from the last 10 days | Free to use and redistribute. Sentinel data must carry "Contains modified Copernicus Sentinel data" |
 | Sea level anomaly | NOAA CoastWatch blended altimetry (Sentinel-3, CryoSat-2, Jason, SARAL), generated using AVISO+ products | Free to use and redistribute with this credit: "Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products" |
 | Salinity | NOAA CoastWatch SMAP, then SMOS, daily | Free to use and redistribute |
-| Water clarity (shown as a rough visibility, about 1.7 / Kd490 metres: an estimate) | NOAA CoastWatch VIIRS S-NPP Kd490, near-real-time, daily, 4 km (ERDDAP dataset noaacwNPPVIIRSkd490Daily, also listed as nesdisVHNkd490Daily), the last 5 days blended | U.S. Government data, public domain: free to use and redistribute. Credited "NOAA CoastWatch" on the map while shown |
+| Water clarity (shown as a rough visibility, about 1.7 / Kd490 metres: an estimate) | NASA Ocean Biology Processing Group, Aqua MODIS Kd490, near-real-time, daily, 4 km, via NOAA CoastWatch West Coast (ERDDAP dataset erdMH1kd4901day_R2022NRT), the last 5 days blended. Until 1.5.8: NOAA's S-NPP, which ended in November 2026 | [NASA open data](https://science.nasa.gov/earth-science/earth-science-data/data-information-policy/); credit requested. Credited on the map while shown |
 | Temperature at depth | HYCOM Consortium (ESPC-D-V02 ocean model) | Public release; demonstration product with no guarantee of availability |
 | Latest true colour | NASA Global Imagery Browse Services (GIBS), VIIRS | NASA data, no restriction on use; credit requested |
 | Seabed depths | GMRT, Global Multi-Resolution Topography (Ryan et al. 2009, doi:10.1029/2008GC002332); also fills the gaps in the high-detail depths outside Australia | CC BY 4.0; not to be used for navigation |
@@ -122,7 +122,7 @@ Off by default. Shown only after the user ticks that it is not for navigation. B
 types mapped to IALA region A symbols):
 
 - Navigation aids and public moorings: Transport for NSW (CC BY); WA Department of Transport,
-  Navigation Aids DOT-004 and Abrolhos Islands public moorings (CC BY 3.0 AU); Vicmap Hydro
+  Navigation Aids DOT-004 and Abrolhos Islands public moorings (CC BY 4.0); Vicmap Hydro
   navigation points (CC BY 4.0); Queensland lighthouses (State of Queensland, CC BY 4.0); AMSA
   aids to navigation (CC BY 4.0).
 - Mooring areas, anchorages, marinas and some mooring buoys: © OpenStreetMap contributors,
@@ -130,8 +130,7 @@ types mapped to IALA region A symbols):
 
 Pipelines and submarine cables were removed in 1.5.2 until their data licences are confirmed.
 
-Licences: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
-[CC BY 3.0 AU](https://creativecommons.org/licenses/by/3.0/au/). SeaBathy simplified this data as
+Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). SeaBathy simplified this data as
 described above; the data owners don't endorse SeaBathy.
 
 Many marks are missing (most Queensland marks, SA, NT and Tasmania; Victorian marks have no port or starboard type), some are out of date, and some
