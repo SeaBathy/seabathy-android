@@ -1,0 +1,1 @@
+Water clarity and chlorophyll up to date straight after the update: a satellite picture more than 10 days old is fetched again within the hour, not at the next day's round. Not for navigation.

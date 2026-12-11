@@ -40,6 +40,8 @@ class WeatherEngineTest {
         var backupFail: (() -> Throwable)? = { IOException("no backup in this test") }
         /** What a picture's server does, by picture. */
         var satelliteFail: ((SatelliteKind) -> Throwable?)? = null
+        /** How old each picture the fake server gives is. */
+        var pictureAge: (SatelliteKind) -> Long = { 0L }
         var run: Long? = null
         /** The sea models' newest run, when it isn't the newest of all ([run]). */
         var seaRun: Long? = null
@@ -92,7 +94,7 @@ class WeatherEngineTest {
             fail?.let { throw it() }
             satelliteFail?.invoke(kind)?.let { throw it }
             val grid = GeoGrid(doubleArrayOf(south, north), doubleArrayOf(west, east))
-            return SatelliteGrid(kind, grid, now, FloatArray(grid.size) { 20f })
+            return SatelliteGrid(kind, grid, now - pictureAge(kind), FloatArray(grid.size) { 20f })
         }
 
         override fun seaAt(points: List<Pair<Double, Double>>): List<Pair<Double, Double>?> {
@@ -570,6 +572,39 @@ class WeatherEngineTest {
         engine.evaluate(userAsked = true)
         assertEquals(before + 1, net.satellites)
         assertNotNull(engine.spotArea!!.satellites[SatelliteKind.WATER_CLARITY])
+    }
+
+    @Test
+    fun anOldPictureSavedByAnOlderVersionIsFetchedAgainWithinTheHour() {
+        // An older version saved water clarity from a satellite that has since stopped, three weeks ago.
+        net.pictureAge = { kind -> if (kind == SatelliteKind.WATER_CLARITY) 21 * 24 * hour else 0L }
+        engine.setSpot(atSea)
+        kv.keys.filter { it.startsWith(WeatherEngine.KEY_SATELLITES_ROUND) }.forEach { kv.remove(it) }
+        // The update: its sources give a recent picture.
+        net.pictureAge = { 0L }
+        val before = net.satellites
+        advance(30 * 60_000L)
+        engine.setSpot(atSea)
+        assertEquals("not within the hour of the last pictures", before, net.satellites)
+        advance(40 * 60_000L)
+        engine.setSpot(atSea)
+        // Just that picture, not the day's whole set, and no new forecast for it.
+        assertEquals(before + 1, net.satellites)
+        assertEquals(1, net.forecasts)
+        val clarity = engine.spotArea!!.satellites[SatelliteKind.WATER_CLARITY]!!
+        assertTrue(now - clarity.dateMillis < hour)
+    }
+
+    @Test
+    fun aPictureStillOldAfterTheDaysRoundIsNotAskedForEveryHour() {
+        net.pictureAge = { kind -> if (kind == SatelliteKind.WATER_CLARITY) 21 * 24 * hour else 0L }
+        engine.setSpot(atSea)
+        val asked = net.satellites
+        repeat(6) {
+            advance(2 * hour)
+            engine.setSpot(atSea)
+        }
+        assertEquals(asked, net.satellites)
     }
 
     @Test

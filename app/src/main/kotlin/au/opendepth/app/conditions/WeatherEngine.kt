@@ -686,6 +686,9 @@ class WeatherEngine(
             log("satellite pictures ${fresh.keys.joinToString { it.name }} in ${(System.nanoTime() - t0) / 1_000_000} ms")
             kv.put(KEY_SATELLITES_AT + id, clock().toString())
             kv.put(KEY_SATELLITES_RETRY + id, again.joinToString(",").ifEmpty { null })
+            // What's been asked for since the day's round began (a whole set starts a new round).
+            val roundBefore = if (kinds.size == SatelliteKind.entries.size) emptyList() else kv.get(KEY_SATELLITES_ROUND + id)?.split(',').orEmpty()
+            kv.put(KEY_SATELLITES_ROUND + id, (roundBefore + kinds.map { it.name }).filter { it.isNotEmpty() }.distinct().joinToString(","))
             val triedBefore = kv.get(KEY_SATELLITES_TRIED + id)?.split(',').orEmpty()
             kv.put(KEY_SATELLITES_TRIED + id, (triedBefore + kinds.map { it.name } + area.satellites.keys.map { it.name })
                 .filter { it.isNotEmpty() }.distinct().joinToString(","))
@@ -760,7 +763,10 @@ class WeatherEngine(
         events.saved(area, isSpot)
     }
 
-    /** The pictures to fetch: all of them once a day; sooner only missing ones (the main ones, and any whose server failed), tried again after an hour. */
+    /**
+     * The pictures to fetch: all of them once a day; sooner only missing ones (the main ones, and any
+     * whose server failed), tried again after an hour, and any saved one that's old (see [staleSaved]).
+     */
     private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long): List<SatelliteKind> {
         val all = SatelliteKind.entries.toList()
         if (!sameBlock || area.satellites.isEmpty()) return all
@@ -773,10 +779,20 @@ class WeatherEngine(
         // kept count what they hold, and any whose server failed, as tried.
         val tried = kv.get(KEY_SATELLITES_TRIED + area.id)?.split(',')?.toSet()
             ?: (area.satellites.keys.map { it.name } + again).toSet()
+        val round = kv.get(KEY_SATELLITES_ROUND + area.id)?.split(',')?.toSet().orEmpty()
         return all.filter {
-            it !in area.satellites && (it.name !in tried || ((it.required || it.name in again) && age > SATELLITE_RETRY_MS))
+            if (it !in area.satellites) it.name !in tried || ((it.required || it.name in again) && age > SATELLITE_RETRY_MS)
+            else staleSaved(area, it, now) && it.name !in round && age > SATELLITE_RETRY_MS
         }
     }
+
+    /**
+     * [kind]'s saved picture is more than [ConditionsClient.STALE_MS] old: its satellite or source
+     * stopped, or an older version saved it. One not asked for since the day's round began is asked for
+     * once more, without waiting for the next round; one still old after that waits for the next round.
+     */
+    private fun staleSaved(area: ConditionsArea, kind: SatelliteKind, now: Long): Boolean =
+        area.satellites[kind]?.let { now - it.dateMillis > ConditionsClient.STALE_MS } == true
 
     private fun origin(): Pair<Double, Double>? =
         kv.get(KEY_SPOT_FROM)?.split(',')?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
@@ -800,6 +816,8 @@ class WeatherEngine(
         const val KEY_SATELLITES_RETRY = "conditions_sat_retry_"
         /** The satellite kinds asked for at least once for an area, so one new in an update is fetched soon. */
         const val KEY_SATELLITES_TRIED = "conditions_sat_tried_"
+        /** The satellite kinds asked for since an area's last whole set, so an old picture is asked for again only once. */
+        const val KEY_SATELLITES_ROUND = "conditions_sat_round_"
         /** The newest forecast run there was when an area's forecast was downloaded, by area. */
         const val KEY_RUN_AT = "conditions_run_at_"
         const val HOUR_MS = 3_600_000L

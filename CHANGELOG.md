@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 — 2026-12-11
+
+- **Water clarity up to date straight after the update.** 1.5.9 fetched it from NASA's Aqua, but an
+  area that already held the old 19 November picture kept it until the day's round of satellite
+  pictures, up to 20 hours later. Now a saved satellite picture more than 10 days old is fetched again
+  within the hour. If its source still has nothing newer, it waits for the next day's round, not the
+  next hour.
+
 ## 1.5.9 — 2026-12-10
 
 - **Water clarity works again.** The satellite it came from, NOAA's S-NPP, ended in November 2026, and
