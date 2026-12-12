@@ -815,9 +815,10 @@ class WeatherEngine(
         /** The pictures whose server failed at the last try, by area. */
         const val KEY_SATELLITES_RETRY = "conditions_sat_retry_"
         /** The satellite kinds asked for at least once for an area, so one new in an update is fetched soon. */
-        const val KEY_SATELLITES_TRIED = "conditions_sat_tried_"
+        // A new name in 1.6.1: water clarity that found nothing in five days is asked for once more, over ten.
+        const val KEY_SATELLITES_TRIED = "conditions_sat_tried2_"
         /** The satellite kinds asked for since an area's last whole set, so an old picture is asked for again only once. */
-        const val KEY_SATELLITES_ROUND = "conditions_sat_round_"
+        const val KEY_SATELLITES_ROUND = "conditions_sat_round2_"
         /** The newest forecast run there was when an area's forecast was downloaded, by area. */
         const val KEY_RUN_AT = "conditions_run_at_"
         const val HOUR_MS = 3_600_000L

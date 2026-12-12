@@ -1,0 +1,4 @@
+copernicus_zsd_tile.png: one map tile (zoom 6, x 59, y 37, grey scale 0-50 m) of Secchi depth, used only as test data.
+E.U. Copernicus Marine Service Information; https://doi.org/10.48670/moi-00279
+(OCEANCOLOUR_GLO_BGC_L4_NRT_009_102). Redistributed in its original form under the Copernicus Marine licence:
+https://marine.copernicus.eu/user-corner/service-commitments-and-licence

@@ -1,0 +1,1 @@
+Water clarity everywhere again, cloud or not: it now comes from Copernicus Marine's gap-free daily picture (several satellites, cloud gaps filled in), with NASA's Aqua as the backup. Not for navigation.

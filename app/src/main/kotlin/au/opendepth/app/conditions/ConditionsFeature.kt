@@ -839,6 +839,7 @@ class ConditionsFeature(
             else if (f != null && a.windFromBackup) add("NOAA GFS (PacIOOS)")
             if (a.satellites.keys.any { it != SatelliteKind.TEMP_BELOW }) add("NOAA CoastWatch")
             if (SatelliteKind.SEA_TEMP in a.satellites) add("NASA JPL MUR")
+            if (SatelliteKind.WATER_CLARITY in a.satellites) add("Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279")
             if (SatelliteKind.WATER_CLARITY in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
             if (SatelliteKind.SEA_LEVEL in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("contains modified Copernicus Sentinel data")
             if (SatelliteKind.SEA_LEVEL in a.satellites) add("AVISO+")
@@ -1386,7 +1387,7 @@ class ConditionsFeature(
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
                     SatelliteKind.CHLOROPHYLL -> "Satellite map of the 5 days to ${day(satellite.dateMillis)}"
-                    SatelliteKind.WATER_CLARITY -> "Satellite estimate, 5 days to ${day(satellite.dateMillis)}"
+                    SatelliteKind.WATER_CLARITY -> "Satellite estimate, up to ${day(satellite.dateMillis)}"
                     else -> "Satellite map for ${day(satellite.dateMillis)}"
                 }
             else -> ""

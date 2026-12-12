@@ -10,18 +10,41 @@ import org.junit.Test
 class WaterClarityTest {
 
     @Test
-    fun `the clarity comes from NASA's Aqua, blended over five days`() {
+    fun `the clarity comes from NASA's Aqua, blended over ten days, with its 8-day picture as the backup`() {
         val urls = ConditionsClient.satelliteUrls(SatelliteKind.WATER_CLARITY, -27.5, 153.2, -27.0, 153.6)
         // Not from S-NPP, whose last day is in November 2026.
         assertTrue(urls.none { "NPP" in it })
-        val first = urls.single()
+        assertEquals(2, urls.size)
+        val first = urls[0]
         assertTrue(first, first.startsWith("https://coastwatch.pfeg.noaa.gov/erddap/griddap/erdMH1kd4901day_R2022NRT.csv?Kd_490"))
-        // Five days, north first (as the dataset stores it, with no altitude), and a cell beyond the area.
-        assertTrue(first, "Kd_490%5Blast-4:1:last%5D%5B(-26.958):1:(-27.542)%5D" in first)
+        // Ten days, north first (as the dataset stores it, with no altitude), and a cell beyond the area.
+        assertTrue(first, "Kd_490%5Blast-9:1:last%5D%5B(-26.958):1:(-27.542)%5D" in first)
+        assertTrue(urls[1], urls[1].startsWith("https://coastwatch.pfeg.noaa.gov/erddap/griddap/erdMH1kd4908day_R2022NRT.csv?Kd_490%5Blast%5D"))
         assertTrue(first, "%5B(153.158):1:(153.642)%5D" in first)
         // A big area is thinned to keep the download small.
         val wide = ConditionsClient.satelliteUrls(SatelliteKind.WATER_CLARITY, -30.0, 150.0, -20.0, 160.0).first()
         assertTrue(wide, ":3:" in wide)
+    }
+
+    @Test
+    fun `cloud holes in the days are filled from the 8-day picture`() {
+        val now = java.time.Instant.parse("2026-12-12T00:00:00Z").toEpochMilli()
+        val head = "time,latitude,longitude,Kd_490\nUTC,degrees_north,degrees_east,m-1\n"
+        val daily = head + "2026-12-09T12:00:00Z,-27.0,153.2,0.1\n2026-12-09T12:00:00Z,-27.0,153.24,NaN\n" +
+            "2026-12-09T12:00:00Z,-27.04,153.2,NaN\n2026-12-09T12:00:00Z,-27.04,153.24,NaN\n"
+        val eight = head + "2026-12-07T00:00:00Z,-27.0,153.2,0.5\n2026-12-07T00:00:00Z,-27.0,153.24,0.2\n" +
+            "2026-12-07T00:00:00Z,-27.04,153.2,0.3\n2026-12-07T00:00:00Z,-27.04,153.24,NaN\n"
+        val client = ConditionsClient(pause = {}, clock = { now }, satelliteHttp = { url -> if ("8day" in url) eight else daily },
+            satelliteBytes = { throw java.io.IOException("Copernicus down") })
+        val grid = client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        val byPoint = (0 until grid.grid.rows).flatMap { r -> (0 until grid.grid.cols).map { c ->
+            (grid.grid.lats[r] to grid.grid.lngs[c]) to grid.values[grid.grid.index(r, c)] } }.toMap()
+        // The day's own value stays; the holes take the 8-day picture's; a hole in both stays empty.
+        assertEquals(0.1f, byPoint.getValue(-27.0 to 153.2), 1e-6f)
+        assertEquals(0.2f, byPoint.getValue(-27.0 to 153.24), 1e-6f)
+        assertEquals(0.3f, byPoint.getValue(-27.04 to 153.2), 1e-6f)
+        assertTrue(byPoint.getValue(-27.04 to 153.24).isNaN())
+        assertEquals(java.time.Instant.parse("2026-12-09T12:00:00Z").toEpochMilli(), grid.dateMillis)
     }
 
     @Test

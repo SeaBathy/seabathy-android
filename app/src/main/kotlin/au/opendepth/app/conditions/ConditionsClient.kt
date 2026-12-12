@@ -42,7 +42,9 @@ class ConditionsClient(
     /** Counts the forecast service's calls. The app passes the one all its requests share: see [forApp]. */
     private val budget: CallBudget = CallBudget(clock),
     /** Asks a satellite server that was only slow once more, with far more time; none: no second try. */
-    private val patientHttp: ((String) -> String)? = null
+    private val patientHttp: ((String) -> String)? = null,
+    /** Map tiles' bytes (water clarity from Copernicus Marine), giving up as quickly as [satelliteHttp]. */
+    private val satelliteBytes: (String) -> ByteArray = ::httpGetQuickBytes
 ) {
     /** Satellite servers that failed just now (host → until when they're left alone). */
     private val downHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -284,6 +286,33 @@ class ConditionsClient(
         kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double,
         belowDepthM: Int = ConditionsArea.DEFAULT_BELOW_DEPTH_M
     ): SatelliteGrid {
+        if (kind == SatelliteKind.WATER_CLARITY && (downHosts[CopernicusClarity.HOST] ?: 0L) <= clock()) {
+            // Copernicus Marine's gap-free picture first: every bit of sea every day, cloud or not.
+            try {
+                val gapFree = CopernicusClarity.picture(south, west, north, east, clock(), satelliteBytes)
+                if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
+            } catch (e: IOException) {
+                if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is ServiceBusyException) {
+                    downHosts[CopernicusClarity.HOST] = clock() + HOST_DOWN_MS
+                }
+            } catch (e: RuntimeException) {
+                // A picture it couldn't read: NASA's, below.
+            }
+        }
+        val picture = latestSatellite(kind, south, west, north, east, belowDepthM)
+        if (kind != SatelliteKind.WATER_CLARITY || picture.values.none { it.isNaN() }) return picture
+        // Cloud leaves most of the days' pictures with holes, sometimes all but a few cells: those
+        // are filled from NASA's 8-day picture, on the same points.
+        val url = satelliteUrls(kind, south, west, north, east).last()
+        if ((downHosts[hostOf(url)] ?: 0L) > clock()) return picture
+        val backup = runCatching { parseErddapCsv(satelliteHttp(url), kind) }.getOrNull() ?: return picture
+        if (clock() - backup.dateMillis > STALE_MS) return picture
+        return fillGaps(picture, backup)
+    }
+
+    private fun latestSatellite(
+        kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double, belowDepthM: Int
+    ): SatelliteGrid {
         if (kind == SatelliteKind.TEMP_BELOW) {
             return retrying(HYCOM_ATTEMPTS) { parseHycom(httpBytes(hycomUrl(south, west, north, east, belowDepthM)), kind) }
         }
@@ -420,6 +449,13 @@ class ConditionsClient(
         /** Five days of pictures come back as one row per point per day. */
         private const val MAX_BLEND_SIDE = 120
         private const val BLEND_DAYS = 5
+        /**
+         * Water clarity comes from one satellite since November 2026, and cloud leaves most days with
+         * holes: ten days fill about a third more of the sea than five. Fewer points per side keep the
+         * download the size five days were.
+         */
+        const val CLARITY_DAYS = 10
+        private const val CLARITY_SIDE = 85
         private const val RETRY_PAUSE_MS = 2_500L
 
         /**
@@ -475,6 +511,9 @@ class ConditionsClient(
         fun httpGetPatient(url: String): String = get(patientClient, url) { it?.string().orEmpty() }
 
         fun httpGetBytes(url: String): ByteArray = get(client, url) { it?.bytes() ?: ByteArray(0) }
+
+        /** As [httpGetBytes], giving up sooner on a server that doesn't answer. */
+        fun httpGetQuickBytes(url: String): ByteArray = get(quickClient, url) { it?.bytes() ?: ByteArray(0) }
 
         private fun serviceError(url: String, code: Int, body: String): IOException {
             val service = when {
@@ -564,11 +603,13 @@ class ConditionsClient(
                     url(NOAA, "noaacwSMOSsssDaily", "sss", 0.25, altitude = true)
                 )
                 SatelliteKind.TEMP_BELOW -> emptyList()
-                // NASA's Aqua MODIS Kd490, 4 km, blended over days like chlorophyll as clouds leave gaps in
+                // NASA's Aqua MODIS Kd490, 4 km, blended over [CLARITY_DAYS] days as clouds leave gaps in
                 // each. NOAA's S-NPP, used until 1.5.8, ended in November 2026, and no other satellite's
-                // Kd490 was served worldwide and up to date then.
+                // Kd490 was served worldwide and up to date then. NASA's own 8-day picture when the
+                // days have nothing here, or the daily set can't be had.
                 SatelliteKind.WATER_CLARITY -> listOfNotNull(
-                    url(PFEG, "erdMH1kd4901day_R2022NRT", "Kd_490", 1.0 / 24, "last-${BLEND_DAYS - 1}:1:last", northFirst = true, maxSide = MAX_BLEND_SIDE)
+                    url(PFEG, "erdMH1kd4901day_R2022NRT", "Kd_490", 1.0 / 24, "last-${CLARITY_DAYS - 1}:1:last", northFirst = true, maxSide = CLARITY_SIDE),
+                    url(PFEG, "erdMH1kd4908day_R2022NRT", "Kd_490", 1.0 / 24, northFirst = true, maxSide = CLARITY_SIDE)
                 )
             }
         }
@@ -774,6 +815,23 @@ class ConditionsClient(
          * blended, as chlorophyll varies by orders of magnitude on a log scale;
          * the date given is the newest. Sea level comes in metres and is kept in cm.
          */
+        /** [picture] with its empty points taken from [backup] where it has the same point; [picture]'s date. */
+        fun fillGaps(picture: SatelliteGrid, backup: SatelliteGrid): SatelliteGrid {
+            fun key(lat: Double, lng: Double) = Math.round(lat * 10_000) * 10_000_000L + Math.round(lng * 10_000)
+            val spare = HashMap<Long, Float>()
+            for (r in 0 until backup.grid.rows) for (c in 0 until backup.grid.cols) {
+                val v = backup.values[backup.grid.index(r, c)]
+                if (!v.isNaN()) spare[key(backup.grid.lats[r], backup.grid.lngs[c])] = v
+            }
+            val g = picture.grid
+            val values = picture.values.copyOf()
+            for (r in 0 until g.rows) for (c in 0 until g.cols) {
+                val i = g.index(r, c)
+                if (values[i].isNaN()) spare[key(g.lats[r], g.lngs[c])]?.let { values[i] = it }
+            }
+            return SatelliteGrid(picture.kind, g, picture.dateMillis, values)
+        }
+
         fun parseErddapCsv(body: String, kind: SatelliteKind): SatelliteGrid {
             val lines = body.lineSequence().filter { it.isNotBlank() }.toList()
             if (lines.size < 3) throw NoDataException("NOAA sent no ${kind.label.lowercase(Locale.US)} for this area")

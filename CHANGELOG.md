@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1 — 2026-12-12
+
+- **Water clarity everywhere again, cloud or not.** Since NOAA's satellite ended in November it came
+  from NASA's Aqua alone, and cloud left the map empty for a week at a time. It now comes from the
+  E.U. Copernicus Marine Service's gap-free daily picture: several satellites merged, with the cloud
+  gaps filled in, giving the visibility (Secchi depth) for every bit of sea, as before. NASA's Aqua
+  stays as the backup, blended over ten days with its 8-day picture filling the holes. An area that
+  found nothing is asked again straight after the update.
+
 ## 1.6.0 — 2026-12-11
 
 - **Water clarity up to date straight after the update.** 1.5.9 fetched it from NASA's Aqua, but an
