@@ -43,8 +43,11 @@ class ConditionsClient(
     private val budget: CallBudget = CallBudget(clock),
     /** Asks a satellite server that was only slow once more, with far more time; none: no second try. */
     private val patientHttp: ((String) -> String)? = null,
-    /** Map tiles' bytes (water clarity from Copernicus Marine), giving up as quickly as [satelliteHttp]. */
-    private val satelliteBytes: (String) -> ByteArray = ::httpGetQuickBytes
+    /**
+     * Map tiles' bytes (water clarity from Copernicus Marine). Patient: the service draws a tile the
+     * first time anyone asks for it, often taking 15 seconds or more (December 2026).
+     */
+    private val satelliteBytes: (String) -> ByteArray = ::httpGetPatientBytes
 ) {
     /** Satellite servers that failed just now (host → until when they're left alone). */
     private val downHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -289,37 +292,46 @@ class ConditionsClient(
         if (kind == SatelliteKind.WATER_CLARITY && (downHosts[CopernicusClarity.HOST] ?: 0L) <= clock()) {
             // Copernicus Marine's gap-free picture first: every bit of sea every day, cloud or not.
             try {
-                val gapFree = CopernicusClarity.picture(south, west, north, east, clock(), satelliteBytes)
+                val gapFree = CopernicusClarity.picture(south, west, north, east, clock(), pause, satelliteBytes)
                 if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
             } catch (e: IOException) {
-                if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is ServiceBusyException) {
+                if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.UnknownHostException ||
+                    e is ServiceBusyException || e is ServiceLimitException
+                ) {
                     downHosts[CopernicusClarity.HOST] = clock() + HOST_DOWN_MS
                 }
-            } catch (e: RuntimeException) {
+            } catch (e: Exception) {
                 // A picture it couldn't read: NASA's, below.
             }
         }
-        val picture = latestSatellite(kind, south, west, north, east, belowDepthM)
-        if (kind != SatelliteKind.WATER_CLARITY || picture.values.none { it.isNaN() }) return picture
+        val (found, foundAt) = latestSatellite(kind, south, west, north, east, belowDepthM)
+        if (kind != SatelliteKind.WATER_CLARITY) return found
+        // NASA's, so the credits say so.
+        val picture = found.from(SatelliteGrid.NASA)
+        if (picture.values.none { it.isNaN() }) return picture
         // Cloud leaves most of the days' pictures with holes, sometimes all but a few cells: those
         // are filled from NASA's 8-day picture, on the same points.
         val url = satelliteUrls(kind, south, west, north, east).last()
+        // The picture is that 8-day one already: it has nothing more to give.
+        if (foundAt != null && datasetOf(foundAt) == datasetOf(url)) return picture
         if ((downHosts[hostOf(url)] ?: 0L) > clock()) return picture
         val backup = runCatching { parseErddapCsv(satelliteHttp(url), kind) }.getOrNull() ?: return picture
         if (clock() - backup.dateMillis > STALE_MS) return picture
         return fillGaps(picture, backup)
     }
 
+    /** As [satellite], with the address it came from (null for HYCOM's). */
     private fun latestSatellite(
         kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double, belowDepthM: Int
-    ): SatelliteGrid {
+    ): Pair<SatelliteGrid, String?> {
         if (kind == SatelliteKind.TEMP_BELOW) {
-            return retrying(HYCOM_ATTEMPTS) { parseHycom(httpBytes(hycomUrl(south, west, north, east, belowDepthM)), kind) }
+            return Pair(retrying(HYCOM_ATTEMPTS) { parseHycom(httpBytes(hycomUrl(south, west, north, east, belowDepthM)), kind) }, null)
         }
         var failure: Exception? = null
         var noData: NoDataException? = null
         var slow: String? = null
         var newest: SatelliteGrid? = null
+        var newestAt: String? = null
         val stoppedHere = mutableSetOf<String>()
         /** Whether [picture], from [url], is recent; if not it is kept in case nothing is. */
         fun isRecent(picture: SatelliteGrid, url: String): Boolean {
@@ -329,7 +341,10 @@ class ConditionsClient(
             }
             staleDatasets += datasetOf(url)
             stoppedHere += datasetOf(url)
-            if (picture.dateMillis > (newest?.dateMillis ?: Long.MIN_VALUE)) newest = picture
+            if (picture.dateMillis > (newest?.dateMillis ?: Long.MIN_VALUE)) {
+                newest = picture
+                newestAt = url
+            }
             return false
         }
         for (url in satelliteUrls(kind, south, west, north, east).sortedBy { datasetOf(it) in staleDatasets }) {
@@ -342,7 +357,7 @@ class ConditionsClient(
             }
             try {
                 val picture = parseErddapCsv(satelliteHttp(url), kind)
-                if (isRecent(picture, url)) return picture
+                if (isRecent(picture, url)) return Pair(picture, url)
             } catch (e: NoDataException) {
                 // The server works and has nothing here today: another source may.
                 noData = e
@@ -363,14 +378,14 @@ class ConditionsClient(
             try {
                 val picture = parseErddapCsv(patientHttp.invoke(again), kind)
                 downHosts.remove(hostOf(again))
-                if (isRecent(picture, again)) return picture
+                if (isRecent(picture, again)) return Pair(picture, again)
             } catch (e: NoDataException) {
                 noData = e
             } catch (e: IOException) {
                 failure = e
             }
         }
-        newest?.let { return it }
+        newest?.let { return Pair(it, newestAt) }
         throw noData ?: failure ?: IOException("No source for ${kind.label}")
     }
 
@@ -512,14 +527,15 @@ class ConditionsClient(
 
         fun httpGetBytes(url: String): ByteArray = get(client, url) { it?.bytes() ?: ByteArray(0) }
 
-        /** As [httpGetBytes], giving up sooner on a server that doesn't answer. */
-        fun httpGetQuickBytes(url: String): ByteArray = get(quickClient, url) { it?.bytes() ?: ByteArray(0) }
+        /** As [httpGetPatient], for bytes. */
+        fun httpGetPatientBytes(url: String): ByteArray = get(patientClient, url) { it?.bytes() ?: ByteArray(0) }
 
         private fun serviceError(url: String, code: Int, body: String): IOException {
             val service = when {
                 "open-meteo" in url -> "Open-Meteo"
                 "hycom" in url -> "HYCOM"
                 "pacioos" in url -> "The backup forecast service"
+                "copernicus" in url -> "Copernicus Marine"
                 else -> "NOAA"
             }
             val reason = runCatching { JsonParser.parseString(body).asJsonObject.get("reason")?.asString }.getOrNull()
@@ -829,7 +845,7 @@ class ConditionsClient(
                 val i = g.index(r, c)
                 if (values[i].isNaN()) spare[key(g.lats[r], g.lngs[c])]?.let { values[i] = it }
             }
-            return SatelliteGrid(picture.kind, g, picture.dateMillis, values)
+            return SatelliteGrid(picture.kind, g, picture.dateMillis, values, picture.source)
         }
 
         fun parseErddapCsv(body: String, kind: SatelliteKind): SatelliteGrid {

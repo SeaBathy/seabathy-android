@@ -157,6 +157,111 @@ class AppBackupRestoreTest {
         assertTrue(AppBackup.takeRestoreFailed(files))
     }
 
+    @Test
+    fun theTrackBeingRecordedKeepsItsPointsThroughARestore() {
+        // The backup was made earlier in the same recording, and has another track too.
+        val from = Prefs()
+        val fromFiles = temp.newFolder("from")
+        File(fromFiles, "tracks").apply { mkdirs() }.resolve("live.csv").writeText("1,2,3\n")
+        File(fromFiles, "tracks/old.csv").writeText("7,8,9\n")
+        val bytes = backupOf(from, fromFiles)
+
+        val files = temp.newFolder("phone")
+        File(files, "tracks").apply { mkdirs() }.resolve("live.csv").writeText("1,2,3\n4,5,6\n")
+        val prefs = Prefs()
+        AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files, recordingTrackId = "live"))
+        assertTrue(AppBackup.applyPending(prefs, files))
+
+        assertEquals("1,2,3\n4,5,6\n", File(files, "tracks/live.csv").readText())
+        assertTrue(File(files, "tracks/old.csv").exists())
+        assertFalse(File(files, "restore-live-track.csv").exists())
+        assertFalse(File(files, "restore-keep-track").exists())
+    }
+
+    @Test
+    fun withNoRecordingTheBackupsTracksReplaceThePhones() {
+        val from = Prefs()
+        val fromFiles = temp.newFolder("from")
+        File(fromFiles, "tracks").apply { mkdirs() }.resolve("t.csv").writeText("1,2,3\n")
+        val bytes = backupOf(from, fromFiles)
+
+        val files = temp.newFolder("phone")
+        File(files, "tracks").apply { mkdirs() }.resolve("t.csv").writeText("1,2,3\n4,5,6\n")
+        AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files))
+        assertTrue(AppBackup.applyPending(Prefs(), files))
+        assertEquals("1,2,3\n", File(files, "tracks/t.csv").readText())
+    }
+
+    @Test
+    fun aRestoreStoppedPartWayThroughTheSwapStillPutsTheRecordingBack() {
+        val bytes = oldPhone()
+        val files = temp.newFolder("phone")
+        File(files, "tracks").apply { mkdirs() }.resolve("live.csv").writeText("1,2,3\n4,5,6\n")
+        AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files, recordingTrackId = "live"))
+        // As a run killed mid-swap leaves it: the recording set aside, the tracks folder gone.
+        File(files, "tracks/live.csv").copyTo(File(files, "restore-live-track.csv"))
+        File(files, "tracks").deleteRecursively()
+
+        assertTrue(AppBackup.applyPending(Prefs(), files))
+        assertEquals("1,2,3\n4,5,6\n", File(files, "tracks/live.csv").readText())
+        assertTrue(File(files, "tracks/old.csv").exists())
+        assertFalse(File(files, "restore-live-track.csv").exists())
+    }
+
+    @Test
+    fun aRestoreThatFailsLeavesTheRecordingAsItWas() {
+        // A backup whose track can't be read to the end, as in aRestoreThatFailsPartWayChangesNothingAndSaysSo.
+        val fromFiles = temp.newFolder("from")
+        File(fromFiles, "tracks").apply { mkdirs() }.resolve("old.csv").writeBytes(ByteArray(40_000).also { java.util.Random(1).nextBytes(it) })
+        val bytes = backupOf(Prefs(), fromFiles)
+        val files = temp.newFolder("phone")
+        File(files, "tracks").apply { mkdirs() }.resolve("live.csv").writeText("1,2,3\n4,5,6\n")
+        AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files, recordingTrackId = "live"))
+        File(files, "restore-confirmed.zip").writeBytes(bytes.copyOf(bytes.size / 2))
+
+        assertFalse(AppBackup.applyPending(Prefs(), files))
+        assertEquals("1,2,3\n4,5,6\n", File(files, "tracks/live.csv").readText())
+        assertFalse(File(files, "restore-live-track.csv").exists())
+        assertFalse(File(files, "restore-keep-track").exists())
+    }
+
+    @Test
+    fun aFileThatIsntAZipIsTurnedAwayWithoutBeingCopied() {
+        val files = temp.newFolder("phone")
+        var read = 0
+        val video = object : java.io.InputStream() {
+            override fun read(): Int = if (read++ < 10_000_000) 0x41 else -1
+        }
+        assertNull(AppBackup.stage(video, files))
+        assertTrue(read < 100_000)
+        assertFalse(File(files, "restore-candidate.zip.tmp").exists())
+    }
+
+    @Test
+    fun aBackupThatCantBeReadToTheEndLeavesNoPartCopy() {
+        val bytes = oldPhone()
+        val files = temp.newFolder("phone")
+        val dropsOut = object : java.io.InputStream() {
+            var at = 0
+            override fun read(): Int {
+                if (at >= bytes.size / 2) throw java.io.IOException("connection lost")
+                return bytes[at++].toInt() and 0xFF
+            }
+        }
+        try {
+            AppBackup.stage(dropsOut, files)
+            org.junit.Assert.fail("a read that fails should be reported")
+        } catch (e: java.io.IOException) {
+            // Reported to the caller, not taken for "not a backup".
+        }
+        assertFalse(File(files, "restore-candidate.zip.tmp").exists())
+        assertFalse(File(files, "restore-candidate.zip").exists())
+    }
+
     /** In-memory [SharedPreferences]. */
     private class Prefs : SharedPreferences {
         val map = LinkedHashMap<String, Any?>()

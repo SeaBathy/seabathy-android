@@ -3,13 +3,24 @@ package au.opendepth.app
 import android.app.Application
 import android.content.Context
 import au.opendepth.app.backup.AppBackup
+import au.opendepth.app.diagnostics.DiagnosticLog
 
 /** Restores a backup chosen before the restart, before anything reads the settings. */
 class SeaBathyApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // First: a start by the alert check or a restarted track or anchor watch logs too, and so does the restore below.
+        DiagnosticLog.init(this)
         runCatching {
-            AppBackup.applyPending(getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE), filesDir)
-        }
+            if (AppBackup.applyPending(getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE), filesDir)) {
+                DiagnosticLog.log(TAG, "restored the backup chosen before the restart")
+                // The chart opens where the backup was made: its place is read from the restored settings.
+                getSharedPreferences(MainActivity.CAMERA_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+            }
+        }.onFailure { DiagnosticLog.logError(TAG, "restoring the backup FAILED", it) }
+    }
+
+    private companion object {
+        const val TAG = "Backup"
     }
 }

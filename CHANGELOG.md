@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.6.2 — 2026-12-13
+
+A full check of the app, with these fixes:
+
+- **Water clarity shows again.** 1.6.1's Copernicus Marine picture often never arrived: the service
+  can take 15 seconds or more to draw a part of its map the first time anyone asks for it, and the
+  app gave up after 12. It now waits up to 45 seconds, asks for an area's parts a few at a time, and
+  asks again when the service is busy for a moment. If Copernicus still can't be had, NASA's picture
+  is shown, as before.
+- **Safety.** A man overboard still waiting for its first fix keeps the GPS and the screen on, even
+  if the phone is locked meanwhile. The anchor alarm no longer says it is on when SeaBathy has no
+  location permission (it can't sound then), its window follows the alarm's reason as it changes,
+  it shows over the lock screen however it starts, and it tells you if Android stops it. The man
+  overboard instructions show in a message that stays, not a short toast.
+- **Crashes.** Starting a track without location permission could crash the app. A track that
+  Android stops in the background now says so in a notice. The 3D view's "it crashed last time"
+  safety check is no longer wiped each time the app closes.
+- **Your data.** Restoring a backup while a track is recording no longer deletes that track.
+  Backups are written safely even if Android pauses the app halfway.
+- **Right numbers.** Surveys in a map grid (MGA/UTM) now come out the right shape in 3D and in
+  exports. A route that runs beyond the tide station's reach no longer gets
+  its tide added (only taken off at low water), so its least depth never reads too deep. Tides
+  from a short record no longer swing wildly, and the "yesterday" curve isn't shifted. 16-bit
+  colour pictures no longer import nearly invisible.
+- **Smoother.** Depth layers, chart caches, waypoint photos, the licences page and long waypoint
+  lists no longer freeze the screen. The depth readout and shallow-water warning don't wait behind
+  a large survey being read. Marine zones, place names, ramps and nav marks are only read in when
+  you turn them on.
+- **Battery and data.** The map no longer rebuilds on every network change, the camera position no
+  longer rewrites all your waypoints every 10 seconds, the backup GPS turns off again when the main
+  one comes back, tides stop retrying every 5 minutes where they can't work, and water clarity
+  isn't downloaded twice. Offline downloads keep the phone awake while they run, check for space
+  first, don't ask twice for tiles that don't exist, and don't flood the notification.
+- **Smaller download.** The GitHub APK is about 22 MB smaller (its libraries are now compressed).
+- **Android 15 and 16.** Buttons no longer sit under side bars or the camera cut-out, and the
+  keyboard no longer covers the route card's speed box.
+- **Copernicus credit** shows only when the water clarity picture really is Copernicus Marine's.
+
 ## 1.6.1 — 2026-12-12
 
 - **Water clarity everywhere again, cloud or not.** Since NOAA's satellite ended in November it came

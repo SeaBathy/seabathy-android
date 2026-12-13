@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -43,6 +44,14 @@ object AppBackup {
     private const val UNPACK_DIR = "restore-unpack"
     /** Left when a confirmed restore couldn't be applied, for the app to say so (see [takeRestoreFailed]). */
     private const val FAILED_FLAG = "restore-failed"
+    /** Names the track being recorded when a restore was confirmed (see [commitStaged]): its points are kept. */
+    private const val KEEP_TRACK = "restore-keep-track"
+    /** That track's points, set aside while the backup's tracks are swapped in, then put back. */
+    private const val LIVE_TRACK = "restore-live-track.csv"
+    /** The folder in [DIRS] that holds tracks, as TrackStore keeps them ("<id>.csv"). */
+    private const val TRACKS_DIR = "tracks"
+    /** How every zip starts (a local file header): a file that doesn't is never a backup. */
+    private val ZIP_START = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
     /**
      * Settings that point at this phone's own files and folders, or are only a cache, and the
@@ -102,12 +111,32 @@ object AppBackup {
 
     /**
      * Checks [input] is a SeaBathy backup and keeps a copy for the user to confirm; null when it
-     * isn't one. Nothing is restored until [commitStaged]; [discardStaged] drops it.
+     * isn't one. Nothing is restored until [commitStaged]; [discardStaged] drops it. Throws when
+     * the file can't be read or copied (a cloud drive dropping out, the phone full), leaving no
+     * part copy behind.
      */
     fun stage(input: InputStream, filesDir: File): Summary? {
+        // Anything that isn't a zip (a video picked by mistake) is turned away from its first
+        // bytes, before it is copied in.
+        val stream = BufferedInputStream(input)
+        stream.mark(ZIP_START.size)
+        val start = ByteArray(ZIP_START.size)
+        var read = 0
+        while (read < start.size) {
+            val n = stream.read(start, read, start.size - read)
+            if (n < 0) break
+            read += n
+        }
+        if (read < start.size || !start.contentEquals(ZIP_START)) return null
+        stream.reset()
         val candidate = File(filesDir, CANDIDATE)
         val temp = File(filesDir, "$CANDIDATE.tmp")
-        temp.outputStream().use { input.copyTo(it) }
+        try {
+            temp.outputStream().use { stream.copyTo(it) }
+        } catch (e: Exception) {
+            temp.delete()
+            throw e
+        }
         val summary = runCatching { summarise(temp) }.getOrNull()
         if (summary == null) {
             temp.delete()
@@ -121,10 +150,20 @@ object AppBackup {
         return summary
     }
 
-    /** The user confirmed the restore: the checked backup is applied at the next start. False if there is none. */
-    fun commitStaged(filesDir: File): Boolean {
+    /**
+     * The user confirmed the restore: the checked backup is applied at the next start. False if there is none.
+     * [recordingTrackId] names the track being recorded, if one is: its points are kept through the restore,
+     * like the anchor, rather than replaced by the backup's tracks.
+     */
+    fun commitStaged(filesDir: File, recordingTrackId: String? = null): Boolean {
         val candidate = File(filesDir, CANDIDATE)
         if (!candidate.exists()) return false
+        val keep = File(filesDir, KEEP_TRACK)
+        keep.delete()
+        // Points set aside by an earlier restore are out of date by now: only this restore's are put back.
+        File(filesDir, LIVE_TRACK).delete()
+        // Not restored at all if the recording can't be noted: its points would go.
+        if (recordingTrackId != null && runCatching { keep.writeText(recordingTrackId) }.isFailure) return false
         val pending = File(filesDir, PENDING)
         pending.delete()
         return candidate.renameTo(pending)
@@ -176,7 +215,8 @@ object AppBackup {
      * A phone backup replaces the settings, tracks and photos; a Desktop one adds its waypoints
      * and routes. Returns true if one was applied. A backup that was checked but never confirmed
      * (the restore was cancelled) is deleted, never applied. If the restore fails, the phone's
-     * data is left as it was and [takeRestoreFailed] reports it.
+     * data is left as it was and [takeRestoreFailed] reports it. The track being recorded when
+     * the restore was confirmed keeps its points (see [commitStaged]).
      */
     fun applyPending(prefs: SharedPreferences, filesDir: File): Boolean {
         discardStaged(filesDir)
@@ -185,7 +225,19 @@ object AppBackup {
         val unpack = File(filesDir, UNPACK_DIR)
         unpack.deleteRecursively()
         val pending = File(filesDir, PENDING)
-        if (!pending.exists()) return false
+        val liveId = keptTrackId(filesDir)
+        val aside = File(filesDir, LIVE_TRACK)
+        if (!pending.exists()) {
+            // Only left if putting the points back failed last time: they go back where none are.
+            if (liveId != null && aside.exists()) putBackLiveTrack(filesDir, liveId, overwrite = false)
+            aside.delete()
+            File(filesDir, "$LIVE_TRACK.tmp").delete()
+            File(filesDir, KEEP_TRACK).delete()
+            return false
+        }
+        // The points set aside are the ones to keep, over anything in the tracks folder, once the
+        // swap starts, or from the outset when a restore stopped part way set them aside.
+        var asideIsNewest = aside.exists()
         try {
             val manifest = readManifest(pending) ?: error("no manifest")
             if (manifest.get("app")?.asString == "desktop") {
@@ -209,6 +261,17 @@ object AppBackup {
                     target.outputStream().use { zip.copyTo(it) }
                 }
             }
+            // The track being recorded is set aside as it is now, to go back over the backup's
+            // tracks. Already aside, a restore stopped part way did it, and that copy is the one
+            // to keep. Copied then renamed, so a copy cut short is never taken for it.
+            if (liveId != null && !aside.exists()) {
+                val live = File(File(filesDir, TRACKS_DIR), "$liveId.csv")
+                if (live.exists()) {
+                    val part = File(filesDir, "$LIVE_TRACK.tmp")
+                    live.copyTo(part, overwrite = true)
+                    if (!part.renameTo(aside)) error("couldn't set the recording aside")
+                }
+            }
             val keep = prefs.all.filterKeys { it in SKIP }
             val edit = prefs.edit().clear()
             for ((key, value) in keep) putAny(edit, key, value)
@@ -227,6 +290,7 @@ object AppBackup {
             }
             edit.commit()
             // Then the folders swapped in. Killed part way, the restore runs again at the next start.
+            asideIsNewest = true
             for (dir in DIRS) {
                 val current = File(filesDir, dir)
                 current.deleteRecursively()
@@ -238,9 +302,38 @@ object AppBackup {
             runCatching { File(filesDir, FAILED_FLAG).writeText("1") }
             return false
         } finally {
+            // The track being recorded goes back as it was, over any older copy the backup had,
+            // also when the restore failed part way through the swap. Failed before the swap, its
+            // points are still where they were, and only go back where there are none.
+            val putBack = liveId == null || !aside.exists() || putBackLiveTrack(filesDir, liveId, overwrite = asideIsNewest)
             pending.delete()
             unpack.deleteRecursively()
+            File(filesDir, "$LIVE_TRACK.tmp").delete()
+            if (putBack) {
+                aside.delete()
+                File(filesDir, KEEP_TRACK).delete()
+            }
         }
+    }
+
+    /** The id of the track being recorded when the restore was confirmed, if one was. */
+    private fun keptTrackId(filesDir: File): String? =
+        runCatching { File(filesDir, KEEP_TRACK).takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
+            // A plain file name only, so it can't point anywhere else.
+            ?.takeIf { it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..") }
+
+    /**
+     * Moves the set-aside points of track [id] back into the tracks folder; with [overwrite] false
+     * only when the track has none there. True once they are back (or weren't wanted).
+     */
+    private fun putBackLiveTrack(filesDir: File, id: String, overwrite: Boolean): Boolean {
+        val aside = File(filesDir, LIVE_TRACK)
+        val target = File(File(filesDir, TRACKS_DIR).apply { mkdirs() }, "$id.csv")
+        if (target.exists()) {
+            if (!overwrite) return true
+            target.delete()
+        }
+        return aside.renameTo(target) || runCatching { aside.copyTo(target, overwrite = true) }.isSuccess
     }
 
     private fun readManifest(file: File): JsonObject? {

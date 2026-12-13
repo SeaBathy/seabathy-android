@@ -29,10 +29,14 @@ class NavMarksController(private val mapHolder: MapHolder) {
     var visible: Boolean = false
         private set
 
+    /** The marks' files are only read into the map once they are first shown (they are about 2 MB). */
+    private var dataGiven = false
+
     fun addTo(style: Style) {
         NavMarkIcons.KEYS.forEach { key -> style.addImage(key, NavMarkIcons.draw(key)) }
-        style.addSource(GeoJsonSource(LINES_SOURCE, URI("asset://navmarks/navlines.geojson")))
-        style.addSource(GeoJsonSource(MARKS_SOURCE, URI("asset://navmarks/navmarks.geojson")))
+        style.addSource(GeoJsonSource(LINES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        style.addSource(GeoJsonSource(MARKS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        dataGiven = false
         val shown = if (visible) Property.VISIBLE else Property.NONE
         val areaKinds = Expression.literal(arrayOf("area_anchorage", "area_mooring", "area_marina", "area_channel"))
         val areaColour = Expression.match(
@@ -67,11 +71,23 @@ class NavMarksController(private val mapHolder: MapHolder) {
                 PropertyFactory.visibility(shown)
             )
         )
+        if (visible) giveData(style)
+    }
+
+    private fun giveData(style: Style) {
+        if (dataGiven) return
+        val lines = style.getSourceAs<GeoJsonSource>(LINES_SOURCE) ?: return
+        val marks = style.getSourceAs<GeoJsonSource>(MARKS_SOURCE) ?: return
+        runCatching {
+            lines.setUri(URI("asset://navmarks/navlines.geojson"))
+            marks.setUri(URI("asset://navmarks/navmarks.geojson"))
+        }.onSuccess { dataGiven = true }
     }
 
     fun setVisible(value: Boolean) {
         visible = value
         val style = mapHolder.style ?: return
+        if (value) giveData(style)
         val shown = if (value) Property.VISIBLE else Property.NONE
         runCatching { LAYERS.forEach { style.getLayer(it)?.setProperties(PropertyFactory.visibility(shown)) } }
     }

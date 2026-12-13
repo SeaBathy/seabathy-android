@@ -168,7 +168,12 @@ Java_au_opendepth_app_gdal_FdFileSystem_nativeInstall(JNIEnv *env, jclass cls) {
     cb->eof = cb_eof;
     cb->close = cb_close;
     cb->nBufferSize = 64 * 1024;           /* GDAL read-ahead: fewer small preads */
-    cb->nCacheSize = 16 * 1024 * 1024;
+    /* Kept per open handle, and a survey has up to five (GdalTileSource's
+     * main handle, tile readers and depth point reader): small, since GDAL's
+     * block cache and the kernel's page cache already hold what was read.
+     * 16 MB each cost up to 80 MB a survey. Not 0, which GDAL takes as its
+     * 25 MB default. */
+    cb->nCacheSize = 1024 * 1024;
     int rc = install(PREFIX, cb);          /* GDAL copies the struct */
     if (release) release(cb);
     installed = (rc == 0);

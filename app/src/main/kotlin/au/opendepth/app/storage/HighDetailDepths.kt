@@ -97,8 +97,12 @@ object HighDetailDepths {
 
     private fun bbox(area: SeabedDownload.Area) = doubleArrayOf(area.west, area.south, area.east, area.north)
 
-    /** Some of [area] is where High detail works: Australian waters or an overseas source's. */
-    fun covers(area: SeabedDownload.Area): Boolean = World.touches(bbox(area))
+    /**
+     * Some of [area] is where High detail works: Australian waters or an overseas source's. Never
+     * where the depths built couldn't be opened ([GeoTiffImporter.canUseGdal]): the app running
+     * as 32-bit goes straight to Standard.
+     */
+    fun covers(area: SeabedDownload.Area): Boolean = GeoTiffImporter.canUseGdal && World.touches(bbox(area))
 
     /** [area]'s middle is in Australian waters: the IMAS composite with surveys on top. */
     fun australian(area: SeabedDownload.Area): Boolean = World.inAustralia(bbox(area))
@@ -127,6 +131,7 @@ object HighDetailDepths {
      * built. Reads only the source headers and lists (a second or two online), never the depths.
      */
     fun estimate(context: Context, area: SeabedDownload.Area): Estimate {
+        if (!GeoTiffImporter.canUseGdal) return Estimate("High detail can't be shown on this phone: it runs SeaBathy as a 32-bit app", false)
         if (!australian(area)) {
             val a = World.assess(bbox(area), limitMb(context) * 1048576.0, context.filesDir.usableSpace, context.cacheDir, World.HTTP, null)
             return Estimate(a.line, a.ok)

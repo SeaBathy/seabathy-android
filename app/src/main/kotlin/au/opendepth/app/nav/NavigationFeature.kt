@@ -458,7 +458,7 @@ class NavigationFeature(
                 variation = ::variation,
                 departureMillis = departure,
                 legDepths = if (anySurvey) depths else null,
-                tideM = tides.tideNear(points.first().lat, points.first().lng),
+                tideM = tideOverRoute(tides.tideNow(), points, tides::coversPoint),
                 tideWindow = tideWindow(plan, depths, speed, departure)
             )
         }
@@ -526,9 +526,12 @@ class NavigationFeature(
                 return@launch
             }
             var added = 0
+            // Names checked against a set, not by reading the whole list for every name tried:
+            // thousands of marks with the same name (or none) froze the app.
+            val names = WaypointNames(waypointStore.all.map { it.name })
             result.waypoints.forEach { w ->
-                val base = w.name?.takeIf { it.isNotBlank() } ?: waypointStore.nextDefaultName()
-                val name = uniqueWaypointName(base)
+                val base = w.name?.takeIf { it.isNotBlank() } ?: names.nextDefaultName()
+                val name = names.unique(base)
                 waypointStore.add(name = name, lat = w.lat, lng = w.lng, color = Waypoint.DEFAULT_COLOR, description = w.description)
                 added++
             }
@@ -551,11 +554,6 @@ class NavigationFeature(
                 fitRoute(savedRoutes.first().points)
             }
         }
-    }
-
-    private fun uniqueWaypointName(base: String): String {
-        if (!waypointStore.isNameTaken(base)) return base
-        return generateSequence(2) { it + 1 }.map { "$base ($it)" }.first { !waypointStore.isNameTaken(it) }
     }
 
     // Helpers ------------------------------------------------------------------------
@@ -618,7 +616,7 @@ class NavigationFeature(
                 if (c.shallowestMetres > 0) {
                     "⚠ Route crosses drying ground (+${format.depth(c.shallowestMetres)})"
                 } else {
-                    val tide = tides.tideNear(points.first().lat, points.first().lng)
+                    val tide = tideOverRoute(tides.tideNow(), points, tides::coversPoint)
                     val water = -c.shallowestMetres + (tide ?: 0.0)
                     val covered = if (c.coveredFraction < 0.98) " (${(c.coveredFraction * 100).toInt()}% surveyed)" else ""
                     val warn = if (water < settings.minimumDepthM) "  ⚠ under your ${format.depth(settings.minimumDepthM)}" else ""
@@ -651,4 +649,19 @@ class NavigationFeature(
         /** Dark red at about 45% opacity: dims and reddens without hiding the chart. */
         const val NIGHT_FILTER_COLOUR = 0x73400000
     }
+}
+
+/**
+ * The tide to add to depths along a route of [points]: the tide now ([tideNow]), but only when
+ * every point is within the tide spot's reach ([covers], as TideFeature.tideNear checks one
+ * place); the legs between them are then within it too. Only the first point used to be
+ * checked, so a shoal far up the route, beyond the reach, got the start's tide added, which
+ * could hide the under-your-minimum-depth warning. Past the reach the tide never adds water,
+ * but a tide below the depths' datum (a low on mean-sea-level depths) is still taken off, so
+ * the least depth errs shallow, never deep. Pure, unit-tested.
+ */
+internal fun tideOverRoute(tideNow: Double?, points: List<RoutePoint>, covers: (lat: Double, lng: Double) -> Boolean): Double? {
+    if (tideNow == null || points.isEmpty()) return null
+    if (points.all { covers(it.lat, it.lng) }) return tideNow
+    return tideNow.takeIf { it < 0.0 }
 }

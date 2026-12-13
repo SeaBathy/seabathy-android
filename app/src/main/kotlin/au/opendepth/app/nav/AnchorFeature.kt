@@ -1,6 +1,8 @@
 package au.opendepth.app.nav
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.location.Location
@@ -12,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import au.opendepth.app.R
 import au.opendepth.app.map.GeoJson
 import au.opendepth.app.map.MapHolder
@@ -60,9 +63,23 @@ class AnchorFeature(
     private var waiting: android.app.Dialog? = null
     /** Notifications are asked for once location is allowed (Android drops a second request while the first shows). */
     private var askNotificationsOnFix = false
+    /**
+     * Set before precise location was allowed. The watch can't run without it, so the alarm
+     * couldn't sound: it is turned on only once location is allowed (see [armPendingAnchor]).
+     */
+    private var pendingAnchor: Anchor? = null
     private var alert: android.app.Dialog? = null
+    /** The alarm [alert] was built for: its title, message and Silence are about that one. */
+    private var alertFor: AnchorAlarm? = null
     private var panel: android.app.Dialog? = null
     private val listener = AnchorMonitor.Listener { refresh() }
+    /**
+     * Registered from [bind] to [release], not just while resumed: an alarm that starts with the
+     * screen off must still let the chart open over the lock screen.
+     */
+    private val lockScreenListener = AnchorMonitor.Listener { showOverLockScreen(monitor.alarm != null && !monitor.silenced) }
+    /** What the window was last set to (null: not yet), so it isn't set again on every tick. */
+    private var overLockScreen: Boolean? = null
 
     val isWatching: Boolean get() = monitor.isWatching(activity)
 
@@ -94,12 +111,14 @@ class AnchorFeature(
         })
         // Still anchored from last time: GPS on for the chart (the watch has its own).
         if (isWatching) callbacks.startGps()
+        monitor.addListener(lockScreenListener)
         refresh()
     }
 
     fun onResume() {
         monitor.addListener(listener)
         monitor.ensureService(activity)
+        armPendingAnchor()
         refresh()
     }
 
@@ -107,7 +126,9 @@ class AnchorFeature(
 
     fun release() {
         onPause()
+        monitor.removeListener(lockScreenListener)
         dismissAlert()
+        pendingAnchor = null
         pendingDropRadiusM = null
         val dialog = waiting
         waiting = null
@@ -125,6 +146,8 @@ class AnchorFeature(
                 setAnchor(Anchor(location.latitude, location.longitude, radius, System.currentTimeMillis()))
             }
         }
+        // Normally done in onResume once the location request is answered; this catches it otherwise.
+        if (pendingAnchor != null && hasLocationPermission()) armPendingAnchor()
         // Location may only now be allowed (anchored at the centre dot before GPS was on).
         if (askNotificationsOnFix && isWatching) {
             askNotificationsOnFix = false
@@ -142,6 +165,8 @@ class AnchorFeature(
         callbacks.startGps()
         val f = format()
         val previous = waiting
+        // The boat, not an earlier centre dot still waiting for location.
+        pendingAnchor = null
         pendingDropRadiusM = radiusM
         val dialog = panels.confirm(
             "Waiting for GPS",
@@ -185,7 +210,10 @@ class AnchorFeature(
             ))
         } else {
             val s = monitor.status
+            val located = hasLocationPermission()
             val line = when {
+                // Set, but nothing can watch it (precise location taken away since, say).
+                !located -> "NOT running: SeaBathy needs precise location to watch the anchor"
                 monitor.alarm == AnchorAlarm.NO_GPS -> "No GPS for over a minute"
                 monitor.alarm == AnchorAlarm.GPS_ROUGH -> "GPS too rough for over a minute"
                 s == null -> "Waiting for GPS…"
@@ -196,7 +224,7 @@ class AnchorFeature(
                 text = line
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(if (monitor.alarm != null) DRAG_RED else palette.primaryText)
+                setTextColor(if (monitor.alarm != null || !located) DRAG_RED else palette.primaryText)
                 setPadding(activity.dp(2), 0, 0, activity.dp(2))
             })
             body.addView(panels.caption("Anchored at ${SimpleDateFormat("HH:mm", Locale.US).format(Date(w.anchor.setMillis))}", topPaddingDp = 0))
@@ -248,12 +276,19 @@ class AnchorFeature(
 
     private fun setAnchor(anchor: Anchor?, keepStats: Boolean = false) {
         val wasWatching = isWatching
+        pendingAnchor = null
         if (anchor != null) {
             callbacks.startGps()
             // Without location allowed, startGps() has just asked for it, and Android cancels a
             // second permission request while that one shows: ask for notifications at the first fix.
-            val located = androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val located = hasLocationPermission()
+            if (!located && !wasWatching) {
+                // The watch needs precise location, so without it the alarm couldn't sound: it
+                // isn't turned on (or said to be) until the request is answered (onResume).
+                pendingAnchor = anchor
+                callbacks.toast("Allow precise location to turn the anchor alarm on")
+                return
+            }
             askNotificationsOnFix = !located
             if (located) callbacks.requestNotifications()
         }
@@ -266,6 +301,21 @@ class AnchorFeature(
         refreshMap()
         refresh()
     }
+
+    /**
+     * An anchor set before precise location was allowed. By onResume the location request has
+     * been answered: allowed, the alarm goes on now; refused (or only approximate), it is
+     * dropped and that is said plainly, so it never looks on when it can't sound.
+     */
+    private fun armPendingAnchor() {
+        val anchor = pendingAnchor ?: return
+        pendingAnchor = null
+        if (hasLocationPermission()) setAnchor(anchor.copy(setMillis = System.currentTimeMillis()))
+        else callbacks.toast("Anchor alarm NOT on: it needs precise location. Allow it, then set the anchor again.")
+    }
+
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /**
      * Android 14 and later let an app open over the lock screen only when the person allows
@@ -332,31 +382,49 @@ class AnchorFeature(
         val alarm = monitor.alarm
         val ringing = alarm != null && !monitor.silenced
         if (ringing) showAlert(alarm!!) else dismissAlert()
-        // While it rings, the chart shows over the lock screen so Silence is one tap away.
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-            activity.setShowWhenLocked(ringing)
-            activity.setTurnScreenOn(ringing)
-        }
+        showOverLockScreen(ringing)
         if (w == null || callbacks.isNavigating()) {
             chip.visibility = View.GONE
             return
         }
         val s = monitor.status
         val f = format()
+        // Set, but nothing can watch it: the watch needs precise location (taken away since, say).
+        val notRunning = !hasLocationPermission()
         chipText.text = when {
+            notRunning -> "Anchor alarm NOT running: allow location"
             alarm == AnchorAlarm.NO_GPS -> "Anchor · no GPS"
             alarm == AnchorAlarm.GPS_ROUGH -> "Anchor · GPS too rough"
             s == null -> "Anchor · waiting for GPS"
             s.gpsPoor -> "Anchor · GPS rough"
             else -> "Anchor ${f.offset(s.distanceM)} / ${f.offset(w.anchor.radiusM)}"
         }
-        val red = alarm != null
+        val red = alarm != null || notRunning
         chip.background = activity.roundedBackground(if (red) DRAG_RED else 0xE6111827.toInt(), if (red) DRAG_RED else palette.border, 16)
         chip.visibility = View.VISIBLE
     }
 
+    /**
+     * While it rings, the chart shows over the lock screen so Silence is one tap away. Also run
+     * with the activity stopped ([lockScreenListener]), so the alarm's full-screen notification
+     * can bring the chart up over the lock screen.
+     */
+    private fun showOverLockScreen(ringing: Boolean) {
+        if (overLockScreen == ringing || activity.isDestroyed) return
+        overLockScreen = ringing
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(ringing)
+            activity.setTurnScreenOn(ringing)
+        }
+    }
+
     private fun showAlert(alarm: AnchorAlarm) {
-        if (alert?.isShowing == true) return
+        if (alert?.isShowing == true) {
+            if (alertFor == alarm) return
+            // The reason changed (GPS lost, then the boat dragging, say): the alert on screen
+            // would say the old one, and its Silence would hush the new one.
+            dismissAlert()
+        }
         val f = format()
         val (title, message) = when (alarm) {
             AnchorAlarm.DRAGGING -> "Anchor dragging" to monitor.draggingText(activity, f)
@@ -365,12 +433,19 @@ class AnchorFeature(
             AnchorAlarm.GPS_ROUGH -> "GPS too rough" to
                 "GPS has been too rough for over a minute for SeaBathy to watch the anchor. Move the phone where it can see more sky."
         }
-        alert = panels.confirm(title, message, confirmLabel = "Silence") { monitor.silence() }
+        alertFor = alarm
+        // Only this alarm: if another took its place before the alert was redrawn, it keeps
+        // ringing, and refresh() puts up the alert for it straight away.
+        alert = panels.confirm(title, message, confirmLabel = "Silence") {
+            monitor.silence(alarm)
+            refresh()
+        }
     }
 
     private fun dismissAlert() {
         alert?.takeIf { it.isShowing }?.dismiss()
         alert = null
+        alertFor = null
     }
 
     /** Navigation started or stopped: the chip gives way to the navigation display. */

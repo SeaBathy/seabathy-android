@@ -339,13 +339,9 @@ object GeoTiffReader {
                     } else {
                         val green = reader.sample(sourceCol, sourceRow, 1) ?: first
                         val blue = reader.sample(sourceCol, sourceRow, 2) ?: first
-                        val alpha = if (bands >= 4) {
-                            reader.sample(sourceCol, sourceRow, 3) ?: OPAQUE_SAMPLE
-                        } else {
-                            OPAQUE_SAMPLE
-                        }
+                        val alpha = if (bands >= 4) reader.sample(sourceCol, sourceRow, 3) else null
                         Color.argb(
-                            toByteRange(alpha * scale),
+                            alphaByte(alpha, scale),
                             toByteRange(first * scale),
                             toByteRange(green * scale),
                             toByteRange(blue * scale)
@@ -372,6 +368,15 @@ object GeoTiffReader {
 
     private fun toByteRange(value: Double): Int =
         if (value.isNaN()) 0 else value.roundToInt().coerceIn(0, 255)
+
+    /**
+     * A picture pixel's opacity, 0-255: its alpha [sample] scaled like the
+     * colours ([scale]), or fully opaque when the picture has no alpha band
+     * (null). The opaque default is already a byte, so it isn't scaled: that
+     * made 16-bit pictures without alpha all but invisible.
+     */
+    internal fun alphaByte(sample: Double?, scale: Double): Int =
+        if (sample == null) OPAQUE_ALPHA else toByteRange(sample * scale)
 
     private fun colorFromColorMap(colorMap: List<Int>, index: Int): Int {
         val entries = colorMap.size / 3
@@ -749,7 +754,7 @@ object GeoTiffReader {
     private const val UNDEFINED_CODE = 32767
     private const val PHOTOMETRIC_PALETTE = 3
     private const val MAX_IMAGE_BANDS = 4
-    private const val OPAQUE_SAMPLE = 255.0
+    private const val OPAQUE_ALPHA = 255
     private const val COLOR_MAP_SCALE = 255.0 / 65535.0
     private const val SENTINEL_MAGNITUDE = 1.0e30
     private const val NO_DATA_TOLERANCE = 1.0e-6

@@ -2,12 +2,14 @@ package au.opendepth.app.storage
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.geotiff.GeoTiffReader
 import au.opendepth.app.map.LayerUse
 import au.opendepth.app.map.OverlayLayerController
 import au.opendepth.app.model.GeoBounds
+import au.opendepth.app.model.LayerKind
 import au.opendepth.app.model.OverlayLayer
 import au.opendepth.app.ui.ImportProgressDialog
 import au.opendepth.app.util.UserFacingErrors
@@ -83,8 +85,17 @@ class LayerImportCoordinator(
             // finally: a cancelled import (Activity destroyed) must still take its dialog down.
             val result = try {
                 runCatchingCancellable {
-                    openOnIoClosingOnCancel({ importer.import(uri) }) { imported ->
-                        (imported as? GeoTiffImporter.ImportedGeoTiff.OnDemand)?.tileSource?.close()
+                    // A survey copied into the app before (Android gave no path to read it in place)
+                    // has the copy as its source, not the URI: found by the note beside the copy.
+                    // Unchanged since, it is shown again rather than copied and added a second time.
+                    val earlier = withContext(Dispatchers.IO) { importer.earlierCopiesOf(uri) }
+                    val existing = earlier.filter { it.unchanged }.firstNotNullOfOrNull { overlays.layerWithSource(it.file.absolutePath) }
+                    if (existing != null) {
+                        Triple(existing, null, emptyList<String>())
+                    } else {
+                        Triple(null, openOnIoClosingOnCancel({ importer.import(uri) }) { imported ->
+                            (imported as? GeoTiffImporter.ImportedGeoTiff.OnDemand)?.tileSource?.close()
+                        }, earlier.map { it.file.absolutePath })
                     }
                 }
             } finally {
@@ -92,15 +103,28 @@ class LayerImportCoordinator(
             }
             snapshot("import finished GeoTIFF")
 
-            result.onSuccess { imported ->
-                DiagnosticLog.log(
-                    TAG,
-                    "importGeoTiff SUCCESS: file=${imported.displayName} " +
-                        "elapsedMs=${System.currentTimeMillis() - importStart}"
-                )
-                val id = overlays.addGeoTiff(imported)
-                overlays.boundsOf(id)?.let(onShowArea)
-                onResult(describe(imported))
+            result.onSuccess { (existing, imported, earlierCopies) ->
+                if (existing != null) {
+                    releaseGrantIfUnused(uri)
+                    showAgain(existing)
+                } else if (imported != null) {
+                    DiagnosticLog.log(
+                        TAG,
+                        "importGeoTiff SUCCESS: file=${imported.displayName} " +
+                            "elapsedMs=${System.currentTimeMillis() - importStart}"
+                    )
+                    val id = overlays.addGeoTiff(imported)
+                    val source = imported.sourceUri
+                    // The same document copied in before and changed since (exported again): the new
+                    // copy replaces the old layer, so picking it again never stacks a second one.
+                    (overlays.stackTopFirst + overlays.unavailableLayers)
+                        .filter { it.kind == LayerKind.GEOTIFF && it.source in earlierCopies && it.source != source }
+                        .forEach { overlays.remove(it.id) }
+                    // Read from a copy now, the layer doesn't need the picked document's grant.
+                    if (source != uri.toString()) releaseGrantIfUnused(uri)
+                    overlays.boundsOf(id)?.let(onShowArea)
+                    onResult(describe(imported))
+                }
             }.onFailure { error ->
                 Log.e(TAG, "GeoTIFF import failed", error)
                 DiagnosticLog.logError(
@@ -108,9 +132,20 @@ class LayerImportCoordinator(
                     "importGeoTiff FAILED: elapsedMs=${System.currentTimeMillis() - importStart}",
                     error
                 )
+                releaseGrantIfUnused(uri)
                 onError(error.readableMessage("Could not import this TIFF file"))
             }
         }
+    }
+
+    /**
+     * Gives back the lasting read grant taken when [uri] was picked, unless a layer still reads
+     * it: Android allows an app only so many, and a copied or failed import never uses it.
+     */
+    private fun releaseGrantIfUnused(uri: Uri) {
+        val key = uri.toString()
+        if ((overlays.stackTopFirst + overlays.unavailableLayers).any { it.source == key }) return
+        runCatching { contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     /**
@@ -118,6 +153,13 @@ class LayerImportCoordinator(
      * take a few minutes for a big area; the dialog shows progress and can cancel.
      */
     fun downloadHighDetail(area: SeabedDownload.Area) {
+        // The depths built open only through GDAL: where it can't run, the worldwide depths
+        // straight away, rather than a long download that could never be shown.
+        if (!GeoTiffImporter.canUseGdal) {
+            DiagnosticLog.log(TAG, "high-detail build skipped: GDAL can't run in a 32-bit app")
+            downloadSeabed(area, "High detail can't be shown on this phone (it runs SeaBathy as a 32-bit app), so these are the worldwide depths.")
+            return
+        }
         var work: kotlinx.coroutines.Job? = null
         val progress = importProgress.show("High-detail depths", "Starting…") { work?.cancel() }
         work = scope.launch {
@@ -224,6 +266,11 @@ class LayerImportCoordinator(
      * [MbtilesImporter.importFromLocalFile] rather than wrapped in a `Uri`.
      */
     fun importMbtilesFromLocalFile(path: String, displayName: String, attribution: String = "") {
+        // Offered again (the finished-download notice reopened, say): shown again, not added twice.
+        (overlays.layerWithSource(path) ?: overlays.layerWithSource(File(path).absolutePath))?.let { existing ->
+            showAgain(existing)
+            return
+        }
         scope.launch {
             val progress = importProgress.show("Importing", "Reading downloaded tiles…")
             DiagnosticLog.log(TAG, "importMbtilesFromLocalFile start: path=$path")

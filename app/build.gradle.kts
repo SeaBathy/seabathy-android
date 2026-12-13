@@ -34,8 +34,8 @@ android {
         // Google Play requires apps and updates to target Android 16 (API 36)
         // from 31 August 2026.
         targetSdk = 36
-        versionCode = 92
-        versionName = "1.6.1"
+        versionCode = 93
+        versionName = "1.6.2"
     }
     // Two builds of the same app. "github" keeps the original application id,
     // so the APKs already installed from GitHub keep updating. "play" is the
@@ -106,11 +106,16 @@ android {
             version = "3.22.1"
         }
     }
-    // Native libraries stay uncompressed and 16 KB-aligned in the APK and
-    // bundle, as Google Play requires for Android 15+ devices.
+    // Native libraries stay uncompressed and 16 KB-aligned in the Google Play
+    // bundle: Play splits it per device and compresses the download itself.
+    // The GitHub APK compresses them instead (see androidComponents below).
     packaging {
         jniLibs { useLegacyPackaging = false }
     }
+    // The app is English only. Without this, every library's translations
+    // (about 100 languages) ride along in resources.arsc, which is never
+    // compressed: about 0.5 MB more to download and keep on the phone.
+    androidResources { localeFilters += "en" }
     // The release deliverable is a plain SeaBathy.apk (versioning lives in
     // versionName/versionCode, not the filename).
     applicationVariants.all {
@@ -119,6 +124,18 @@ android {
                 (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "SeaBathy.apk"
             }
         }
+    }
+}
+// The GitHub APK (`githubPhone`) is one file for every ARM phone, downloaded
+// straight from GitHub with no Play compression on the way. Stored uncompressed,
+// its native libraries (MapLibre, GDAL, PROJ, SQLite) are about 36 MB of the
+// 54 MB file; compressed, the download is about 22 MB smaller. The cost: Android
+// unpacks the libraries at install, so on the phone the app takes about 6 MB
+// more space and installs a little slower. The libraries are still built with
+// 16 KB ELF alignment, so 16 KB page-size phones load them the same way.
+androidComponents {
+    onVariants(selector().withBuildType("phone").withFlavor("store", "github")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 dependencies {

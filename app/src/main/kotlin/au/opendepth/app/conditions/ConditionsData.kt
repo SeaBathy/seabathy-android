@@ -295,15 +295,36 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
     WATER_CLARITY("Water clarity", "m⁻¹")
 }
 
-class SatelliteGrid(val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: Long, val values: FloatArray) {
+/**
+ * [source]: who made the picture, where more than one service can ([COPERNICUS] or [NASA] for
+ * water clarity), so the credits name the right one. Null when not recorded: other kinds, and
+ * pictures saved before it was kept.
+ */
+class SatelliteGrid(val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: Long, val values: FloatArray, val source: String? = null) {
     init {
         require(values.size == grid.size) { "satellite size" }
     }
+
+    /** The same picture, marked as [source]'s. */
+    fun from(source: String): SatelliteGrid = SatelliteGrid(kind, grid, dateMillis, values, source)
+
+    /** Whether Copernicus Marine may have made it: yes when that wasn't recorded. */
+    val maybeCopernicus: Boolean get() = source != NASA
+
+    /** Whether NASA may have made it: yes when that wasn't recorded. */
+    val maybeNasa: Boolean get() = source != COPERNICUS
 
     fun sample(lat: Double, lng: Double): Float = grid.sample(values, 0, lat, lng)
 
     /** As [sample], but any sea corner gives a value: for coarse data, where a finer coastline hides the land. */
     fun sampleToShore(lat: Double, lng: Double): Float = grid.sample(values, 0, lat, lng, strict = false)
+
+    companion object {
+        /** Copernicus Marine's gap-free daily water clarity ([CopernicusClarity]). */
+        const val COPERNICUS = "copernicus"
+        /** NASA's Aqua MODIS water clarity (from NOAA CoastWatch's servers). */
+        const val NASA = "nasa"
+    }
 }
 
 /**
@@ -399,7 +420,7 @@ class ConditionsArea(
     private fun filled(grid: SatelliteGrid, cells: Int): SatelliteGrid {
         val values = grid.values.copyOf()
         GeoGrid.fillOutward(grid.grid, values, cells)
-        return SatelliteGrid(grid.kind, grid.grid, grid.dateMillis, values)
+        return SatelliteGrid(grid.kind, grid.grid, grid.dateMillis, values, grid.source)
     }
 
 

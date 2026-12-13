@@ -33,7 +33,9 @@ class SidePanel(private val views: MainViews) {
     }
 
     fun close() {
-        val offscreen = -views.sidePanel.context.dp(WIDTH_DP).toFloat()
+        // InsetBinder widens the panel past a bar or cutout on the left: all of it goes off screen.
+        val width = views.sidePanel.layoutParams.width
+        val offscreen = -(if (width > 0) width else views.sidePanel.context.dp(WIDTH_DP)).toFloat()
         views.sidePanel.animate()
             .translationX(offscreen)
             .setDuration(CLOSE_MS)

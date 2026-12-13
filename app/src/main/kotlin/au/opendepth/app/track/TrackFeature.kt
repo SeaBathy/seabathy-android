@@ -68,11 +68,15 @@ class TrackFeature(
     private val store get() = TrackRecorder.store(activity)
     private val gpxExport = GpxExportService(activity)
 
-    /** A saved track shown on the chart, and its points. */
+    /** A saved track shown on the chart, and its line for the chart (worked out once, as it doesn't change). */
     private var shownId: String? = null
-    private var shownPoints: List<TrackPoint> = emptyList()
+    private var shownFeature: String? = null
+    /** The live track's line, added to as the track grows rather than worked out again on every redraw. */
+    private val liveTrail = LiveTrail(SIMPLIFY_ABOVE, SIMPLIFY_M)
     /** Start was tapped before location was allowed: start on the first fix. */
     private var startWhenGpsArrives = false
+    /** The chip says the recording is waiting for location. */
+    private var chipPaused = false
     private var panel: Dialog? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -137,6 +141,10 @@ class TrackFeature(
             startWhenGpsArrives = false
             startRecording()
         }
+        // A recording waiting for location (taken away, or allowed only once before a restart)
+        // carries on once it's allowed again.
+        TrackRecorder.ensureService(activity)
+        if (chipPaused && hasLocationPermission()) refreshChip()
     }
 
     fun navigationChanged() = refreshChip()
@@ -177,10 +185,14 @@ class TrackFeature(
 
     private fun refreshChip() {
         if (!isRecording || callbacks.isNavigating()) {
+            chipPaused = false
             chip.visibility = View.GONE
             return
         }
-        chipText.text = "Recording ${format().distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)}"
+        // Without precise location nothing is recorded: the service waits until it's allowed.
+        chipPaused = !hasLocationPermission()
+        chipText.text = if (chipPaused) "Recording paused · allow location"
+        else "Recording ${format().distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)}"
         chip.visibility = View.VISIBLE
     }
 
@@ -197,27 +209,34 @@ class TrackFeature(
         lastDrawAt = SystemClock.elapsedRealtime()
         val source = mapHolder.style?.getSourceAs<GeoJsonSource>(MapLayerIds.TRACK_SOURCE) ?: return
         val features = mutableListOf<String>()
-        if (isRecording) trail(TrackRecorder.points(activity), "live")?.let { features += it }
-        if (shownId != null) trail(shownPoints, "saved")?.let { features += it }
+        // Only the newest live points are thinned and written out again; the saved track not at all.
+        if (isRecording) liveTrail.coordinates(TrackRecorder.points(activity))?.let { features += feature(it, "live") }
+        else liveTrail.reset()
+        if (shownId != null) shownFeature?.let { features += it }
         source.setGeoJson("""{"type":"FeatureCollection","features":[${features.joinToString(",")}]}""")
     }
 
-    /** A track as a GeoJSON MultiLineString, thinned for drawing when it is long. */
+    /** A track as a GeoJSON MultiLineString, thinned for drawing when it is long. Pure: runs off the main thread. */
     private fun trail(points: List<TrackPoint>, kind: String): String? {
         val lines = TrackMath.segments(points)
             .map { if (it.size > SIMPLIFY_ABOVE) TrackMath.simplify(it, SIMPLIFY_M) else it }
             .filter { it.size >= 2 }
         if (lines.isEmpty()) return null
         val coordinates = lines.joinToString(",") { line -> line.joinToString(",", "[", "]") { "[${it.lng},${it.lat}]" } }
-        return """{"type":"Feature","geometry":{"type":"MultiLineString","coordinates":[$coordinates]},"properties":{"kind":"$kind"}}"""
+        return feature(coordinates, kind)
     }
+
+    private fun feature(coordinates: String, kind: String): String =
+        """{"type":"Feature","geometry":{"type":"MultiLineString","coordinates":[$coordinates]},"properties":{"kind":"$kind"}}"""
 
     private fun showOnChart(summary: TrackSummary) {
         scope.launch {
             val points = withContext(Dispatchers.IO) { store.points(summary.id) }
             if (points.size < 2) return@launch callbacks.toast("That track has no points")
+            // Thinned and written out once, here and off the main thread, not on every redraw.
+            val feature = withContext(Dispatchers.Default) { trail(points, "saved") }
             shownId = summary.id
-            shownPoints = points
+            shownFeature = feature
             drawNow()
             callbacks.closePanels()
             callbacks.fit(points.map { RoutePoint(it.lat, it.lng) })
@@ -226,7 +245,7 @@ class TrackFeature(
 
     private fun hideFromChart() {
         shownId = null
-        shownPoints = emptyList()
+        shownFeature = null
         drawNow()
     }
 
@@ -250,6 +269,16 @@ class TrackFeature(
                     "Keeps recording with the screen off; stop it from here or the notification.",
                 topPaddingDp = 0
             ))
+            if (!hasLocationPermission()) {
+                body.addView(panels.caption(
+                    "Paused: SeaBathy isn't allowed precise location, so nothing is being recorded. Allow it and recording carries on.",
+                    topPaddingDp = 0
+                ))
+                body.addView(button("Allow location") {
+                    panel?.dismiss()
+                    callbacks.startGps()
+                }, fullWidth())
+            }
             body.addView(button("Stop and save", primary = true) {
                 stopRecording()
                 show()

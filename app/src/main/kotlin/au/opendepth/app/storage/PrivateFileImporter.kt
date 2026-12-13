@@ -51,6 +51,14 @@ class PrivateFileImporter(
                 "copy start: uri=$uri extension=$extension " +
                     "via=${if (realPath != null) "realPath($realPath)" else "contentResolver stream"}"
             )
+            // Refused up front when the phone hasn't the room, rather than filling it to the last byte.
+            val size = if (realPath != null) File(realPath).length() else querySize(uri)
+            if (size != null && size > 0 && destinationDir.usableSpace < size + FREE_SPACE_MARGIN_BYTES) {
+                val need = size + FREE_SPACE_MARGIN_BYTES
+                val needText = if (need >= 1_000_000_000L) String.format(java.util.Locale.US, "%.1f GB", need / 1e9)
+                    else "${(need + 999_999) / 1_000_000} MB"
+                throw IOException("Not enough free space on the phone to copy this file: it needs about $needText.")
+            }
             val copyStart = System.currentTimeMillis()
             if (realPath != null) {
                 File(realPath).copyTo(temporaryFile, overwrite = true)
@@ -90,7 +98,17 @@ class PrivateFileImporter(
 
     private companion object {
         const val TAG = "PrivateFileImporter"
+        /** Room left over after a copy, so the phone isn't filled to the last byte. */
+        const val FREE_SPACE_MARGIN_BYTES = 50L * 1024 * 1024
     }
+
+    /** The picked file's size in bytes, when its provider says. */
+    private fun querySize(uri: Uri): Long? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
+        }
+    }.getOrNull()
 
     private fun queryDisplayName(uri: Uri): String = runCatching {
         contentResolver.query(

@@ -1,0 +1,1 @@
+A full check of the app: water clarity shows again; man overboard keeps GPS on when the phone locks; the anchor alarm can't claim to be on without location; a track-start crash fixed; restoring a backup no longer loses a track being recorded; MGA/UTM surveys come out the right shape; smoother screens, less battery; Android 15/16 layout fixes. Not for navigation.

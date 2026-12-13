@@ -185,10 +185,12 @@ class CoordinateEditorDialog(
             decorView.setBackgroundColor(Color.TRANSPARENT)
         }
         dialog.setOnShowListener {
-            dialog.window?.setLayout(
-                (context.resources.displayMetrics.widthPixels * WIDTH_FRACTION).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            dialog.fitToScreen { window ->
+                window.setLayout(
+                    (context.resources.displayMetrics.widthPixels * WIDTH_FRACTION).toInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
         }
         dialog.show()
     }

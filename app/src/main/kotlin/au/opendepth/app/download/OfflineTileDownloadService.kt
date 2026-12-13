@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -37,6 +38,11 @@ class OfflineTileDownloadService : Service() {
     @Volatile private var lastPercent = 0
     private lateinit var runner: TileDownloadRunner
     private lateinit var notificationManager: NotificationManager
+    private lateinit var locks: DownloadLocks
+
+    /** The newest start command's ID: stopping with an older one leaves the service running. */
+    @Volatile
+    private var latestStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -46,14 +52,23 @@ class OfflineTileDownloadService : Service() {
                 ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         })
         notificationManager = getSystemService(NotificationManager::class.java)
+        locks = DownloadLocks(this)
         ensureNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (intent?.action == ACTION_CANCEL) {
             DiagnosticLog.log(TAG, "download cancelled by user from notification")
-            downloadJob?.cancel()
-            runner.cancelInFlight()
+            if (downloadJob?.isActive == true) {
+                // The download's ending says "cancelled" and stops the service.
+                downloadJob?.cancel()
+                runner.cancelInFlight()
+            } else {
+                // Nothing running here (a progress notice outlived its download): clear it and stop.
+                notificationManager.cancel(NOTIFICATION_ID)
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
 
@@ -81,66 +96,49 @@ class OfflineTileDownloadService : Service() {
         isRunning = true
         stoppedByTimeout = false
         downloadJob = serviceScope.launch {
-            runCatching {
-                runner.download(
-                    source,
-                    bounds,
-                    zoomRange,
-                    onWaitingForNetwork = {
-                        notify(buildProgressNotification(source.name, "No internet — waiting for the connection to come back…", lastPercent))
+            // The CPU and Wi-Fi kept awake with the screen off; extended at each update below.
+            locks.keepAwake()
+            val outcome = try {
+                runCatching {
+                    runner.download(
+                        source,
+                        bounds,
+                        zoomRange,
+                        onWaitingForNetwork = {
+                            locks.keepAwake()
+                            if (!stoppedByTimeout) {
+                                notify(buildProgressNotification(source.name, "No internet — waiting for the connection to come back…", lastPercent))
+                            }
+                        }
+                    ) { done, total, bytesDone ->
+                        locks.keepAwake()
+                        val percent = if (total > 0) ((done * 100) / total).toInt() else 0
+                        lastPercent = percent
+                        val text = "$done / $total tiles — ${OfflineDownloadEstimator.formatBytes(bytesDone)}"
+                        // Not once onTimeout has taken the progress notice away.
+                        if (!stoppedByTimeout) notify(buildProgressNotification(source.name, text, percent))
                     }
-                ) { done, total, bytesDone ->
-                    val percent = if (total > 0) ((done * 100) / total).toInt() else 0
-                    lastPercent = percent
-                    val text = "$done / $total tiles — ${OfflineDownloadEstimator.formatBytes(bytesDone)}"
-                    notify(buildProgressNotification(source.name, text, percent))
                 }
-            }.onSuccess { result ->
-                DiagnosticLog.log(
-                    TAG,
-                    "service download finished: file=${result.file.absolutePath} bytes=${result.totalBytes} " +
-                        "failedTiles=${result.failedTiles}/${result.totalTiles}"
-                )
-                // Also offered inside the app next time it is on screen.
-                CompletedDownloads.record(this@OfflineTileDownloadService, result.file.absolutePath, source.name, source.attribution)
-                val saved = "${OfflineDownloadEstimator.formatBytes(result.totalBytes)} saved to ${result.file.absolutePath}"
-                notify(
-                    buildCompletionNotification(
-                        title = if (result.failedTiles > 0) "Download incomplete" else "Download complete",
-                        text = if (result.failedTiles > 0) {
-                            "${source.name}: ${result.failedTiles} of ${result.totalTiles} tiles could not be " +
-                                "downloaded and will be blank offline. $saved"
-                        } else {
-                            "${source.name}: $saved"
-                        },
-                        filePath = result.file.absolutePath,
-                        sourceName = source.name,
-                        attribution = source.attribution
-                    )
-                )
-            }.onFailure { error ->
-                if (error is CancellationException) {
-                    DiagnosticLog.log(TAG, "download job cancelled: ${error.message}")
-                    // The only final notice: posted from onTimeout, the bare "cancelled"
-                    // that follows once the download stops would hide why.
-                    notify(if (stoppedByTimeout) timeLimitNotification() else buildSimpleNotification("Download cancelled", source.name))
-                } else {
-                    DiagnosticLog.logError(TAG, "service download failed", error)
-                    notify(
-                        buildSimpleNotification(
-                            "Download failed",
-                            UserFacingErrors.describe(error, "${source.name} could not be downloaded")
-                        )
-                    )
-                }
+            } finally {
+                locks.release()
             }
+            val resultNotice = outcome.fold(
+                onSuccess = { result -> finishedNotice(source, result) },
+                onFailure = { error -> failedNotice(source, error) }
+            )
 
             isRunning = false
             ResourceTracker.snapshot(this@OfflineTileDownloadService, "download finished")
-            ServiceCompat.stopForeground(this@OfflineTileDownloadService, ServiceCompat.STOP_FOREGROUND_DETACH)
-            // With startId: if another download was started meanwhile, this
-            // does not stop the service out from under it.
-            stopSelf(startId)
+            // The progress notice goes with the foreground state (and is cancelled outright in
+            // case it was left behind). The result has its own ID: Android drops updates to one
+            // notification that come too fast, so a result posted over the last progress update
+            // could be lost, leaving a stuck "Downloading" notice.
+            ServiceCompat.stopForeground(this@OfflineTileDownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            notificationManager.cancel(NOTIFICATION_ID)
+            postResult(resultNotice)
+            // The newest start ID (a Cancel tap is one), or the service keeps running. No other
+            // download can have started meanwhile: start commands are ignored while this job runs.
+            stopSelf(latestStartId)
         }
 
         return START_NOT_STICKY
@@ -150,29 +148,101 @@ class OfflineTileDownloadService : Service() {
         isRunning = false
         downloadJob?.cancel()
         runner.cancelInFlight()
+        locks.release()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** The final notice for a download that finished, completely or not. */
+    private fun finishedNotice(source: DataSource, result: TileDownloadRunner.Result): Notification {
+        DiagnosticLog.log(
+            TAG,
+            "service download finished: file=${result.file.absolutePath} bytes=${result.totalBytes} " +
+                "failedTiles=${result.failedTiles}/${result.totalTiles} stoppedEarly=${result.stoppedEarly}"
+        )
+        // Also offered inside the app next time it is on screen.
+        CompletedDownloads.record(this, result.file.absolutePath, source.name, source.attribution)
+        val saved = "${OfflineDownloadEstimator.formatBytes(result.totalBytes)} saved to ${result.file.absolutePath}"
+        val blank = "${result.failedTiles} of ${result.totalTiles} tiles"
+        val stoppedEarly = result.stoppedEarly.takeIf { result.failedTiles > 0 }
+        return buildCompletionNotification(
+            title = when {
+                stoppedEarly != null -> "Download stopped"
+                result.failedTiles > 0 -> "Download incomplete"
+                else -> "Download complete"
+            },
+            text = when (stoppedEarly) {
+                TileDownloadRunner.EarlyStop.LOW_STORAGE ->
+                    "${source.name}: the phone is almost out of storage, so the download stopped. What it got is " +
+                        "kept as an incomplete map, and $blank will be blank offline. Free up some space before " +
+                        "downloading more. $saved"
+                TileDownloadRunner.EarlyStop.REQUESTED ->
+                    "${source.name}: Android's daily time limit for background downloads was reached, so the " +
+                        "download stopped. What it got is kept as an incomplete map, and $blank will be blank " +
+                        "offline. A new download starts from the beginning, so a smaller area or a lower max " +
+                        "zoom finishes sooner. $saved"
+                null -> if (result.failedTiles > 0) {
+                    "${source.name}: $blank could not be downloaded and will be blank offline. $saved"
+                } else {
+                    "${source.name}: $saved"
+                }
+            },
+            filePath = result.file.absolutePath,
+            sourceName = source.name,
+            attribution = source.attribution
+        )
+    }
+
+    /** The final notice for a download that saved nothing. */
+    private fun failedNotice(source: DataSource, error: Throwable): Notification = when {
+        error is CancellationException -> {
+            DiagnosticLog.log(TAG, "download job cancelled: ${error.message}")
+            // After onTimeout a bare "cancelled" would hide why.
+            if (stoppedByTimeout) timeLimitNotification() else buildSimpleNotification("Download cancelled", source.name)
+        }
+        stoppedByTimeout -> {
+            // The time limit came before any tile was saved.
+            DiagnosticLog.logError(TAG, "service download stopped by the time limit with nothing saved", error)
+            timeLimitNotification()
+        }
+        else -> {
+            DiagnosticLog.logError(TAG, "service download failed", error)
+            buildSimpleNotification(
+                "Download failed",
+                UserFacingErrors.describe(error, "${source.name} could not be downloaded")
+            )
+        }
+    }
+
     /**
-     * Android 15+ allows a data-sync foreground service about 6 hours a day.
-     * When that runs out, stop cleanly (the partial file is tidied up as for a
-     * cancel) instead of letting the system kill the app.
+     * Android 15+ allows a data-sync foreground service about 6 hours a day, and only a few
+     * seconds to leave the foreground once that runs out. The download isn't cancelled (that
+     * would delete every tile it got): it stops at its next batch and keeps what it has as an
+     * incomplete map, then says so and stops the service itself.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         DiagnosticLog.log(TAG, "download reached Android's foreground-service time limit; stopping")
-        if (downloadJob?.isActive == true) {
-            // The job says so itself once it has stopped (see its cancel branch).
-            stoppedByTimeout = true
+        // Set first, so no progress update brings back the notice removed here.
+        stoppedByTimeout = true
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        val stopping = downloadJob?.takeIf { it.isActive }
+        if (stopping != null) {
+            runner.finishEarly()
+            // Should it still be going after a few seconds (a fetch stuck in a long pause), cancel it
+            // outright. This job only: never one started after it.
+            serviceScope.launch {
+                delay(FINISH_EARLY_GRACE_MS)
+                if (stopping.isActive) {
+                    DiagnosticLog.log(TAG, "download didn't stop in time after the time limit; cancelling it")
+                    stopping.cancel()
+                    runner.cancelInFlight()
+                }
+            }
         } else {
-            notify(timeLimitNotification())
+            stopSelf(startId)
         }
-        downloadJob?.cancel()
-        runner.cancelInFlight()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        stopSelf(startId)
     }
 
     /** Set by [onTimeout]: the download was stopped by Android's time limit, not by the user. */
@@ -181,11 +251,18 @@ class OfflineTileDownloadService : Service() {
 
     private fun timeLimitNotification(): Notification = buildSimpleNotification(
         "Download stopped",
-        "Android's daily time limit for background downloads was reached. Start it again later to carry on."
+        "Android's daily time limit for background downloads was reached and none of this map could be kept. " +
+            "Try again later: a smaller area or a lower max zoom finishes sooner."
     )
 
+    /** Progress, under the foreground notice's ID. */
     private fun notify(notification: Notification) {
         runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+    }
+
+    /** The final result, under an ID of its own: see the end of the download job. */
+    private fun postResult(notification: Notification) {
+        runCatching { notificationManager.notify(RESULT_NOTIFICATION_ID, notification) }
     }
 
     private fun ensureNotificationChannel() {
@@ -257,6 +334,8 @@ class OfflineTileDownloadService : Service() {
             .setSmallIcon(R.drawable.ic_anchor_line)
             .setContentTitle(title)
             .setContentText(text)
+            // Failure reasons run to several lines: expandable, as for the completion notice.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setOngoing(false)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -271,6 +350,10 @@ class OfflineTileDownloadService : Service() {
         private const val TAG = "OfflineTileDownload"
         private const val CHANNEL_ID = "offline_tile_downloads"
         private const val NOTIFICATION_ID = 4201
+        /** The finished, failed or cancelled notice: a separate ID from the progress notice. */
+        private const val RESULT_NOTIFICATION_ID = 4202
+        /** How long a download stopping for the time limit gets before it is cancelled outright. */
+        private const val FINISH_EARLY_GRACE_MS = 3_000L
         private const val ACTION_CANCEL = "au.opendepth.app.download.ACTION_CANCEL"
         private const val SERVICE_TYPE = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 

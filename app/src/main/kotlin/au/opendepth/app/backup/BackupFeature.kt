@@ -1,16 +1,25 @@
 package au.opendepth.app.backup
 
 import android.app.Dialog
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import au.opendepth.app.BuildConfig
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.nav.AnchorMonitor
+import au.opendepth.app.track.TrackRecorder
 import au.opendepth.app.ui.PanelDialogs
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,7 +56,7 @@ class BackupFeature(
             return@registerForActivityResult
         }
         preferences.edit().putString(AppBackup.KEY_FOLDER, uri.toString()).putLong(AppBackup.KEY_LAST, 0L).apply()
-        Thread { autoBackup(activity.applicationContext, force = true) }.start()
+        schedule(activity.applicationContext, force = true)
         toast("Daily backup on: the first one is being saved now")
         show()
     }
@@ -88,8 +97,7 @@ class BackupFeature(
     fun onStop() {
         if (preferences.getString(AppBackup.KEY_FOLDER, null) == null) return
         if (System.currentTimeMillis() - preferences.getLong(AppBackup.KEY_LAST, 0L) < DAY_MS) return
-        val context = activity.applicationContext
-        Thread { autoBackup(context, force = false) }.start()
+        schedule(activity.applicationContext, force = false)
     }
 
     private fun backUpTo(uri: Uri) {
@@ -106,12 +114,25 @@ class BackupFeature(
         // Off the main thread: a backup on a cloud drive is downloaded while it is read.
         toast("Reading the backup…")
         Thread {
-            val summary = runCatching {
-                activity.contentResolver.openInputStream(uri)?.use { AppBackup.stage(it, activity.filesDir) }
-            }.onFailure { DiagnosticLog.logError(TAG, "reading backup FAILED", it) }.getOrNull()
+            // It is copied in to be checked: one bigger than the phone's free space is turned away first.
+            val size = runCatching {
+                activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+                }
+            }.getOrNull()
+            val noRoom = size != null && size > activity.filesDir.usableSpace
+            val read = if (noRoom) null else runCatching {
+                val input = activity.contentResolver.openInputStream(uri) ?: error("no stream")
+                input.use { AppBackup.stage(it, activity.filesDir) }
+            }.onFailure { DiagnosticLog.logError(TAG, "reading backup FAILED", it) }
+            val summary = read?.getOrNull()
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) {
                     AppBackup.discardStaged(activity.filesDir)
+                } else if (noRoom) {
+                    toast("There isn't room on the phone to read that file")
+                } else if (read == null || read.isFailure) {
+                    toast("Couldn't read that file. On a cloud drive, check the phone is online and try again")
                 } else if (summary == null) {
                     toast("That isn't a SeaBathy backup")
                 } else {
@@ -136,11 +157,16 @@ class BackupFeature(
         }
         // The live anchor isn't in backups: a set anchor is kept through the restore.
         val anchorSet = runCatching { AnchorMonitor.isWatching(activity) }.getOrDefault(false)
-        val message = if (anchorSet) "$restored The anchor alarm stays set." else restored
+        // Nor is the track being recorded: its points so far are kept, and it carries on after the restart.
+        val recordingId = runCatching { TrackRecorder.activeId(activity) }.getOrNull()
+        var message = if (anchorSet) "$restored The anchor alarm stays set." else restored
+        if (recordingId != null && summary.app == "android") message += " The track being recorded is kept and carries on."
         var confirmed = false
         val confirm = panels.confirm("Restore this backup?", message, confirmLabel = "Restore", destructive = summary.app != "desktop", onConfirm = {
             confirmed = true
-            if (AppBackup.commitStaged(activity.filesDir)) {
+            // Read again: recording may have been stopped or started while the question was up.
+            val recording = runCatching { TrackRecorder.activeId(activity) }.getOrNull()
+            if (AppBackup.commitStaged(activity.filesDir, recording)) {
                 dialog?.dismiss()
                 restart()
             } else {
@@ -161,13 +187,69 @@ class BackupFeature(
         runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(uri)).substringAfterLast(':').ifEmpty { "the chosen folder" } }
             .getOrDefault("the chosen folder")
 
+    /** The background work [schedule] runs: one daily backup. */
+    class BackupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+        override fun doWork(): Result {
+            autoBackup(applicationContext, inputData.getBoolean(KEY_FORCE, false))
+            // Never a failure: one is logged, and leaving the app again tries again.
+            return Result.success()
+        }
+    }
+
     companion object {
         private const val TAG = "Backup"
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         private const val KEEP = 5
         private const val PREFIX = "SeaBathy-backup-"
+        /** A daily backup is written under this name until it is complete: never counted as a backup. */
+        private const val UNFINISHED = "SeaBathy-unfinished-backup-"
+        private const val WORK = "daily-backup"
+        /** The work input saying the backup is forced (see [autoBackup]). */
+        internal const val KEY_FORCE = "force"
 
         private fun day(millis: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+
+        /**
+         * Runs [autoBackup] as background work: Android keeps the app running until the backup is
+         * saved, even once the app has left the screen, and only one runs at a time. A forced one
+         * (a folder just picked) runs after any already under way; a daily one isn't added while
+         * one is waiting or running.
+         */
+        private fun schedule(context: Context, force: Boolean) {
+            runCatching {
+                val request = OneTimeWorkRequest.Builder(BackupWorker::class.java)
+                    .setInputData(Data.Builder().putBoolean(KEY_FORCE, force).build())
+                    .build()
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    WORK,
+                    if (force) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+                    request
+                )
+            }.onFailure { DiagnosticLog.logError(TAG, "couldn't start the daily backup", it) }
+        }
+
+        /** What a daily backup does with the documents already in the folder (their ids). */
+        internal class FolderPlan(
+            /** Today's earlier one: replaced once the new one is complete. */
+            val replace: List<String>,
+            /** Older backups past the newest [KEEP], deleted once the new one is saved. */
+            val prune: List<String>,
+            /** Backups cut short before (the app was closed part way): never a backup, deleted first. */
+            val leftovers: List<String>
+        )
+
+        /** [children] are the folder's documents as (id, name); [name] is today's backup's name. */
+        internal fun planFolder(children: List<Pair<String, String>>, name: String): FolderPlan {
+            val backups = children.filter { it.second.startsWith(PREFIX) && it.second.endsWith(".zip") }
+            return FolderPlan(
+                replace = backups.filter { it.second == name }.map { it.first },
+                prune = backups.filter { it.second != name }.sortedByDescending { it.second }.drop(KEEP - 1).map { it.first },
+                leftovers = children.filter { it.second.startsWith(UNFINISHED) }.map { it.first }
+            )
+        }
+
+        /** The name the backup called [name] is written under until it is complete. */
+        internal fun unfinishedName(name: String): String = UNFINISHED + name.removePrefix(PREFIX)
 
         /** Saves a backup into the chosen folder and keeps only the newest [KEEP]. Off the main thread. */
         fun autoBackup(context: Context, force: Boolean) {
@@ -182,23 +264,60 @@ class BackupFeature(
                 val parent = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
                 val name = "$PREFIX${day(now)}.zip"
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
-                val existing = mutableListOf<Pair<String, String>>()
+                val found = mutableListOf<Pair<String, String>>()
                 resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
                     while (c.moveToNext()) {
                         val n = c.getString(1) ?: continue
-                        if (n.startsWith(PREFIX) && n.endsWith(".zip")) existing += c.getString(0) to n
+                        found += c.getString(0) to n
                     }
                 }
-                // Today's replaces any made earlier today.
-                existing.filter { it.second == name }.forEach { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, it.first)) }
-                val doc = DocumentsContract.createDocument(resolver, parent, "application/zip", name) ?: error("couldn't create $name")
-                resolver.openOutputStream(doc)?.use { AppBackup.write(prefs, context.filesDir, it, BuildConfig.VERSION_NAME, now) } ?: error("no stream")
-                prefs.edit().putLong(AppBackup.KEY_LAST, now).apply()
-                existing.filter { it.second != name }.sortedByDescending { it.second }.drop(KEEP - 1).forEach {
-                    DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, it.first))
+                fun delete(id: String) = DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                val plan = planFolder(found, name)
+                plan.leftovers.forEach { runCatching { delete(it) } }
+                // A write that fails takes its part-written file with it.
+                fun writeTo(target: Uri) {
+                    try {
+                        resolver.openOutputStream(target)?.use { AppBackup.write(prefs, context.filesDir, it, BuildConfig.VERSION_NAME, now) } ?: error("no stream")
+                    } catch (e: Exception) {
+                        runCatching { DocumentsContract.deleteDocument(resolver, target) }
+                        throw e
+                    }
                 }
+                // Written under a name that isn't a backup's until it is complete, so one cut short
+                // (the app closed part way) never passes for a backup, and today's earlier one stays
+                // until the new one is whole.
+                val doc = DocumentsContract.createDocument(resolver, parent, "application/zip", unfinishedName(name))
+                    ?: error("couldn't create a backup file")
+                if (!canRename(resolver, doc)) {
+                    // A folder whose files can't be renamed: written straight under its own name, as before.
+                    runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+                    plan.replace.forEach { delete(it) }
+                    writeTo(DocumentsContract.createDocument(resolver, parent, "application/zip", name) ?: error("couldn't create $name"))
+                } else {
+                    writeTo(doc)
+                    // Today's replaces any made earlier today.
+                    plan.replace.forEach { delete(it) }
+                    val renamed = runCatching { DocumentsContract.renameDocument(resolver, doc, name) }
+                        .onFailure { DiagnosticLog.logError(TAG, "naming the daily backup FAILED", it) }
+                        .getOrNull()
+                    if (renamed == null) {
+                        // The folder said it could rename, but didn't: written again under its own
+                        // name, as before, rather than left to be cleared as unfinished next time.
+                        runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+                        writeTo(DocumentsContract.createDocument(resolver, parent, "application/zip", name) ?: error("couldn't create $name"))
+                    }
+                }
+                prefs.edit().putLong(AppBackup.KEY_LAST, now).apply()
+                plan.prune.forEach { delete(it) }
                 DiagnosticLog.log(TAG, "daily backup saved")
             }.onFailure { DiagnosticLog.logError(TAG, "daily backup FAILED", it) }
         }
+
+        /** Whether the folder's provider can rename [doc]. */
+        private fun canRename(resolver: ContentResolver, doc: Uri): Boolean = runCatching {
+            resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+                c.moveToFirst() && (c.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0
+            }
+        }.getOrNull() == true
     }
 }

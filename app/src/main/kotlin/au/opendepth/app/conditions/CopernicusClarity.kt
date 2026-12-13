@@ -7,6 +7,7 @@ import kotlin.math.PI
 import kotlin.math.asinh
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.tan
 
 /**
@@ -34,8 +35,21 @@ object CopernicusClarity {
     private const val MAX_ZOOM = 7
     private const val MAX_TILES = 12
 
+    /** Tiles asked for at once: an area is 4 to 12 tiles, and the service is easily overloaded. */
+    private const val TILES_AT_ONCE = 3
+
+    /**
+     * Times a tile is asked for while the service says it's busy (500, 502, 503), and the first pause
+     * between, doubled each time (3, 6 and 12 seconds): in December 2026 it often was, for a few seconds.
+     */
+    private const val BUSY_ATTEMPTS = 4
+    const val BUSY_PAUSE_MS = 3_000L
+
     /** How far back to look for the newest day: it usually comes out a day or two late. */
     const val DAYS_BACK = 6
+
+    /** Tiles are 256 pixels a side: a picture claiming far more is broken, and isn't given the memory. */
+    private const val MAX_PNG_SIDE = 1024
 
     /** Points a side, at most, and the finest spacing (the data's own, about 4 km). */
     private const val SIDE = 120
@@ -77,9 +91,12 @@ object CopernicusClarity {
     /**
      * The newest day's picture over the area, as Kd490 (the app's measure of clarity, so the
      * visibility shown is this Secchi depth). [fetch] gets a tile's bytes, failing for a day
-     * the service doesn't have.
+     * the service doesn't have with [ConditionsClient.ServiceRefusedException] (its 400).
      */
-    fun picture(south: Double, west: Double, north: Double, east: Double, now: Long, fetch: (String) -> ByteArray): SatelliteGrid {
+    fun picture(
+        south: Double, west: Double, north: Double, east: Double, now: Long,
+        pause: (Long) -> Unit = { Thread.sleep(it) }, fetch: (String) -> ByteArray
+    ): SatelliteGrid {
         val s = (south - STEP_DEG).coerceAtLeast(-85.0)
         val n = (north + STEP_DEG).coerceAtMost(85.0)
         val w = (west - STEP_DEG).coerceAtLeast(-180.0)
@@ -90,22 +107,23 @@ object CopernicusClarity {
         val y0 = floor(tileY(n, z)).toInt()
         val y1 = floor(tileY(s, z)).toInt().coerceAtMost((1 shl z) - 1)
 
-        // The newest day there is: a day not out yet is refused.
+        // The newest day there is: a day not out yet is refused. Each picture is a whole day's
+        // mean, so today's (UTC) is never out yet and isn't asked for. Only a refusal means the
+        // day isn't out: anything else (a server down or busy, no connection, a broken answer)
+        // would be the same for every day, or would pass over a day that is out. A server busy
+        // for a moment is asked again after a pause, so a passing error doesn't lose the day to NASA's.
         val today = now / DAY_MS * DAY_MS
         var day = -1L
         var first: Png? = null
         var refusal: IOException? = null
-        for (back in 0..DAYS_BACK) {
+        for (back in 1..DAYS_BACK) {
             val d = today - back * DAY_MS
+            val url = tileUrl(z, x0, y0, d)
             try {
-                first = Png.decode(fetch(tileUrl(z, x0, y0, d)))
+                first = Png.decode(fetchPatiently(url, fetch, pause))
                 day = d
                 break
-            } catch (e: java.net.SocketTimeoutException) {
-                throw e
-            } catch (e: java.net.ConnectException) {
-                throw e
-            } catch (e: IOException) {
+            } catch (e: ConditionsClient.ServiceRefusedException) {
                 refusal = e
             }
         }
@@ -113,9 +131,29 @@ object CopernicusClarity {
 
         val tiles = HashMap<Long, Png>()
         tiles[key(x0, y0)] = first
-        for (y in y0..y1) for (x in x0..x1) {
-            if (x == x0 && y == y0) continue
-            tiles[key(x, y)] = Png.decode(fetch(tileUrl(z, x, y, day)))
+        // The rest a few at once: the service draws a tile the first time anyone asks for it,
+        // which can take a quarter of a minute, so one after another could take minutes.
+        val rest = ArrayList<Pair<Int, Int>>()
+        for (y in y0..y1) for (x in x0..x1) if (x != x0 || y != y0) rest += x to y
+        if (rest.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(min(TILES_AT_ONCE, rest.size)) { r ->
+                Thread(r, "copernicus-tile").apply { isDaemon = true }
+            }
+            try {
+                val pending = rest.map { (x, y) ->
+                    pool.submit(java.util.concurrent.Callable { Png.decode(fetchPatiently(tileUrl(z, x, y, day), fetch, pause)) })
+                }
+                rest.forEachIndexed { k, (x, y) ->
+                    tiles[key(x, y)] = try {
+                        pending[k].get()
+                    } catch (e: java.util.concurrent.ExecutionException) {
+                        // The tile's own failure, as if it had been asked for here.
+                        throw e.cause ?: e
+                    }
+                }
+            } finally {
+                pool.shutdownNow()
+            }
         }
 
         val step = max(STEP_DEG, max(n - s, e - w) / SIDE)
@@ -142,15 +180,40 @@ object CopernicusClarity {
         }
         if (!any) throw ConditionsClient.NoDataException("Copernicus has no water clarity here (land)")
         // Each day's picture is the mean of that day.
-        return SatelliteGrid(SatelliteKind.WATER_CLARITY, grid, day + DAY_MS / 2, values)
+        return SatelliteGrid(SatelliteKind.WATER_CLARITY, grid, day + DAY_MS / 2, values, SatelliteGrid.COPERNICUS)
+    }
+
+    /** [url]'s bytes, asked for again after a pause while the service says it's busy. */
+    private fun fetchPatiently(url: String, fetch: (String) -> ByteArray, pause: (Long) -> Unit): ByteArray {
+        var wait = BUSY_PAUSE_MS
+        repeat(BUSY_ATTEMPTS - 1) {
+            try {
+                return fetch(url)
+            } catch (e: ConditionsClient.ServiceBusyException) {
+                pause(wait)
+                wait *= 2
+            }
+        }
+        return fetch(url)
     }
 
     private fun key(x: Int, y: Int) = x.toLong() shl 32 or (y.toLong() and 0xFFFFFFFFL)
 
-    /** A PNG as ARGB pixels: 8-bit grey, grey and alpha, RGB, RGBA or palette, not interlaced. */
+    /**
+     * A PNG as ARGB pixels: 8-bit grey, grey and alpha, RGB, RGBA or palette, not interlaced.
+     * One it can't read is an [IOException], whatever is wrong with it.
+     */
     class Png(val width: Int, val height: Int, val pixels: IntArray) {
         companion object {
-            fun decode(bytes: ByteArray): Png {
+            fun decode(bytes: ByteArray): Png = try {
+                read(bytes)
+            } catch (e: java.util.zip.DataFormatException) {
+                throw IOException("bad PNG data", e)
+            } catch (e: IndexOutOfBoundsException) {
+                throw IOException("bad PNG", e)
+            }
+
+            private fun read(bytes: ByteArray): Png {
                 val sig = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
                 if (bytes.size < 8 || !bytes.copyOfRange(0, 8).contentEquals(sig)) throw IOException("not a PNG")
                 var width = 0
@@ -165,9 +228,10 @@ object CopernicusClarity {
                     val len = int(bytes, at)
                     val name = String(bytes, at + 4, 4, Charsets.US_ASCII)
                     val body = at + 8
-                    if (len < 0 || body + len > bytes.size) throw IOException("cut-off PNG")
+                    if (len < 0 || len > bytes.size - body) throw IOException("cut-off PNG")
                     when (name) {
                         "IHDR" -> {
+                            if (len < 13) throw IOException("bad PNG header")
                             width = int(bytes, body)
                             height = int(bytes, body + 4)
                             depth = bytes[body + 8].toInt() and 0xFF
@@ -184,7 +248,7 @@ object CopernicusClarity {
                     }
                     at = body + len + 4
                 }
-                if (depth != 8 || width <= 0 || height <= 0) throw IOException("unsupported PNG")
+                if (depth != 8 || width !in 1..MAX_PNG_SIDE || height !in 1..MAX_PNG_SIDE) throw IOException("unsupported PNG")
                 val channels = when (type) { 0 -> 1; 2 -> 3; 3 -> 1; 4 -> 2; 6 -> 4; else -> throw IOException("unsupported PNG") }
                 val stride = width * channels
                 val raw = ByteArray((stride + 1) * height)

@@ -184,7 +184,11 @@ class InfoCard(private val context: Context) {
             }
         }
         dialog.setOnShowListener {
-            dialog.window?.setLayout(cardWidth(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            dialog.fitToScreen { window ->
+                // Turned on its side and back, the card can be narrower than its buttons were laid out for.
+                fitButtons(buttonRow, list, cardWidth() - 2 * context.dp(CARD_PADDING_DP))
+                window.setLayout(cardWidth(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
         }
         dialog.show()
         return dialog

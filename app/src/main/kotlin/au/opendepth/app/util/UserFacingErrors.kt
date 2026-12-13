@@ -43,6 +43,9 @@ object UserFacingErrors {
         is OutOfMemoryError ->
             "This file is too large to open on this device."
 
+        is android.database.sqlite.SQLiteFullException ->
+            "There isn't enough free storage on this device. Free up some space and try again."
+
         is IOException -> when {
             error.message.orEmpty().contains("ENOSPC") ->
                 "There isn't enough free storage on this device. Free up some space and try again."

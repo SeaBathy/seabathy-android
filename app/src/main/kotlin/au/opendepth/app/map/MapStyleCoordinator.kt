@@ -6,6 +6,7 @@ import au.opendepth.app.model.MapCredits
 import au.opendepth.app.settings.AppSettingsRepository
 import au.opendepth.app.settings.BasemapType
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 
 /**
@@ -67,10 +68,45 @@ class MapStyleCoordinator(
     // about the connection changes.
     private val retryHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var autoRetries = 0
+    /** A timed retry is waiting to run. */
+    private var retryQueued = false
+    /** The offline canvas is up because the phone had no internet, not because the basemap failed. */
+    private var waitingForInternet = false
+    /** When the timed retries ran out with the internet up (elapsed time, ms), or null. */
+    private var gaveUpAtMs: Long? = null
     private val retryBasemap = Runnable {
-        if (!usingOfflineFallback || !MapStyleFactory.requiresNetwork(currentType) || !isOnline()) return@Runnable
+        retryQueued = false
+        if (!usingOfflineFallback || !MapStyleFactory.requiresNetwork(currentType)) return@Runnable
+        // The internet went while the retry waited: the connection callback brings the basemap back.
+        if (!isOnline()) {
+            waitingForInternet = true
+            return@Runnable
+        }
         DiagnosticLog.log(TAG, "retrying the $currentType basemap (retry $autoRetries)")
         rebuild(currentType)
+    }
+
+    // A pan, zoom or boat-follow move made while a new style loads is kept: the camera saved at
+    // the start is put back only when nothing has moved it since. The map reports moves through
+    // the main thread's queue, so watching starts through the queue too: a move made before the
+    // rebuild but reported after it starts isn't taken for one made during the load.
+    private var cameraWatch = 0
+    private var watchingCamera = false
+    private var cameraMovedDuringLoad = false
+    private var cameraListenerMap: MapLibreMap? = null
+    private val cameraMoveStarted = MapLibreMap.OnCameraMoveStartedListener {
+        if (watchingCamera) cameraMovedDuringLoad = true
+    }
+
+    private fun watchCameraWhileLoading(map: MapLibreMap) {
+        if (cameraListenerMap !== map) {
+            map.addOnCameraMoveStartedListener(cameraMoveStarted)
+            cameraListenerMap = map
+        }
+        cameraMovedDuringLoad = false
+        watchingCamera = false
+        val watch = ++cameraWatch
+        retryHandler.post { if (cameraWatch == watch) watchingCamera = true }
     }
 
     /** Loads the persisted basemap selection into memory. */
@@ -129,9 +165,11 @@ class MapStyleCoordinator(
 
         val map = mapHolder.map ?: return
         retryHandler.removeCallbacks(retryBasemap)
+        retryQueued = false
         // Some styles (dark-matter too) set their own centre and zoom when they load;
         // the camera is put back afterwards so the view doesn't jump.
         val preservedCamera = map.cameraPosition
+        watchCameraWhileLoading(map)
         val generation = mapHolder.beginRebuild()
         pendingGeneration = generation
         pendingIsRemote = MapStyleFactory.requiresNetwork(type)
@@ -144,6 +182,7 @@ class MapStyleCoordinator(
         if (pendingIsRemote && !isOnline()) {
             pendingGeneration = -1
             usingOfflineFallback = true
+            waitingForInternet = true
             DiagnosticLog.log(TAG, "rebuild: offline, using the offline style straight away")
             onMessage("No internet — showing your own layers. The online basemap comes back when you're connected.")
             map.setStyle(MapStyleFactory.offlineFallback()) { loadedStyle ->
@@ -153,6 +192,7 @@ class MapStyleCoordinator(
             return
         }
         usingOfflineFallback = false
+        waitingForInternet = false
 
         map.setStyle(MapStyleFactory.create(type, customUrl)) { loadedStyle ->
             if (pendingGeneration == generation) pendingGeneration = -1
@@ -186,12 +226,17 @@ class MapStyleCoordinator(
         }
         usingOfflineFallback = true
         DiagnosticLog.log(TAG, "handleStyleLoadFailure: falling back to offline style, generation=$generation")
-        if (isOnline() && autoRetries < RETRY_DELAYS_MS.size) {
+        val online = isOnline()
+        waitingForInternet = !online
+        if (online && autoRetries < RETRY_DELAYS_MS.size) {
             val delayMs = RETRY_DELAYS_MS[autoRetries++]
             DiagnosticLog.log(TAG, "online basemap failed while online: trying again in ${delayMs / 1000} s")
             retryHandler.postDelayed(retryBasemap, delayMs)
+            retryQueued = true
             if (autoRetries == 1) onMessage("Couldn't load the online basemap — trying again")
         } else {
+            // Out of retries with the internet up: a connection report tries again only after a wait.
+            if (online) gaveUpAtMs = android.os.SystemClock.elapsedRealtime()
             onMessage("Couldn't load the online basemap (no internet, or the basemap address isn't working) — showing offline layers only")
         }
         val preservedCamera = map.cameraPosition
@@ -204,9 +249,24 @@ class MapStyleCoordinator(
         }
     }
 
-    /** The internet is back: swap the offline canvas for the chosen basemap. */
-    fun onConnectivityRestored() {
+    /**
+     * The internet is back: swap the offline canvas for the chosen basemap.
+     *
+     * Called for every report that the connection is working, which comes often on a moving
+     * boat, so it reloads only when the canvas went up for want of internet (or [newConnection]:
+     * the caller saw the phone go from no internet to internet, or onto another network). A
+     * basemap that failed with the internet up is left to the timed retries and, once those have
+     * run out, tried again at most once every [BasemapReconnect.WAIT_AFTER_GIVING_UP_MS].
+     */
+    fun onConnectivityRestored(newConnection: Boolean = false) {
         if (!usingOfflineFallback || !MapStyleFactory.requiresNetwork(currentType)) return
+        val cameBack = waitingForInternet || newConnection
+        if (!BasemapReconnect.shouldReload(cameBack, retryQueued, gaveUpAtMs, android.os.SystemClock.elapsedRealtime())) return
+        // A new connection gets the timed retries afresh.
+        if (cameBack) {
+            autoRetries = 0
+            gaveUpAtMs = null
+        }
         DiagnosticLog.log(TAG, "connectivity restored: reloading the $currentType basemap")
         rebuild(currentType)
     }
@@ -219,9 +279,19 @@ class MapStyleCoordinator(
         path: String
     ) {
         DiagnosticLog.log(TAG, "finishStyleLoad: path=$path generation=$generation")
-        if (path.startsWith("primary:")) autoRetries = 0
+        if (path.startsWith("primary:")) {
+            autoRetries = 0
+            gaveUpAtMs = null
+        }
         mapHolder.style = loadedStyle
-        mapHolder.map?.cameraPosition = preservedCamera
+        // Stop watching (a start still queued too) before putting the camera back: that is a move as well.
+        cameraWatch++
+        watchingCamera = false
+        if (cameraMovedDuringLoad) {
+            DiagnosticLog.log(TAG, "the chart was moved while the style loaded: left where it is")
+        } else {
+            mapHolder.map?.cameraPosition = preservedCamera
+        }
 
         BaseMapLayers.install(loadedStyle, graticule, navMarks, zones)
         overlays.attachOrRestore(generation) {
@@ -273,5 +343,27 @@ class MapStyleCoordinator(
         const val TAG = "SeaBathyStyle"
         /** Waits before each automatic retry of a basemap that failed while online. */
         val RETRY_DELAYS_MS = longArrayOf(2_000L, 6_000L, 20_000L)
+    }
+}
+
+/**
+ * Whether a report that the internet is working should load the online basemap again while the
+ * offline canvas stands in for it. Kept apart from the map so the rule can be tested on its own.
+ */
+internal object BasemapReconnect {
+    /** How long after the timed retries have run out before a connection report tries again. */
+    const val WAIT_AFTER_GIVING_UP_MS = 10 * 60_000L
+
+    /**
+     * [cameBack]: the canvas went up for want of internet, or the phone is on a new connection.
+     * [retryQueued]: a timed retry is already waiting. [gaveUpAtMs]: when the timed retries ran
+     * out with the internet up, or null. [nowMs] is on the same clock as [gaveUpAtMs].
+     */
+    fun shouldReload(cameBack: Boolean, retryQueued: Boolean, gaveUpAtMs: Long?, nowMs: Long): Boolean = when {
+        cameBack -> true
+        // The timed retry keeps its wait.
+        retryQueued -> false
+        gaveUpAtMs == null -> true
+        else -> nowMs - gaveUpAtMs >= WAIT_AFTER_GIVING_UP_MS
     }
 }

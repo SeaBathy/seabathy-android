@@ -15,6 +15,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -102,6 +104,22 @@ class AreaPicker(
                 setMargins(context.dp(12), 0, context.dp(12), context.dp(24))
             })
             it.elevation = context.dpF(32f)
+            // Clear of a navigation bar along the bottom (3-button navigation is taller than
+            // the margin) or at a side, and of a camera cutout, as the chart draws edge to edge.
+            ViewCompat.setOnApplyWindowInsetsListener(it) { view, insets ->
+                val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
+                    params.setMargins(
+                        context.dp(12) + edges.left,
+                        0,
+                        context.dp(12) + edges.right,
+                        max(context.dp(24), edges.bottom + context.dp(8))
+                    )
+                    view.layoutParams = params
+                }
+                insets
+            }
+            ViewCompat.requestApplyInsets(it)
         }
         map.addOnCameraMoveListener(cameraListener)
         setBox(initial)

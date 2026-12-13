@@ -1,13 +1,17 @@
 package au.opendepth.app.ui
 
 import android.app.Dialog
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -197,11 +201,13 @@ class PanelDialogs(private val context: Context) {
             decorView.setBackgroundColor(Color.TRANSPARENT)
         }
         dialog.setOnShowListener {
-            val metrics = context.resources.displayMetrics
-            dialog.window?.setLayout(
-                (metrics.widthPixels * PANEL_WIDTH_FRACTION).toInt(),
-                if (overMap) (metrics.heightPixels * OVER_MAP_HEIGHT_FRACTION).toInt() else ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            dialog.fitToScreen { window ->
+                val metrics = context.resources.displayMetrics
+                window.setLayout(
+                    (metrics.widthPixels * PANEL_WIDTH_FRACTION).toInt(),
+                    if (overMap) (metrics.heightPixels * OVER_MAP_HEIGHT_FRACTION).toInt() else ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
         }
         dialog.setOnDismissListener {
             openPanels.remove(dialog)
@@ -428,10 +434,12 @@ class PanelDialogs(private val context: Context) {
             decorView.setBackgroundColor(Color.TRANSPARENT)
         }
         dialog.setOnShowListener {
-            dialog.window?.setLayout(
-                (context.resources.displayMetrics.widthPixels * PANEL_WIDTH_FRACTION).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            dialog.fitToScreen { window ->
+                window.setLayout(
+                    (context.resources.displayMetrics.widthPixels * PANEL_WIDTH_FRACTION).toInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
         }
 
         dialog.show()
@@ -443,4 +451,51 @@ class PanelDialogs(private val context: Context) {
         const val PANEL_WIDTH_FRACTION = 0.96f
         const val OVER_MAP_HEIGHT_FRACTION = 0.58f
     }
+}
+
+/**
+ * Sizes an open dialog's window with [fit] now, and again whenever the screen's size changes
+ * while it is open. The activity turns with the phone itself rather than starting again, so a
+ * dialog sized in pixels one way up would otherwise keep that size the other way up, with its
+ * buttons off the screen (two of them can't be closed with Back). Call it from the dialog's
+ * show listener; [fit] reads the screen's size as it is when it runs.
+ */
+internal fun Dialog.fitToScreen(fit: (Window) -> Unit) {
+    val dialogWindow = window ?: return
+    val decor = dialogWindow.decorView
+    var fittedWidth = -1
+    var fittedHeight = -1
+    fun refit() {
+        if (!isShowing) return
+        val metrics = context.resources.displayMetrics
+        if (metrics.widthPixels == fittedWidth && metrics.heightPixels == fittedHeight) return
+        fittedWidth = metrics.widthPixels
+        fittedHeight = metrics.heightPixels
+        fit(dialogWindow)
+    }
+    refit()
+
+    // The turn reaches the activity's sizes and the dialog's own layout in either order:
+    // whichever comes later sizes it again.
+    val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { refit() }
+    decor.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+    val callbacks = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            decor.post { refit() }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() = Unit
+    }
+    context.registerComponentCallbacks(callbacks)
+    decor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) {
+            view.removeOnAttachStateChangeListener(this)
+            val observer = view.viewTreeObserver
+            if (observer.isAlive) observer.removeOnGlobalLayoutListener(layoutListener)
+            context.unregisterComponentCallbacks(callbacks)
+        }
+    })
 }

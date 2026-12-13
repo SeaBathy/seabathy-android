@@ -50,6 +50,7 @@ class TrackRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            runCatching { notificationManager.cancel(PAUSED_ID) }
             // Not filed (storage full?): it carries on recording rather than lose the track.
             if (TrackRecorder.stop(this) !is TrackRecorder.StopResult.Failed || !isRunning) {
                 stopSelf()
@@ -59,6 +60,12 @@ class TrackRecordingService : Service() {
         }
         // Restarted by Android after the recording was stopped, or location was taken away.
         if (!TrackRecorder.isRecording(this) || !hasLocationPermission()) {
+            // Started with startForegroundService, so to the foreground first (Android stops an
+            // app whose service stops before that), then straight out again.
+            runCatching {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -66,10 +73,15 @@ class TrackRecordingService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         }.onFailure { DiagnosticLog.logError(TAG, "couldn't start recording in the foreground", it) }.isSuccess
         if (!started) {
+            // Android wouldn't let it record in the background (restarted while SeaBathy was closed):
+            // said so, rather than the track silently stopping. Opening SeaBathy picks it up again.
+            runCatching { notificationManager.notify(PAUSED_ID, pausedNotification()) }
             stopSelf()
             return START_NOT_STICKY
         }
         isRunning = true
+        // Recording again: a "paused" notice from earlier no longer applies.
+        runCatching { notificationManager.cancel(PAUSED_ID) }
         startUpdates()
         return START_STICKY
     }
@@ -139,7 +151,29 @@ class TrackRecordingService : Service() {
             .build()
     }
 
+    private fun pausedNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_anchor_line)
+            .setContentTitle("Track recording paused")
+            .setContentText("Android stopped it in the background. Tap to open SeaBathy and carry on recording.")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(open)
+            .build()
+    }
+
     companion object {
+        /** Takes down the "Track recording paused" notice: the recording was stopped and saved. */
+        fun cancelPausedNotice(context: android.content.Context) {
+            runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(PAUSED_ID) }
+        }
+
         /** True while the service is recording in this process. */
         @Volatile
         var isRunning = false
@@ -148,6 +182,7 @@ class TrackRecordingService : Service() {
         private const val TAG = "TrackRecordingService"
         private const val CHANNEL_ID = "track_recording"
         private const val NOTIFICATION_ID = 4102
+        private const val PAUSED_ID = 4107
         private const val ACTION_STOP = "au.opendepth.app.track.ACTION_STOP"
         private const val UPDATE_MS = 2_000L
         private const val NOTIFY_EVERY_MS = 30_000L

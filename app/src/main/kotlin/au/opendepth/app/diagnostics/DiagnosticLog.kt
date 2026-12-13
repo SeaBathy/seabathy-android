@@ -10,8 +10,9 @@ import java.util.Locale
 /**
  * The app's debug log: a text file in private storage, capped at
  * [MAX_BYTES], so a problem can be traced from the phone alone. Always on;
- * it only leaves the phone when the user exports it. Call [init] once
- * before [log].
+ * it only leaves the phone when the user exports it. [init] runs as the app
+ * starts (SeaBathyApp), so a start by an alert check or a restarted service
+ * logs too; until then [log] writes nothing.
  */
 object DiagnosticLog {
     private const val FILE_NAME = "seabathy-debug.log"
@@ -22,10 +23,15 @@ object DiagnosticLog {
     /** Once a rotation is triggered, the file is reset rather than trimmed in place. */
     private const val MAX_BYTES = 4L * 1024 * 1024
 
+    /** Set once by [init]; read by workers and services on their own threads. */
+    @Volatile
     private var logFile: File? = null
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 
+    /** Once per process: a later call (the chart screen's, say) changes nothing. */
+    @Synchronized
     fun init(context: Context) {
+        if (logFile != null) return
         val dir = File(context.filesDir, LOG_DIR)
         dir.mkdirs()
         val file = File(dir, FILE_NAME)

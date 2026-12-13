@@ -3,6 +3,7 @@ package au.opendepth.app.map
 import au.opendepth.app.tiles.WebMercatorTiles
 import kotlin.math.ln
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -67,6 +68,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -103,11 +107,18 @@ class OverlayLayerController(
     private val layerBounds = mutableMapOf<String, GeoBounds>()
     private val renderTargets = mutableMapOf<String, DepthGridRenderer.Target>()
 
-    // Recolours render off the main thread (a 4096-cell grid takes long
-    // enough to freeze the UI). Every touch of [renderTargets]' reused
-    // bitmaps — rendering, handing one to MapLibre, recycling — holds this.
+    // A whole-grid depth layer's picture is drawn off the main thread, when it
+    // goes on the map and when it is recoloured (a 4096-cell grid takes long
+    // enough to freeze the UI). [renderLock] guards [renderTargets] and the
+    // other drawing caches, and is only ever held for a moment. Each layer's
+    // own [drawLockFor] is held for the whole of a drawing, and for every
+    // other touch of its reused bitmap (handing it to MapLibre, recycling
+    // it), so the main thread never waits for a drawing.
     private val renderLock = Any()
+    private val drawLocks = ConcurrentHashMap<String, ReentrantLock>()
     private val recolourJobs = mutableMapOf<String, Job>()
+
+    private fun drawLockFor(id: String): ReentrantLock = drawLocks.getOrPut(id) { ReentrantLock() }
 
     /** The contour lines of the depth layers that have them on. */
     private val contours = DepthContourLayers(mapHolder, scope, depthUnit)
@@ -772,12 +783,7 @@ class OverlayLayerController(
         wakeWaiters.remove(id)
         // A colour change still on its way never reached the saved tiles.
         val recolouring = recolourJobs.remove(id)?.let { job -> job.isActive.also { job.cancel() } } == true
-        synchronized(renderLock) {
-            retireDrawings(id)
-            renderTargets.remove(id)?.recycle()
-            shades.remove(id)
-            slopes.remove(id)
-        }
+        giveBackDrawing(id)
         if (LayerStack.closesWhenHidden(layer)) {
             depthSources.remove(id)?.let(::closeOffMainThread)
             imageBitmaps.remove(id)
@@ -968,26 +974,39 @@ class OverlayLayerController(
             attach(layer, mapHolder.generation)
             return
         }
+        drawInBackground(layer, depthSource, ramp) { "Could not apply the new colours to ${layer.name}" }
+    }
+
+    /**
+     * Draws a whole-grid depth layer's picture off the main thread, then
+     * hands it to the layer's map source (the one on the map by then). Only
+     * the newest drawing asked for a layer is handed over; [failure] is what
+     * the user is told if it can't be drawn.
+     */
+    private fun drawInBackground(
+        layer: OverlayLayer,
+        depthSource: DepthSource,
+        ramp: DepthRampSettings,
+        failure: (Throwable) -> String
+    ) {
+        val id = layer.id
         val ticket = drawTicket(id)
         recolourJobs.remove(id)?.cancel()
         recolourJobs[id] = scope.launch {
             try {
-                // Null when the layer was hidden or removed before this got to draw: nothing is drawn or kept.
+                // Null when the layer was hidden or removed, or drawn again, before this got to draw.
                 val bitmap = withContext(Dispatchers.Default) {
-                    renderDepth(layer.id, depthSource.previewGrid(), ramp, ticket)
+                    renderDepth(id, depthSource, depthSource.previewGrid(), ramp, ticket)
                 } ?: return@launch
-                // Re-fetched: the style may have been rebuilt while rendering.
-                synchronized(renderLock) {
-                    mapHolder.style?.getSourceAs<ImageSource>(MapLayerIds.sourceFor(id))?.setImage(bitmap)
-                }
+                showDrawn(id, bitmap, ticket)
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 // Hidden or removed meanwhile, its depths let go of: not a failure to tell anyone about.
                 if (!isActive) return@launch
-                Log.e(TAG, "Recolour failed for ${layer.name}", error)
-                DiagnosticLog.logError(TAG, "recolour FAILED: layer=${layer.name}", error)
-                say("Could not apply the new colours to ${layer.name}")
+                Log.e(TAG, "Drawing failed for ${layer.name}", error)
+                DiagnosticLog.logError(TAG, "depth picture FAILED: layer=${layer.name}", error)
+                say(failure(error))
             }
         }
     }
@@ -1207,13 +1226,14 @@ class OverlayLayerController(
         mbtilesMetadata.clear()
         recolourJobs.values.forEach { it.cancel() }
         recolourJobs.clear()
-        synchronized(renderLock) {
+        val targets = synchronized(renderLock) {
             drawingReleased = true
-            renderTargets.values.forEach { it.recycle() }
-            renderTargets.clear()
             shades.clear()
             slopes.clear()
+            drawnPictures.clear()
+            renderTargets.toMap().also { renderTargets.clear() }
         }
+        targets.forEach { (id, target) -> recycleWhenFree(id, target) }
     }
 
     private fun releaseResources(id: String) {
@@ -1238,12 +1258,9 @@ class OverlayLayerController(
         mbtilesMetadata.remove(id)
         contours.forget(id)
         recolourJobs.remove(id)?.cancel()
-        synchronized(renderLock) {
-            retireDrawings(id)
-            renderTargets.remove(id)?.recycle()
-            shades.remove(id)
-            slopes.remove(id)
-        }
+        giveBackDrawing(id)
+        // A drawing still under way holds its own; any later one for this id draws nothing.
+        drawLocks.remove(id)
 
         stopTileServerIfIdle()
     }
@@ -1319,6 +1336,12 @@ class OverlayLayerController(
         if (!layer.source.startsWith("content://")) return
         // A chart reads the same file as the depth layer it came from: keep the grant while either is here.
         if ((unloaded + layers).any { it.id != layer.id && it.source == layer.source }) return
+        // The document kept open for reading in place is closed too, after the layer's own close
+        // (queued on the same thread), so a deleted survey frees its space.
+        // Taken out now, so the same document picked again straight away is opened afresh rather
+        // than handed this one, which is about to be closed.
+        val source = layer.source
+        DescriptorPaths.detach(source)?.let { descriptor -> RELEASE_EXECUTOR.execute { DescriptorPaths.close(source, descriptor) } }
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
                 Uri.parse(layer.source),
@@ -1431,7 +1454,8 @@ class OverlayLayerController(
 
                     is GeoTiffReader.Result.Image -> Prepared(
                         layer = record,
-                        bitmap = mercatorPicture(result.bitmap, result.bounds),
+                        // Off the main thread, where restore runs: a big picture takes a while to lay out.
+                        bitmap = withContext(Dispatchers.Default) { mercatorPicture(result.bitmap, result.bounds) },
                         bounds = result.bounds
                     )
                 }
@@ -1737,17 +1761,25 @@ class OverlayLayerController(
         val bounds = layerBounds[layer.id] ?: throw GeoTiffReader.UnsupportedGeoTiffException(
             "This layer has no recorded geographic bounds"
         )
-        val bitmap = imageBitmaps[layer.id]
-            ?: depthSources[layer.id]?.let { source ->
-                renderDepth(layer.id, source.previewGrid(), layer.ramp ?: autoFitRamp(source))
+        val sourceId = MapLayerIds.sourceFor(layer.id)
+        val image = imageBitmaps[layer.id]
+        val depthSource = depthSources[layer.id]
+        // A depth layer's picture is drawn off the main thread: the one drawn
+        // last goes back on as it is when nothing has changed since (a new
+        // basemap, a layer moved); otherwise the layer goes on clear, and its
+        // picture is put in once drawn.
+        var toDraw: Pair<DepthSource, DepthRampSettings>? = null
+        when {
+            image != null -> style.addSource(ImageSource(sourceId, bounds.toQuad(), image))
+            depthSource != null -> {
+                val ramp = layer.ramp ?: autoFitRamp(depthSource)
+                if (!addDrawnPicture(style, sourceId, bounds.toQuad(), layer.id, depthSource, ramp)) toDraw = depthSource to ramp
             }
-            ?: throw GeoTiffReader.UnsupportedGeoTiffException(
+            else -> throw GeoTiffReader.UnsupportedGeoTiffException(
                 "This layer's pixel data was never decoded into memory " +
                     "(neither an image nor a depth source is cached for it)"
             )
-
-        val sourceId = MapLayerIds.sourceFor(layer.id)
-        style.addSource(ImageSource(sourceId, bounds.toQuad(), bitmap))
+        }
         style.addLayerBelow(
             RasterLayer(MapLayerIds.layerFor(layer.id), sourceId).withProperties(
                 PropertyFactory.rasterOpacity(paintOpacity(layer)),
@@ -1764,6 +1796,55 @@ class OverlayLayerController(
             ),
             below
         )
+        toDraw?.let { (source, ramp) ->
+            drawInBackground(layer, source, ramp) { UserFacingErrors.describe(it, "Could not display ${layer.name}") }
+        }
+    }
+
+    /**
+     * Adds a whole-grid depth layer's map source with the picture last drawn
+     * for it, if that shows [source] in [ramp] with the shallow-water mark
+     * as it is now, and true; else with a clear picture of one pixel until
+     * its own is drawn, and false. Never waits: while the layer is being
+     * drawn, its picture is not touched.
+     */
+    private fun addDrawnPicture(
+        style: Style,
+        sourceId: String,
+        quad: LatLngQuad,
+        id: String,
+        source: DepthSource,
+        ramp: DepthRampSettings
+    ): Boolean {
+        val lock = drawLockFor(id)
+        if (lock.tryLock()) {
+            try {
+                val drawn = synchronized(renderLock) { drawnPictures[id] }
+                if (drawn != null && drawn.shows(source, ramp, ShallowWater.markMetres) && !drawn.bitmap.isRecycled) {
+                    // MapLibre copies the picture here, so it is read under the layer's lock.
+                    style.addSource(ImageSource(sourceId, quad, drawn.bitmap))
+                    return true
+                }
+            } finally {
+                lock.unlock()
+            }
+        }
+        style.addSource(ImageSource(sourceId, quad, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
+        return false
+    }
+
+    /**
+     * Hands a picture [renderDepth] drew to the layer's map source, re-fetched
+     * as the style may have been rebuilt while drawing; nothing if the layer
+     * was hidden or removed, or asked to be drawn again, since [ticket].
+     */
+    private fun showDrawn(id: String, bitmap: Bitmap, ticket: DrawTicket) {
+        // Free but for a moment: this is the newest drawing of the layer, and
+        // a drawing that is not only checks that and stops.
+        drawLockFor(id).withLock {
+            if (bitmap.isRecycled || !synchronized(renderLock) { isCurrent(id, ticket) }) return
+            mapHolder.style?.getSourceAs<ImageSource>(MapLayerIds.sourceFor(id))?.setImage(bitmap)
+        }
     }
 
     /**
@@ -1869,20 +1950,28 @@ class OverlayLayerController(
      * The file beside a chart's depth-file caches where its drawn tiles are
      * kept ([ChartTiles.Store]), emptied when anything that changes how they
      * look changes: the chart's settings, the tile size, the depth file, or
-     * the app (its drawing or coastline may have changed). Null if it can't
-     * be opened: the chart then simply draws every tile.
+     * the app (its drawing or coastline may have changed). If it can't be
+     * opened, the chart simply draws every tile.
+     *
+     * Opened by the tile server when the first tile is asked for, not here
+     * on the main thread ([ChartTiles.LazyStore]): emptying a big store
+     * (after every app update, or new settings) would freeze the app, and
+     * nothing is left open if the chart can't be drawn at all.
      */
     private fun chartStore(layer: OverlayLayer, info: ChartInfo, tileSize: Int, sourceStamp: Any): ChartTiles.Store? {
         val base = layer.gdalCachePath ?: return null
         val key = listOf(info.spec.toString(), CHART_RENDER_VERSION, tileSize, sourceStamp, au.opendepth.app.BuildConfig.VERSION_CODE)
             .joinToString("|").hashCode()
-        val cache = runCatching { GdalTileCache.open(File(base + AppOwnedArtifacts.CHART_TILES_SUFFIX), key) }
-            .onFailure { DiagnosticLog.logError(TAG, "chart tile store unavailable", it) }
-            .getOrNull() ?: return null
-        return object : ChartTiles.Store {
-            override fun read(z: Int, x: Int, y: Int) = cache.readTile(z, x, y)
-            override fun write(z: Int, x: Int, y: Int, bytes: ByteArray) = cache.writeTile(z, x, y, bytes)
-            override fun close() = cache.close()
+        val file = File(base + AppOwnedArtifacts.CHART_TILES_SUFFIX)
+        return ChartTiles.LazyStore opening@{
+            val cache = runCatching { GdalTileCache.open(file, key) }
+                .onFailure { DiagnosticLog.logError(TAG, "chart tile store unavailable", it) }
+                .getOrNull() ?: return@opening null
+            object : ChartTiles.Store {
+                override fun read(z: Int, x: Int, y: Int) = cache.readTile(z, x, y)
+                override fun write(z: Int, x: Int, y: Int, bytes: ByteArray) = cache.writeTile(z, x, y, bytes)
+                override fun close() = cache.close()
+            }
         }
     }
 
@@ -1903,61 +1992,168 @@ class OverlayLayerController(
 
     /**
      * Counts, for each layer, the times it has given back its drawing caches
-     * (hidden and closed, or removed). A recolour drawn off the main thread
+     * (hidden and closed, or removed). A drawing made off the main thread
      * remembers the count it began at ([drawTicket]) and draws nothing if it
-     * has changed by the time it gets [renderLock]: it would fill the caches
+     * has changed by the time it gets to draw: it would fill the caches
      * again for a layer that is asleep or gone. Guarded by [renderLock].
      */
     private val drawEpochs = mutableMapOf<String, Int>()
 
-    /** Set by [release], under [renderLock]: no recolour draws after it. */
+    /**
+     * The newest drawing asked for each layer ([drawTicket]): an older one
+     * still waiting for its turn draws nothing, and is never handed to the
+     * map over the newer one. Guarded by [renderLock].
+     */
+    private val drawRequests = mutableMapOf<String, Int>()
+
+    /** Set by [release], under [renderLock]: nothing draws after it. */
     private var drawingReleased = false
 
-    private fun drawTicket(id: String): Int = synchronized(renderLock) { drawEpochs[id] ?: 0 }
+    private class DrawTicket(val epoch: Int, val request: Int)
 
-    /** Called holding [renderLock]: recolours of [id] begun before now draw nothing. */
+    /** Asks for a new drawing of [id]: any asked for before it is overtaken. */
+    private fun drawTicket(id: String): DrawTicket = synchronized(renderLock) {
+        val request = (drawRequests[id] ?: 0) + 1
+        drawRequests[id] = request
+        DrawTicket(drawEpochs[id] ?: 0, request)
+    }
+
+    /** Called holding [renderLock]: whether [ticket] is still the drawing to make of [id]. */
+    private fun isCurrent(id: String, ticket: DrawTicket): Boolean =
+        !drawingReleased && (drawEpochs[id] ?: 0) == ticket.epoch && drawRequests[id] == ticket.request
+
+    /** Called holding [renderLock]: drawings of [id] begun before now draw nothing. */
     private fun retireDrawings(id: String) {
         drawEpochs[id] = (drawEpochs[id] ?: 0) + 1
     }
 
     /**
-     * Renders a depth grid into that layer's reusable bitmap target. With a
-     * [ticket] from [drawTicket], draws and keeps nothing (returning null)
-     * when the layer has given back its drawing caches since it was taken.
+     * Gives back a layer's drawing caches (it was hidden and closed, or
+     * removed) without waiting for a drawing of it still under way on
+     * another thread: that keeps nothing, and its picture is recycled once
+     * it has finished.
+     */
+    private fun giveBackDrawing(id: String) {
+        val target = synchronized(renderLock) {
+            retireDrawings(id)
+            shades.remove(id)
+            slopes.remove(id)
+            drawnPictures.remove(id)
+            renderTargets.remove(id)
+        } ?: return
+        recycleWhenFree(id, target)
+    }
+
+    /** Recycles a layer's picture once no drawing of it is using it, on [RELEASE_EXECUTOR]. */
+    private fun recycleWhenFree(id: String, target: DepthGridRenderer.Target) {
+        val lock = drawLockFor(id)
+        RELEASE_EXECUTOR.execute { lock.withLock { target.recycle() } }
+    }
+
+    /**
+     * The phone is short of memory, or the app is out of sight: every
+     * whole-grid depth layer that is not being drawn just now lets go of its
+     * drawing caches (its picture, the pixels behind it and its shading, each
+     * the size of its grid). The map keeps its own copy of what it shows, so
+     * nothing on screen changes; they are made again when the layer is next
+     * drawn. Called on the main thread; never waits.
+     */
+    @Suppress("DEPRECATION") // TRIM_MEMORY_RUNNING_LOW: still sent before Android 14.
+    fun trimMemory(level: Int) {
+        // Not when the app is merely out of sight (another app, a file picker, the screen off): the
+        // layers would come back blank and be shaded again from scratch. Only when memory is short.
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        val ids = synchronized(renderLock) { renderTargets.keys + shades.keys + slopes.keys }
+        var trimmed = 0
+        ids.forEach { id ->
+            // Being drawn, or drawn and not yet on the map: its picture is still needed.
+            if (recolourJobs[id]?.isActive == true) return@forEach
+            val lock = drawLockFor(id)
+            if (!lock.tryLock()) return@forEach
+            try {
+                val target = synchronized(renderLock) {
+                    shades.remove(id)
+                    slopes.remove(id)
+                    drawnPictures.remove(id)
+                    renderTargets.remove(id)
+                }
+                target?.recycle()
+                trimmed++
+            } finally {
+                lock.unlock()
+            }
+        }
+        if (trimmed > 0) DiagnosticLog.log(TAG, "trimMemory level=$level: let go of $trimmed depth layer(s)' drawing caches")
+    }
+
+    /**
+     * Draws [source]'s grid into that layer's reusable bitmap target, off the
+     * main thread, holding only that layer's [drawLockFor]. Draws and keeps
+     * nothing (returning null) when, by the time it gets to draw, [ticket] is
+     * no longer the drawing to make (see [isCurrent]). When the picture already
+     * shows what is asked (an overtaken drawing made it), it is not drawn again.
      */
     private fun renderDepth(
         id: String,
+        source: DepthSource,
         grid: DepthGrid,
         ramp: DepthRampSettings,
-        ticket: Int? = null
-    ): Bitmap? = synchronized(renderLock) {
-        if (ticket != null && (drawingReleased || (drawEpochs[id] ?: 0) != ticket)) return null
-        val target = renderTargets[id]?.takeIf { it.matches(grid) }
-            ?: DepthGridRenderer.newTarget(grid).also { fresh ->
-                renderTargets.remove(id)?.recycle()
-                renderTargets[id] = fresh
-            }
+        ticket: DrawTicket
+    ): Bitmap? = drawLockFor(id).withLock {
+        val mark = ShallowWater.markMetres
+        val kept = synchronized(renderLock) {
+            if (!isCurrent(id, ticket)) return null
+            drawnPictures[id]?.takeIf { it.shows(source, ramp, mark) && !it.bitmap.isRecycled }?.let { return it.bitmap }
+            // It is about to be drawn over: until it is done, it shows nothing to put back on the map.
+            drawnPictures.remove(id)
+            Triple(renderTargets[id], shades[id], slopes[id])
+        }
+        val target = kept.first?.takeIf { it.matches(grid) } ?: DepthGridRenderer.newTarget(grid)
         // Shading only changes with its strength (or a new grid): a colour
         // change reuses it, which roughly halves a recolour of a big survey.
-        val cached = shades[id]?.takeIf { it.grid === grid && it.strength == ramp.hillshadeExaggeration }
-        val shade = cached?.shade ?: DepthGridRenderer.shadeFor(grid, ramp).also {
-            shades[id] = ShadeCache(grid, ramp.hillshadeExaggeration, it)
-        }
+        val shade = kept.second?.takeIf { it.grid === grid && it.strength == ramp.hillshadeExaggeration }
+            ?: ShadeCache(grid, ramp.hillshadeExaggeration, DepthGridRenderer.shadeFor(grid, ramp))
         // Slopes only change with the grid: kept while the layer is coloured by
         // slope (so a change of the angle drawn red is quick), let go when it isn't.
         val slope = if (!ramp.colourBySlope) {
-            slopes.remove(id)
             null
         } else {
-            slopes[id]?.takeIf { it.grid === grid }?.slopes
-                ?: DepthGridRenderer.slopesOf(grid).also { slopes[id] = SlopeCache(grid, it) }
+            kept.third?.takeIf { it.grid === grid } ?: SlopeCache(grid, DepthGridRenderer.slopesOf(grid))
         }
-        DepthGridRenderer.render(grid, ramp, target, shade, slope, shallowMetres = ShallowWater.markMetres)
+        val bitmap = try {
+            DepthGridRenderer.render(grid, ramp, target, shade.shade, slope?.slopes, shallowMetres = mark)
+        } catch (error: Throwable) {
+            if (target !== kept.first) target.recycle()
+            throw error
+        }
+        val replaced = synchronized(renderLock) {
+            // Hidden or removed while drawing: nothing is kept (what was kept is already being let go of).
+            if (drawingReleased || (drawEpochs[id] ?: 0) != ticket.epoch) {
+                target.recycle()
+                return null
+            }
+            shades[id] = shade
+            if (slope != null) slopes[id] = slope else slopes.remove(id)
+            drawnPictures[id] = DrawnPicture(source, ramp, mark, bitmap)
+            renderTargets.put(id, target)?.takeIf { it !== target }
+        }
+        // No one else touches it: this layer's lock is held.
+        replaced?.recycle()
+        bitmap
     }
 
     private class ShadeCache(val grid: DepthGrid, val strength: Double, val shade: FloatArray?)
 
     private class SlopeCache(val grid: DepthGrid, val slopes: FloatArray)
+
+    /** What a layer's reused picture shows: [source] drawn in [ramp], with the shallow-water mark at [mark]. */
+    private class DrawnPicture(val source: DepthSource, val ramp: DepthRampSettings, val mark: Double, val bitmap: Bitmap) {
+        fun shows(source: DepthSource, ramp: DepthRampSettings, mark: Double): Boolean =
+            this.source === source && this.ramp == ramp && this.mark == mark
+    }
+
+    /** Guarded by [renderLock]; a picture in it is only read holding its layer's [drawLockFor]. */
+    private val drawnPictures = mutableMapOf<String, DrawnPicture>()
 
     /** Guarded by [renderLock]. */
     private val shades = mutableMapOf<String, ShadeCache>()

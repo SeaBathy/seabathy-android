@@ -20,6 +20,12 @@ import au.opendepth.app.R
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.model.WaypointIcon
 import au.opendepth.app.model.WaypointPhoto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -195,16 +201,22 @@ class WaypointEditDialog(
 
         // Photos, each with the conditions when it was taken.
         val photos = waypoint.photos.orEmpty()
+        // Each thumbnail and its photo, filled in once the dialog is up (below).
+        val thumbs = mutableListOf<Pair<ImageView, WaypointPhoto>>()
+        val photoScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         if (photos.isNotEmpty() || onAddPhoto != null) {
             card.addView(panels.sectionHeader("PHOTOS"))
             val strip = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for (photo in photos.asReversed()) {
-                strip.addView(ImageView(context).apply {
+                val thumb = ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     contentDescription = "Photo taken ${stamp(photo.takenMillis)}"
-                    setImageBitmap(decode(waypointPhotoFile(photosDir, photo.file), context.dp(THUMB_DP)))
+                    // A plain square until the photo has been read.
+                    setBackgroundColor(palette.surface)
                     setOnClickListener { showPhoto(waypoint, photo, onChanged) { dialog.dismiss() } }
-                }, LinearLayout.LayoutParams(context.dp(THUMB_DP), context.dp(THUMB_DP)).apply { marginEnd = context.dp(6) })
+                }
+                strip.addView(thumb, LinearLayout.LayoutParams(context.dp(THUMB_DP), context.dp(THUMB_DP)).apply { marginEnd = context.dp(6) })
+                thumbs += thumb to photo
             }
             if (photos.isNotEmpty()) {
                 card.addView(HorizontalScrollView(context).apply { addView(strip) })
@@ -292,24 +304,40 @@ class WaypointEditDialog(
             decorView.setBackgroundColor(Color.TRANSPARENT)
         }
         dialog.setOnShowListener {
-            dialog.window?.setLayout(
-                (context.resources.displayMetrics.widthPixels * WIDTH_FRACTION).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            dialog.fitToScreen { window ->
+                window.setLayout(
+                    (context.resources.displayMetrics.widthPixels * WIDTH_FRACTION).toInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
         }
+        dialog.setOnDismissListener { photoScope.cancel() }
 
         dialog.show()
+
+        // The photos are read and scaled away from the screen's thread, one at a time, and
+        // each shows as it is ready: a waypoint with many photos opens at once.
+        if (thumbs.isNotEmpty()) {
+            val thumbPx = context.dp(THUMB_DP)
+            photoScope.launch {
+                for ((thumb, photo) in thumbs) {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        decode(waypointPhotoFile(photosDir, photo.file), thumbPx)
+                    }
+                    thumb.setImageBitmap(bitmap)
+                }
+            }
+        }
     }
 
     /** A photo full width, with the conditions it was saved with. */
     private fun showPhoto(waypoint: Waypoint, photo: WaypointPhoto, onChanged: () -> Unit, closeEditor: () -> Unit) {
         val body = panels.body()
-        val file = waypointPhotoFile(photosDir, photo.file)
-        body.addView(ImageView(context).apply {
+        val image = ImageView(context).apply {
             adjustViewBounds = true
             contentDescription = "Photo of ${waypoint.name}"
-            setImageBitmap(decode(file, context.resources.displayMetrics.widthPixels))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        body.addView(image, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         body.addView(panels.sectionHeader(stamp(photo.takenMillis).uppercase(Locale.getDefault())))
         body.addView(panels.caption(
             // Gson leaves a missing list null, whatever the type says.
@@ -324,13 +352,19 @@ class WaypointEditDialog(
             panels.confirm("Delete this photo?", "The conditions saved with it go too.", confirmLabel = "Delete") {
                 waypoint.photos?.remove(photo)
                 if (waypoint.photos?.isEmpty() == true) waypoint.photos = null
-                file?.delete()
+                waypointPhotoFile(photosDir, photo.file)?.delete()
                 onChanged()
                 view.dismiss()
                 closeEditor()
             }
         })
-        view = panels.showPanel(waypoint.name, body)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        view = panels.showPanel(waypoint.name, body, onDismiss = { scope.cancel() })
+        // A full-size photo takes a moment to read: it is read away from the screen's thread.
+        val px = context.resources.displayMetrics.widthPixels
+        scope.launch {
+            image.setImageBitmap(withContext(Dispatchers.IO) { decode(waypointPhotoFile(photosDir, photo.file), px) })
+        }
     }
 
     /** A JPEG scaled down to about [px] across, upright, or null if it can't be read. */

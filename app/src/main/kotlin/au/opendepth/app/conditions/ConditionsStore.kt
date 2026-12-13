@@ -183,6 +183,16 @@ class ConditionsStore(private val dir: File) {
                 out.writeInt(area.source)
                 // The source says outright whether the wind is the backup's (files before this: guessed when read).
                 out.writeBoolean(true)
+                // Who made each picture, where that was recorded (files before this: not known). Left
+                // out when there is none, so a file without pictures ends as before.
+                val sources = area.satellites.mapNotNull { (kind, sat) -> sat.source?.let { kind to it } }
+                if (sources.isNotEmpty()) {
+                    out.writeInt(sources.size)
+                    for ((kind, source) in sources) {
+                        out.writeUTF(kind.name)
+                        out.writeUTF(source)
+                    }
+                }
             }
         }
 
@@ -225,6 +235,15 @@ class ConditionsStore(private val dir: File) {
                 val belowDepth = runCatching { input.readInt() }.getOrDefault(ConditionsArea.DEFAULT_BELOW_DEPTH_M)
                 var source = runCatching { input.readInt() }.getOrDefault(ConditionsArea.SOURCE_MAIN)
                 val windSaid = runCatching { input.readBoolean() }.getOrDefault(false)
+                // Who made each picture, where that was recorded (files before this: none known).
+                val sources = HashMap<String, String>()
+                runCatching {
+                    repeat(input.readInt()) {
+                        val kind = input.readUTF()
+                        sources[kind] = input.readUTF()
+                    }
+                }
+                for (entry in satellites.entries) sources[entry.key.name]?.let { entry.setValue(entry.value.from(it)) }
                 // Saved before the backup's wind was marked: the main service's wind always has gusts, the backup's never.
                 if (!windSaid && source == ConditionsArea.SOURCE_MAIN && forecast != null &&
                     forecast.has(ForecastField.WIND_U) && !forecast.has(ForecastField.GUST)

@@ -75,6 +75,20 @@ class GdalTileSource private constructor(
     private val readerSlots = Semaphore(READERS)
 
     /**
+     * A handle of its own for [sampleMetres], under [pointLock]: the depth
+     * under the boat (SHALLOW AHEAD) and the depth readout must not wait
+     * behind a whole-survey read on [lock] ([readArea], [previewGrid]), which
+     * can take a minute on a big survey without overviews. Opened on first
+     * use, closed with the source. Lock order, where both are held: [lock]
+     * then [pointLock].
+     */
+    private val pointLock = Any()
+    /** Guarded by [pointLock]. */
+    private var pointReader: Reader? = null
+    /** Guarded by [pointLock]: set once opening [pointReader] failed, so it isn't tried at every fix. */
+    private var pointReaderFailed = false
+
+    /**
      * Guards the colour tile cache ([cache], [cacheRamp], [colourCacheBypassed])
      * separately from [lock]: a colour change clears the cache, and that must
      * not wait behind a multi-second GDAL read of a huge survey (it froze the
@@ -328,16 +342,46 @@ class GdalTileSource private constructor(
         val row = pixel[1].toInt()
         if (col !in 0 until nativeWidth || row !in 0 until nativeHeight) return null
 
+        // Through its own handle where there is one, so it never waits for [lock].
+        synchronized(pointLock) {
+            if (closed) return null
+            val reader = pointReaderLocked()
+            if (reader != null) return readPoint(reader.band, col, row)
+        }
         synchronized(lock) {
             if (closed) return null
-            val buffer = FloatArray(1)
-            val result = info.band.ReadRaster(col, row, 1, 1, 1, 1, gdalconstConstants.GDT_Float32, buffer)
-            if (result != gdalconstConstants.CE_None) return null
-
-            val raw = buffer[0]
-            if (GdalDepthImporter.isNoData(raw, info.noData)) return null
-            return (if (info.positiveDown) -raw else raw).toDouble()
+            return readPoint(info.band, col, row)
         }
+    }
+
+    /** The depth in cell ([col], [row]) of [band], or null for none. Called under the lock that guards [band]. */
+    private fun readPoint(band: Band, col: Int, row: Int): Double? {
+        val buffer = FloatArray(1)
+        val result = band.ReadRaster(col, row, 1, 1, 1, 1, gdalconstConstants.GDT_Float32, buffer)
+        if (result != gdalconstConstants.CE_None) return null
+
+        val raw = buffer[0]
+        if (GdalDepthImporter.isNoData(raw, info.noData)) return null
+        return (if (info.positiveDown) -raw else raw).toDouble()
+    }
+
+    /** [pointReader], opened now if need be; null if it can't be. Called under [pointLock], not closed. */
+    private fun pointReaderLocked(): Reader? {
+        pointReader?.let { return it }
+        if (pointReaderFailed) return null
+        val open = openReader ?: return null
+        return runCatching {
+            val dataset = open()
+            val band = dataset.GetRasterBand(1) ?: run {
+                dataset.delete()
+                ResourceTracker.gdalDatasetClosed()
+                error("no band")
+            }
+            Reader(dataset, band)
+        }.onFailure {
+            pointReaderFailed = true
+            DiagnosticLog.logError(TAG, "depth point reader FAILED; reading through the main handle", it)
+        }.getOrNull()?.also { pointReader = it }
     }
 
     /**
@@ -345,10 +389,21 @@ class GdalTileSource private constructor(
      * resolution or coarser (at most [maxDim] cells along the longer side) —
      * never finer, so the 3D view interpolates real cells instead of
      * repeating each one in steps. The returned grid's bounds are those of
-     * the whole source pixels actually read. Null when [area] misses the
-     * raster or the source is closed.
+     * the whole source pixels actually read, or for a survey resampled onto
+     * latitude/longitude (see [pixelsAreLatLng]) the part of [area] inside
+     * [bounds]. Null when [area] misses the raster or the source is closed.
      */
     fun readArea(area: GeoBounds, maxDim: Int): DepthGrid? {
+        if (!pixelsAreLatLng) {
+            val part = GeoBounds(
+                west = max(area.west, bounds.west),
+                south = max(area.south, bounds.south),
+                east = min(area.east, bounds.east),
+                north = min(area.north, bounds.north)
+            )
+            if (part.east <= part.west || part.north <= part.south) return null
+            return readResampled(part, maxDim)
+        }
         var minCol = Double.POSITIVE_INFINITY
         var maxCol = Double.NEGATIVE_INFINITY
         var minRow = Double.POSITIVE_INFINITY
@@ -408,6 +463,58 @@ class GdalTileSource private constructor(
     }
 
     /**
+     * True when the survey's own pixels already form a north-up
+     * latitude/longitude grid (geographic degrees, running west to east and
+     * north to south), so a window of them can be labelled with its corners.
+     * Anything else (UTM/MGA, Web Mercator, a raster stored south-up) is
+     * turned or stretched against latitude and longitude, and labelling its
+     * pixels that way put it hundreds of metres off: [readResampled] instead.
+     */
+    private val pixelsAreLatLng: Boolean =
+        info.projection is MapProjection.Geographic && info.transform.pixelWidth > 0.0 && info.transform.pixelHeight < 0.0
+
+    /** The survey's (column, row), fractional, at [lat]/[lng]. */
+    private fun pixelAt(lat: Double, lng: Double): DoubleArray {
+        val projected = info.projection.forward(lat, lng)
+        return info.transform.toPixel(projected[0], projected[1])
+    }
+
+    /**
+     * Depths over [area] on a true north-up latitude/longitude grid, each
+     * cell taken from where it really lies in the survey (see
+     * [LatLngGridWindow]), as the map tiles are. The same detail rules as
+     * [readArea]. Null when [area] misses the raster or the source is closed.
+     */
+    private fun readResampled(area: GeoBounds, maxDim: Int): DepthGrid? {
+        val window = LatLngGridWindow.plan(area, maxDim, nativeWidth, nativeHeight) { lat, lng -> pixelAt(lat, lng) }
+            ?: return null
+        val decoded = synchronized(lock) {
+            if (closed) return null
+            GdalDepthImporter.readDecimatedWindow(
+                band = info.band,
+                sourceXOffset = window.sourceX,
+                sourceYOffset = window.sourceY,
+                sourceXSize = window.sourceWidth,
+                sourceYSize = window.sourceHeight,
+                outWidth = window.readWidth,
+                outHeight = window.readHeight,
+                noData = info.noData,
+                positiveDown = info.positiveDown
+            )
+        }
+        val values = window.resample(decoded, nativeWidth, nativeHeight)
+        return DepthGrid(
+            bounds = window.bounds,
+            cols = window.cols,
+            rows = window.rows,
+            values = values,
+            shallowestMetres = shallowestMetres,
+            deepestMetres = deepestMetres,
+            coveredCells = values.count { !it.isNaN() }
+        )
+    }
+
+    /**
      * GDAL's approximate histogram (it reads overviews, or skips through the
      * file), so even a survey of several hundred MB answers in a second or two.
      */
@@ -436,6 +543,14 @@ class GdalTileSource private constructor(
         synchronized(lock) {
             cachedPreview?.let { return it }
             check(!closed) { "GDAL tile source is closed" }
+
+            // A projected or south-up survey is put on a true latitude/longitude grid.
+            if (!pixelsAreLatLng) {
+                readResampled(bounds, GeoTiffReader.DEFAULT_MAX_DIMENSION)?.let { grid ->
+                    cachedPreview = grid
+                    return grid
+                }
+            }
 
             val longestEdge = max(nativeWidth, nativeHeight)
             val scale = if (longestEdge <= GeoTiffReader.DEFAULT_MAX_DIMENSION) {
@@ -661,6 +776,14 @@ class GdalTileSource private constructor(
                 }
                 allReaders.clear()
                 idleReaders.clear()
+            }
+            // Likewise the point reader: a depth read in progress finishes first.
+            synchronized(pointLock) {
+                pointReader?.let { reader ->
+                    runCatching { reader.dataset.delete() }
+                    ResourceTracker.gdalDatasetClosed()
+                }
+                pointReader = null
             }
         }
     }

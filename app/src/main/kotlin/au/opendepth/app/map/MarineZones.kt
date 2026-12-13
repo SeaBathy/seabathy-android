@@ -97,7 +97,7 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
 
     /** The zone areas: under the buoys and the user's own marks. */
     fun addAreas(style: Style) {
-        style.addSource(GeoJsonSource(ZONES_SOURCE, URI("asset://zones/zones.geojson")))
+        style.addSource(GeoJsonSource(ZONES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
         val c = Expression.get("c")
         val colour = Expression.match(c, Expression.literal(GEN_COLOUR), Expression.stop("nt", NT_COLOUR), Expression.stop("lim", LIM_COLOUR))
         style.addLayer(FillLayer(ZONE_FILL, ZONES_SOURCE).withProperties(
@@ -129,8 +129,8 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
 
     /** Names and ramps: above everything else on the chart. */
     fun addPoints(style: Style) {
-        style.addSource(GeoJsonSource(PLACES_SOURCE, URI("asset://zones/places.geojson")))
-        style.addSource(GeoJsonSource(RAMPS_SOURCE, URI("asset://zones/ramps.geojson")))
+        style.addSource(GeoJsonSource(PLACES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        style.addSource(GeoJsonSource(RAMPS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
         style.addImage(RAMP_ICON, rampIcon())
         val k = Expression.get("k")
         val underwater = Expression.`in`(k, Expression.literal(arrayOf("reef", "shoal", "bank", "seamount")))
@@ -165,9 +165,22 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
         apply()
     }
 
+    /** The style the bundled files were given to, and which of them it has (each is read on first use). */
+    private var givenStyle: Style? = null
+    private val given = mutableSetOf<String>()
+
     /** Shows and filters the layers for the current choices. */
     fun apply() {
         val style = mapHolder.style ?: return
+        if (givenStyle !== style) { givenStyle = style; given.clear() }
+        fun give(source: String, uri: String) {
+            if (source in given) return
+            val target = style.getSourceAs<GeoJsonSource>(source) ?: return
+            runCatching { target.setUri(URI(uri)) }.onSuccess { given += source }
+        }
+        if (mode != ZoneMode.OFF) give(ZONES_SOURCE, "asset://zones/zones.geojson")
+        if (names) give(PLACES_SOURCE, "asset://zones/places.geojson")
+        if (ramps) give(RAMPS_SOURCE, "asset://zones/ramps.geojson")
         fun vis(on: Boolean) = PropertyFactory.visibility(if (on) Property.VISIBLE else Property.NONE)
         // Seasonal zones out of season are left out. The date is taken each time the layers are set
         // up (at every start of the chart and every change here): to the day is close enough.

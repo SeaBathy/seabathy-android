@@ -62,7 +62,13 @@ class TileFetchClient {
             nextStartAt = start + gapMs
             wait = start - now
         }
-        if (wait > 0) Thread.sleep(wait)
+        // In short steps, so a cancelled download isn't held up by a long pause the server asked for.
+        var left = wait
+        while (left > 0 && !cancelled) {
+            val step = minOf(left, CANCEL_CHECK_MS)
+            Thread.sleep(step)
+            left -= step
+        }
     }
 
     private fun onSuccess() = synchronized(paceLock) {
@@ -118,20 +124,30 @@ class TileFetchClient {
         cancelled = false
     }
 
-    /** A single tile's raw bytes, retried a few times for transient failures, or null once genuinely given up on. */
-    fun fetchTile(urlTemplate: String, z: Int, x: Int, y: Int): ByteArray? {
+    /** A single tile's raw bytes, retried a few times for transient failures, or null when there is none or it was given up on. */
+    fun fetchTile(urlTemplate: String, z: Int, x: Int, y: Int): ByteArray? =
+        (fetchForDownload(urlTemplate, z, x, y) as? FetchOutcome.Success)?.bytes
+
+    /**
+     * A single tile for the offline download, retried a few times for transient failures:
+     * [FetchOutcome.Success], [FetchOutcome.NoTile] (the server has none there: blank, nothing to
+     * retry), or anything else once genuinely given up on.
+     */
+    fun fetchForDownload(urlTemplate: String, z: Int, x: Int, y: Int): FetchOutcome {
         val url = TileSampler.urlFor(urlTemplate, z, x, y)
-        val data = retryingFetcher.fetch(url)
-        if (data == null) logFailure("tile fetch failed (after retries): z=$z x=$x y=$y url=${redactUrl(url)}")
-        return data
+        val outcome = retryingFetcher.fetchOutcome(url)
+        if (outcome !is FetchOutcome.Success && outcome !is FetchOutcome.NoTile) {
+            logFailure("tile fetch failed (after retries): z=$z x=$x y=$y url=${redactUrl(url)}")
+        }
+        return outcome
     }
 
     /** Plain `(url) -> bytes?` shape [TileSampler] expects. */
     fun fetch(url: String): ByteArray? = retryingFetcher.fetch(url)
 
     /**
-     * A 404 or other client error is [FetchOutcome.Permanent] (no tile there).
-     * 429, 5xx and any exception (DNS, timeout, reset) are
+     * A 404, 410, 204 or empty reply is [FetchOutcome.NoTile] (no tile there). Another client
+     * error is [FetchOutcome.Permanent]. 429, 5xx and any exception (DNS, timeout, reset) are
      * [FetchOutcome.Retryable].
      */
     private fun attemptFetch(url: String): FetchOutcome {
@@ -142,6 +158,11 @@ class TileFetchClient {
                 Request.Builder().url(url).header("User-Agent", "SeaBathy/${BuildConfig.VERSION_NAME} (Android map download)").build()
             ).execute().use { response ->
                 when {
+                    // "No content": some servers answer this for empty sea or outside their coverage.
+                    response.code == 204 -> {
+                        onSuccess()
+                        FetchOutcome.NoTile
+                    }
                     response.isSuccessful -> {
                         val body = response.body ?: return FetchOutcome.Retryable()
                         // Bounded read: a misbehaving custom source must not be able to exhaust memory.
@@ -151,7 +172,8 @@ class TileFetchClient {
                             FetchOutcome.Permanent
                         } else {
                             onSuccess()
-                            FetchOutcome.Success(source.buffer.readByteArray())
+                            val bytes = source.buffer.readByteArray()
+                            if (bytes.isEmpty()) FetchOutcome.NoTile else FetchOutcome.Success(bytes)
                         }
                     }
                     response.code == 429 || response.code == 503 -> {
@@ -163,6 +185,11 @@ class TileFetchClient {
                         onRefused()
                         logFailure("refused: url=${redactUrl(url)} status=${response.code}")
                         FetchOutcome.Permanent
+                    }
+                    // Not found or gone: the server has no tile here (open sea, outside its coverage).
+                    response.code in NO_TILE_HTTP_CODES -> {
+                        logFailure("no tile here: url=${redactUrl(url)} status=${response.code}")
+                        FetchOutcome.NoTile
                     }
                     response.code in RETRYABLE_HTTP_CODES -> {
                         logFailure("retryable http status: url=${redactUrl(url)} status=${response.code}")
@@ -227,9 +254,13 @@ class TileFetchClient {
         private const val TAG = "OfflineTileDownload"
         /**
          * Server errors worth another try. "Slow down" (429, 503) and "refused" (401, 403) are
-         * handled before these; any other 4xx (404 above all) means "no tile here", not "try again".
+         * handled before these; any other 4xx means "no tile here" or a bad link, not "try again".
          */
         private val RETRYABLE_HTTP_CODES = setOf(500, 502, 504)
+        /** "No tile here": the download leaves these blank without counting them as failed or asking again. */
+        private val NO_TILE_HTTP_CODES = setOf(404, 410)
+        /** How often a long pause checks whether the download was cancelled. */
+        private const val CANCEL_CHECK_MS = 200L
         /** Far beyond any real 256px raster tile. */
         private const val MAX_TILE_BYTES = 8L * 1024 * 1024
     }

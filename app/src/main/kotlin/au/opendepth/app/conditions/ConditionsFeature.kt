@@ -150,7 +150,8 @@ class ConditionsFeature(
             parallel = Dispatchers.IO,
             timer = { delayMs, run ->
                 val r = Runnable(run)
-                ticker.postDelayed(r, delayMs)
+                // Nothing waits once the screen is gone: a waiting timer would hold on to it.
+                if (!released) ticker.postDelayed(r, delayMs)
                 ({ ticker.removeCallbacks(r) })
             },
             events = object : WeatherEvents {
@@ -746,9 +747,9 @@ class ConditionsFeature(
         released = true
         work.close()
         downloads.close()
-        ticker.removeCallbacks(tick)
-        ticker.removeCallbacks(play)
-        ticker.removeCallbacks(cameraSettled)
+        // Everything waiting on this screen's timer, the download engine's retries and holds too:
+        // those can wait hours, and would keep the closed screen in memory all that time.
+        ticker.removeCallbacksAndMessages(null)
         drawJob?.cancel()
     }
 
@@ -837,10 +838,14 @@ class ConditionsFeature(
             // The backup forecast, or its wind standing in for the main one's.
             if (f != null && a.isBackup) add("NOAA GFS and WaveWatch III (PacIOOS)")
             else if (f != null && a.windFromBackup) add("NOAA GFS (PacIOOS)")
-            if (a.satellites.keys.any { it != SatelliteKind.TEMP_BELOW }) add("NOAA CoastWatch")
+            // Water clarity is Copernicus Marine's, or NASA's when that can't be had: both are
+            // credited for a picture saved before the app noted which.
+            val clarity = a.satellites[SatelliteKind.WATER_CLARITY]
+            val clarityNasa = clarity?.maybeNasa == true
+            if (a.satellites.keys.any { it != SatelliteKind.TEMP_BELOW && it != SatelliteKind.WATER_CLARITY } || clarityNasa) add("NOAA CoastWatch")
             if (SatelliteKind.SEA_TEMP in a.satellites) add("NASA JPL MUR")
-            if (SatelliteKind.WATER_CLARITY in a.satellites) add("Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279")
-            if (SatelliteKind.WATER_CLARITY in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
+            if (clarity?.maybeCopernicus == true) add("Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279")
+            if (clarityNasa || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
             if (SatelliteKind.SEA_LEVEL in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("contains modified Copernicus Sentinel data")
             if (SatelliteKind.SEA_LEVEL in a.satellites) add("AVISO+")
             if (SatelliteKind.TEMP_BELOW in a.satellites) add("HYCOM")

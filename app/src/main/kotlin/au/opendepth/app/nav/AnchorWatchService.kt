@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -68,6 +69,13 @@ class AnchorWatchService : Service() {
                 enableVibration(false)
             }
         )
+        // Android's own sound and vibration: when this shows, SeaBathy can't sound the alarm itself.
+        notificationManager.createNotificationChannel(
+            NotificationChannel(CHANNEL_STOPPED, "Anchor alarm stopped", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "The anchor watch had to stop, so the alarm can't sound"
+                enableVibration(true)
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -75,7 +83,14 @@ class AnchorWatchService : Service() {
             AnchorMonitor.silence()
             return START_STICKY
         }
-        if (!AnchorMonitor.isWatching(this) || !hasLocationPermission()) {
+        if (!AnchorMonitor.isWatching(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!hasLocationPermission()) {
+            // Restarted by Android after precise location was taken away: the anchor is still set,
+            // but nothing can watch it. Say so rather than stop without a word.
+            showStopped("SeaBathy no longer has precise location, so the anchor alarm can't sound. Tap to open SeaBathy and allow it.")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -83,9 +98,13 @@ class AnchorWatchService : Service() {
             ServiceCompat.startForeground(this, WATCH_ID, watchNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         }.onFailure { DiagnosticLog.logError(TAG, "couldn't start the anchor watch in the foreground", it) }.isSuccess
         if (!started) {
+            // Usually Android restarting the watch from the background after SeaBathy was closed,
+            // which it may refuse. Opening SeaBathy starts the watch again.
+            showStopped("Android stopped the anchor watch, so the alarm can't sound. Tap to open SeaBathy and start it again.")
             stopSelf()
             return START_NOT_STICKY
         }
+        notificationManager.cancel(STOPPED_ID)
         if (!isRunning) {
             isRunning = true
             acquireWakeLock()
@@ -218,6 +237,28 @@ class AnchorWatchService : Service() {
             .build()
     }
 
+    /**
+     * The watch couldn't run: a loud notice instead of the silent watch notification, as the
+     * alarm can't sound now. Tapping it opens SeaBathy, which starts the watch again.
+     */
+    private fun showStopped(text: String) {
+        runCatching {
+            notificationManager.notify(
+                STOPPED_ID,
+                NotificationCompat.Builder(this, CHANNEL_STOPPED)
+                    .setSmallIcon(R.drawable.ic_anchor_line)
+                    .setContentTitle("Anchor alarm stopped")
+                    .setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setCategory(NotificationCompat.CATEGORY_ERROR)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setAutoCancel(true)
+                    .setContentIntent(openApp())
+                    .build()
+            )
+        }.onFailure { DiagnosticLog.logError(TAG, "couldn't show that the anchor watch stopped", it) }
+    }
+
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this,
         0,
@@ -231,11 +272,19 @@ class AnchorWatchService : Service() {
         var isRunning = false
             private set
 
+        /** Takes away the "anchor alarm stopped" notice (the anchor was lifted). */
+        fun clearStoppedNotice(context: Context) {
+            runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(STOPPED_ID) }
+        }
+
         private const val TAG = "AnchorWatchService"
         private const val CHANNEL_WATCH = "anchor_watch"
         private const val CHANNEL_ALARM = "anchor_alarm"
+        private const val CHANNEL_STOPPED = "anchor_stopped"
         private const val WATCH_ID = 4103
         private const val ALARM_ID = 4104
+        /** Not [ALARM_ID]: that one is taken away when the service stops. */
+        private const val STOPPED_ID = 4105
         private const val ACTION_SILENCE = "au.opendepth.app.nav.ACTION_SILENCE"
         private const val UPDATE_MS = 1_000L
         private const val TICK_MS = 5_000L

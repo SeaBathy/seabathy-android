@@ -170,6 +170,13 @@ class OfflineTileDownloadController(
                 quickEstimate
             }
 
+            // Refused here, before Download is offered, rather than filling the phone and failing part-way.
+            val freeBytes = withContext(Dispatchers.IO) { usableSpaceFor(offlineDownloadsDir(context)) }
+            notEnoughSpaceReason(estimate.estimatedBytes, freeBytes)?.let {
+                onFailure(it)
+                return@launch
+            }
+
             val basis = if (sampleResult.sampledSizes.isNotEmpty()) {
                 "from ${sampleResult.sampledSizes.size} sample tiles"
             } else {

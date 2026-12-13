@@ -112,15 +112,35 @@ class TideGraphView(context: Context) : View(context) {
     private val hourFormat = SimpleDateFormat("HH:mm", Locale.US)
     private val dayFormat = SimpleDateFormat("EEE d", Locale.US)
 
+    // Made once and reused on every draw.
+    private val cardRect = RectF()
+    private val bubbleRect = RectF()
+    private val curvePath = Path()
+    private val fillPath = Path()
+    private val date = Date()
+
+    private fun dateAt(timeMillis: Long): Date = date.apply { time = timeMillis }
+
+    /** Top and bottom of the plot area, leaving room for labels around it. */
+    private fun plotTop() = d(46f)
+    private fun plotBottom(viewHeight: Float) = viewHeight - d(62f)
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         setMeasuredDimension(w, d(250f).toInt())
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // The fill's fade spans the plot area, which only changes with the view's size.
+        fillPaint.shader = LinearGradient(0f, plotTop(), 0f, plotBottom(h.toFloat()), 0x6638BDF8, 0x0838BDF8, Shader.TileMode.CLAMP)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val width = width.toFloat()
         val height = height.toFloat()
-        canvas.drawRoundRect(RectF(0f, 0f, width, height), d(14f), d(14f), cardPaint)
+        cardRect.set(0f, 0f, width, height)
+        canvas.drawRoundRect(cardRect, d(14f), d(14f), cardPaint)
         val curve = curve ?: return
         val from = windowStartMillis
         val to = windowStartMillis + BEFORE_MS + AFTER_MS
@@ -135,8 +155,8 @@ class TideGraphView(context: Context) : View(context) {
         val right = width - d(12f)
         plotLeft = left
         plotRight = right
-        val top = d(46f)
-        val bottom = height - d(62f)
+        val top = plotTop()
+        val bottom = plotBottom(height)
         val minH = floor(samples.minOf { it.second } * 2) / 2
         val maxH = ceil(samples.maxOf { it.second } * 2) / 2
         val range = (maxH - minH).coerceAtLeast(0.5)
@@ -173,7 +193,7 @@ class TideGraphView(context: Context) : View(context) {
                 // Midnight: a dashed line, and the new day's name in the time row.
                 canvas.drawLine(x(t), top - d(6f), x(t), bottom, dayPaint)
                 if (kotlin.math.abs(x(t) - x(nowMillis)) > d(30f)) {
-                    val label = dayFormat.format(Date(t))
+                    val label = dayFormat.format(dateAt(t))
                     canvas.drawText(label, (x(t) - dayText.measureText(label) / 2).coerceIn(left, right - dayText.measureText(label)), bottom + d(52f), dayText)
                 }
             } else if (hour % 6 == 0 && kotlin.math.abs(x(t) - x(nowMillis)) > d(26f)) {
@@ -185,14 +205,14 @@ class TideGraphView(context: Context) : View(context) {
         }
 
         // The curve, with a soft fill below it.
-        val path = Path()
+        val path = curvePath.apply { reset() }
         samples.forEachIndexed { i, (t, v) -> if (i == 0) path.moveTo(x(t), y(v)) else path.lineTo(x(t), y(v)) }
-        val fill = Path(path).apply {
+        val fill = fillPath.apply {
+            set(path)
             lineTo(x(samples.last().first), bottom)
             lineTo(x(samples.first().first), bottom)
             close()
         }
-        fillPaint.shader = LinearGradient(0f, top, 0f, bottom, 0x6638BDF8, 0x0838BDF8, Shader.TileMode.CLAMP)
         canvas.drawPath(fill, fillPaint)
         canvas.drawPath(path, linePaint)
 
@@ -207,7 +227,7 @@ class TideGraphView(context: Context) : View(context) {
             // Already past: just the dot, so its label doesn't crowd the NOW marker.
             if (e.timeMillis < nowMillis) return@forEach
             val lx = cx.coerceIn(left + d(22f), right - d(22f))
-            val time = hourFormat.format(Date(e.timeMillis))
+            val time = hourFormat.format(dateAt(e.timeMillis))
             val metres = heightFormat.tideMark(v)
             if (e.isHigh) {
                 canvas.drawText(time, lx, cy - d(22f), markTime)
@@ -233,7 +253,7 @@ class TideGraphView(context: Context) : View(context) {
             val h = curve.heightAt(t) ?: return@let
             val rate = curve.rateMPerHour(t) ?: 0.0
             val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
-            drawCursor(canvas, x(t), y(h + offsetM), top, bottom, "${cursorFormat.format(Date(t))}   ${heightFormat.tideHeight(h + offsetM)} $arrow")
+            drawCursor(canvas, x(t), y(h + offsetM), top, bottom, "${cursorFormat.format(dateAt(t))}   ${heightFormat.tideHeight(h + offsetM)} $arrow")
         }
     }
 
@@ -244,7 +264,7 @@ class TideGraphView(context: Context) : View(context) {
         canvas.drawCircle(x, y, d(6f), dotRing)
         val w = bubbleText.measureText(label) + d(16f)
         val bx = (x - w / 2).coerceIn(d(4f), width - w - d(4f))
-        val rect = RectF(bx, d(4f), bx + w, d(28f))
+        val rect = bubbleRect.apply { set(bx, d(4f), bx + w, d(28f)) }
         canvas.drawRoundRect(rect, d(8f), d(8f), bubblePaint)
         canvas.drawText(label, rect.centerX(), rect.bottom - d(7f), bubbleText)
     }

@@ -85,12 +85,15 @@ class CopernicusClarityTest {
         val asked = mutableListOf<String>()
         val picture = CopernicusClarity.picture(-20.3, 148.9, -20.0, 149.2, now) { url ->
             asked += url
-            // Today's and yesterday's aren't out yet.
-            if ("TIME=2026-12-12" in url || "TIME=2026-12-11" in url) throw IOException("400 InvalidParameterValue time")
+            // Yesterday's isn't out yet (the service answers 400 InvalidParameterValue time).
+            if ("TIME=2026-12-11" in url) throw ConditionsClient.ServiceRefusedException("400 InvalidParameterValue time")
             tile(90, landBefore = 128)
         }
         assertEquals(java.time.Instant.parse("2026-12-10T12:00:00Z").toEpochMilli(), picture.dateMillis)
-        assertTrue(asked.drop(2).all { "TIME=2026-12-10" in it })
+        // Today's is never out yet, so it isn't asked for.
+        assertTrue(asked.none { "TIME=2026-12-12" in it })
+        assertTrue(asked.drop(1).all { "TIME=2026-12-10" in it })
+        assertEquals(SatelliteGrid.COPERNICUS, picture.source)
         val metres = 90 * CopernicusClarity.METRES_PER_LEVEL + CopernicusClarity.METRES_AT_ZERO
         val values = picture.values.filter { !it.isNaN() }
         assertTrue(values.isNotEmpty() && values.size < picture.values.size)
@@ -114,9 +117,74 @@ class CopernicusClarityTest {
         val nasa = mutableListOf<String>()
         val client = ConditionsClient(pause = {}, clock = { now },
             satelliteHttp = { url -> nasa += url; throw IOException("not wanted") },
-            satelliteBytes = { url -> if ("TIME=2026-12-1" in url && "TIME=2026-12-10" !in url) throw IOException("400") else tile(120) })
+            satelliteBytes = { url -> if ("TIME=2026-12-1" in url && "TIME=2026-12-10" !in url) throw ConditionsClient.ServiceRefusedException("400") else tile(120) })
         val picture = client.satellite(SatelliteKind.WATER_CLARITY, -20.3, 148.9, -20.0, 149.2)
         assertTrue(nasa.isEmpty())
         assertTrue(picture.values.all { !it.isNaN() })
+    }
+
+    // An area the size the app asks for (200 km round the boat): four tiles at zoom 7.
+    private val wide = doubleArrayOf(-35.8, 149.1, -32.0, 153.6)
+
+    @Test
+    fun `a wide area's tiles are asked for together, not one after another`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        // The tiles after the first each wait for another to be asked for at the same time.
+        val together = java.util.concurrent.CountDownLatch(2)
+        val overlapped = java.util.concurrent.atomic.AtomicBoolean(true)
+        val picture = CopernicusClarity.picture(wide[0], wide[1], wide[2], wide[3], now) { _ ->
+            if (asked.incrementAndGet() > 1) {
+                together.countDown()
+                if (!together.await(5, java.util.concurrent.TimeUnit.SECONDS)) overlapped.set(false)
+            }
+            tile(120)
+        }
+        assertTrue(asked.get() >= 4)
+        assertTrue("tiles were asked for one at a time", overlapped.get())
+        assertTrue(picture.values.all { !it.isNaN() })
+    }
+
+    @Test
+    fun `a tile that fails fails the picture with its own error, so NASA's is asked for`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val e = runCatching {
+            CopernicusClarity.picture(wide[0], wide[1], wide[2], wide[3], now) { _ ->
+                if (asked.incrementAndGet() == 3) throw java.net.SocketTimeoutException("slow tile")
+                tile(120)
+            }
+        }.exceptionOrNull()
+        assertTrue("$e", e is java.net.SocketTimeoutException)
+    }
+
+    @Test
+    fun `a tile whose server is busy for a moment is asked for again after a pause`() {
+        val busy = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val pauses = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        // Each tile after the first is busy twice, then comes.
+        val picture = CopernicusClarity.picture(wide[0], wide[1], wide[2], wide[3], now, pause = { pauses += it }) { url ->
+            if (asked.incrementAndGet() > 1 && busy.merge(url, 1, Int::plus)!! <= 2) {
+                throw ConditionsClient.ServiceBusyException("Copernicus Marine isn't answering just now (503)")
+            }
+            tile(120)
+        }
+        assertTrue(picture.values.all { !it.isNaN() })
+        assertTrue(busy.size >= 3)
+        // 3 s, then 6 s, for each.
+        assertEquals(busy.size * 2, pauses.size)
+        assertEquals(busy.size, pauses.count { it == CopernicusClarity.BUSY_PAUSE_MS })
+        assertEquals(busy.size, pauses.count { it == 2 * CopernicusClarity.BUSY_PAUSE_MS })
+    }
+
+    @Test
+    fun `a tile still busy after every try fails the picture, so NASA's is asked for`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val e = runCatching {
+            CopernicusClarity.picture(wide[0], wide[1], wide[2], wide[3], now, pause = {}) { _ ->
+                if (asked.incrementAndGet() > 1) throw ConditionsClient.ServiceBusyException("Copernicus Marine isn't answering just now (503)")
+                tile(120)
+            }
+        }.exceptionOrNull()
+        assertTrue("$e", e is ConditionsClient.ServiceBusyException)
     }
 }

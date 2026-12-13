@@ -89,6 +89,8 @@ object AnchorMonitor {
         } else {
             lastFix = null
             context.stopService(Intent(context, AnchorWatchService::class.java))
+            // Anchor lifted: an "anchor alarm stopped" notice left from before no longer applies.
+            AnchorWatchService.clearStoppedNotice(context)
         }
         updateSound(context)
         notifyListeners()
@@ -122,9 +124,12 @@ object AnchorMonitor {
         notifyListeners()
     }
 
-    /** Stops the sound until the alarm clears and comes back. */
-    fun silence() {
-        if (!logic.silence()) return
+    /**
+     * Stops the sound until the alarm clears and comes back. With [shown] (the alarm on screen when
+     * Silence was tapped) nothing is silenced if a different alarm has taken its place.
+     */
+    fun silence(shown: AnchorAlarm? = null) {
+        if (!logic.silence(shown)) return
         hush()
         notifyListeners()
     }

@@ -14,7 +14,13 @@ import android.widget.TextView
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.util.CoordinateFormatter
 
-/** Renders the searchable waypoint list in the side panel. */
+/**
+ * Renders the searchable waypoint list in the side panel.
+ *
+ * An imported GPX file can hold thousands of marks, and the list is drawn again whenever
+ * one changes, so it shows [PAGE_SIZE] at a time with a row that shows more, and a search
+ * is drawn once the typing pauses rather than on every letter.
+ */
 class WaypointPanelBinder(
     private val context: Context,
     private val container: LinearLayout,
@@ -25,17 +31,53 @@ class WaypointPanelBinder(
     private val palette = AppTheme.palette
 
     fun rebuild() {
+        // A search typed before a waypoint changed stays, and the list is drawn for it again.
+        val keptQuery = (container.getChildAt(0) as? EditText)?.text?.toString().orEmpty()
+        // As many rows as were listed for that search stay listed, so a change far down doesn't jump back to the top.
+        val keptShown = (container.tag as? ShownRows)?.takeIf { it.query == keptQuery }?.count ?: 0
         container.removeAllViews()
 
         val search = searchField()
+        if (keptQuery.isNotEmpty()) {
+            search.setText(keptQuery)
+            search.setSelection(keptQuery.length)
+        }
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-        fun draw(query: String) {
-            list.removeAllViews()
-            val matches = waypoints.filter { waypoint ->
-                waypoint.name.contains(query, ignoreCase = true) ||
-                    waypoint.desc.orEmpty().contains(query, ignoreCase = true)
+        var matches = emptyList<Waypoint>()
+        var shown = 0
+        var drawnQuery = ""
+        val more = TextView(context).apply {
+            textSize = 12f
+            setTextColor(palette.accent)
+            gravity = Gravity.CENTER
+            minHeight = context.dp(44)
+            setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(10))
+            isClickable = true
+            isFocusable = true
+        }
+
+        /** Adds the next page of matches under those shown, and the "show more" row if any are left. */
+        fun showMore(page: Int = PAGE_SIZE) {
+            list.removeView(more)
+            val next = nextShownCount(matches.size, shown, page)
+            for (index in shown until next) list.addView(row(matches[index], search))
+            shown = next
+            container.tag = ShownRows(drawnQuery, shown)
+            val left = matches.size - shown
+            if (left > 0) {
+                more.text = "Show ${minOf(PAGE_SIZE, left)} more ($left not listed yet)"
+                list.addView(more)
             }
+        }
+        more.setOnClickListener { showMore() }
+
+        fun draw(query: String, keep: Int = 0) {
+            list.removeAllViews()
+            matches = waypointMatches(waypoints, query)
+            shown = 0
+            drawnQuery = query
+            container.tag = ShownRows(query, 0)
 
             if (matches.isEmpty()) {
                 list.addView(
@@ -58,9 +100,13 @@ class WaypointPanelBinder(
                 return
             }
 
-            matches.forEach { waypoint -> list.addView(row(waypoint, search)) }
+            showMore(maxOf(PAGE_SIZE, keep))
         }
 
+        // Drawn once the typing pauses: each letter only restarts the wait.
+        val settled = Runnable {
+            if (list.isAttachedToWindow) draw(search.text?.toString().orEmpty())
+        }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(
                 value: CharSequence?,
@@ -74,7 +120,10 @@ class WaypointPanelBinder(
                 start: Int,
                 before: Int,
                 count: Int
-            ) = draw(value?.toString().orEmpty())
+            ) {
+                list.removeCallbacks(settled)
+                list.postDelayed(settled, SEARCH_SETTLE_MS)
+            }
 
             override fun afterTextChanged(value: Editable?) = Unit
         })
@@ -92,7 +141,7 @@ class WaypointPanelBinder(
             }
         )
         container.addView(list)
-        draw("")
+        draw(keptQuery, keptShown)
     }
 
     private fun searchField(): EditText = EditText(context).apply {
@@ -202,4 +251,26 @@ class WaypointPanelBinder(
             as? InputMethodManager
         manager?.hideSoftInputFromWindow(view.windowToken, 0)
     }
+
+    companion object {
+        /** How many waypoints are listed at first, and added by each "show more". */
+        const val PAGE_SIZE = 50
+
+        /** How long the typing in the search box pauses before the list is drawn for it. */
+        private const val SEARCH_SETTLE_MS = 250L
+    }
 }
+
+/** The waypoints whose name or notes contain [query], in any case, in list order. Pure, unit-tested. */
+internal fun waypointMatches(waypoints: List<Waypoint>, query: String): List<Waypoint> =
+    waypoints.filter { waypoint ->
+        waypoint.name.contains(query, ignoreCase = true) ||
+            waypoint.desc.orEmpty().contains(query, ignoreCase = true)
+    }
+
+/** How many rows were listed, and for which search, kept on the list's container between rebuilds. */
+private data class ShownRows(val query: String, val count: Int)
+
+/** How many of [total] matches are listed after the next "show more", with [shown] listed now. Pure, unit-tested. */
+internal fun nextShownCount(total: Int, shown: Int, page: Int = WaypointPanelBinder.PAGE_SIZE): Int =
+    minOf(total, shown + page).coerceAtLeast(0)

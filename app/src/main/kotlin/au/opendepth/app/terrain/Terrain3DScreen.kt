@@ -298,6 +298,11 @@ class Terrain3DScreen(
         rebuildJob?.cancel()
         rebuildJob = null
         mainHandler.removeCallbacks(watchdog)
+        // Nothing open or opening (the app going away without 3D, or closed
+        // already): leave the saved marker and safety level alone. Writing
+        // this instance's fresh values wiped the record of a 3D session that
+        // took the app down, and a second close stepped safety down again.
+        if (opening == null && webView == null) return
         // A long, trouble-free session earns a step back up.
         if (recoveries == 0 && safety > 0 && SystemClock.elapsedRealtime() - openedAt > TRUSTED_SESSION_MS) safety--
         customPrefs.edit().putBoolean(OPEN_KEY, false).putInt(SAFETY_KEY, safety).apply()

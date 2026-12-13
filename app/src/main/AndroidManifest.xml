@@ -49,6 +49,10 @@
             android:name=".track.TrackRecordingService"
             android:exported="false"
             android:foregroundServiceType="location"/>
+        <service
+            android:name=".nav.MobWaitService"
+            android:exported="false"
+            android:foregroundServiceType="location"/>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

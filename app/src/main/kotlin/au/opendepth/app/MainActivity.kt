@@ -83,6 +83,7 @@ import au.opendepth.app.ui.ToolMode
 import au.opendepth.app.ui.WaypointEditDialog
 import au.opendepth.app.ui.WaypointPanelBinder
 import au.opendepth.app.ui.XyzTileDialog
+import com.google.android.material.snackbar.Snackbar
 import com.google.gson.Gson
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -173,6 +174,14 @@ class MainActivity : AppCompatActivity() {
 
     /** When the chart's place was last saved (elapsed realtime), see [CAMERA_SAVE_MS]. */
     private var cameraSavedAt = 0L
+
+    /**
+     * The chart's place, in its own small file ([CAMERA_PREFERENCES_NAME]): saved every few
+     * seconds while following the boat, it no longer rewrites the main settings file, with all
+     * the waypoints, routes and layers, each time.
+     */
+    private lateinit var cameraPreferences: SharedPreferences
+    private lateinit var cameraSettings: AppSettingsRepository
     private lateinit var scaleBar: au.opendepth.app.ui.ChartScaleBar
     private lateinit var creditsPanel: au.opendepth.app.ui.MapCreditsPanel
     /** The structure finder, drift planner and chartplotter export. */
@@ -231,9 +240,12 @@ class MainActivity : AppCompatActivity() {
     private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
+        askingLocation = false
         if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
             gpsController.start()
             watchForFirstFix()
+            // A man overboard pressed before location was allowed: the GPS is kept on for it now.
+            if (mob != null) au.opendepth.app.nav.MobWaitService.start(this)
         } else {
             // Drop back to off so the button does not claim to be tracking.
             gpsController.turnOff()
@@ -264,6 +276,7 @@ class MainActivity : AppCompatActivity() {
         // The one agreement that covers every feature (see SafetyTerms); posted so it sits above startup cards.
         window.decorView.post { au.opendepth.app.ui.SafetyTerms.showIfNeeded(this, preferences) }
         if (au.opendepth.app.backup.AppBackup.takeRestoreFailed(filesDir)) {
+            DiagnosticLog.log(TAG, "the backup chosen before the restart couldn't be restored: nothing was changed")
             window.decorView.post { showAlert("Couldn't restore the backup, so nothing was changed. The phone may be short of space: free some and restore it again.") }
         }
 
@@ -322,7 +335,10 @@ class MainActivity : AppCompatActivity() {
         layerPanel.rebuild()
 
         setupMap(savedInstanceState)
-        handleIncomingIntent(intent)
+        // Recreated after Android closed the app, or reopened from recents, the screen gets the
+        // intent it first opened with again: that was handled then (onNewIntent takes new taps).
+        val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromHistory) handleIncomingIntent(intent)
     }
 
     /**
@@ -415,6 +431,11 @@ class MainActivity : AppCompatActivity() {
         intent.action = null
         // The same download is also recorded for the in-app offer; offer it once.
         CompletedDownloads.clear(this)
+        // Already a layer (imported from the in-app offer, or the notification tapped twice): not added again.
+        if (overlays.layerWithSource(java.io.File(path).absolutePath) != null) {
+            toast("$sourceName is already loaded as a layer")
+            return
+        }
         closePanelsForImport()
         offlineDownloads.offerImportForCompletedDownload(path, sourceName, attribution)
     }
@@ -434,6 +455,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildDomain() {
         settingsRepository = AppSettingsRepository(preferences)
+        cameraPreferences = getSharedPreferences(CAMERA_PREFERENCES_NAME, MODE_PRIVATE)
+        cameraSettings = AppSettingsRepository(cameraPreferences)
         waypointStore = WaypointStore(WaypointRepository(preferences, gson))
         dataSourceStore = DataSourceStore(DataSourceRepository(preferences, gson))
 
@@ -552,9 +575,7 @@ class MainActivity : AppCompatActivity() {
                 override fun shareGpx(points: List<RoutePoint>, name: String) = shareRouteGpx(points, name)
                 override fun toast(message: String) = this@MainActivity.toastLong(message)
                 override fun alert(message: String) = showAlert(message)
-                override fun startGps() {
-                    if (gpsController.mode == GpsController.Mode.OFF) cycleGps()
-                }
+                override fun startGps() = startGpsAsked()
                 override fun closePanels() {
                     panels.dismissAll()
                     sidePanel.close()
@@ -593,9 +614,7 @@ class MainActivity : AppCompatActivity() {
                 override fun creditsChanged() = styleCoordinator.refreshAttribution()
                 override fun isOnline() = hasWorkingInternet()
                 override fun lastKnownPosition() = lastKnownPhonePosition()
-                override fun startGps() {
-                    if (gpsController.mode == GpsController.Mode.OFF) cycleGps()
-                }
+                override fun startGps() = startGpsAsked()
                 override fun isNavigating() = navFeature.isNavigating
             }
         )
@@ -673,9 +692,7 @@ class MainActivity : AppCompatActivity() {
                 override fun units() = navFeature.settings.units
                 override fun variation(lat: Double, lng: Double) = navFeature.variation(lat, lng)
                 override fun mapCentre() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
-                override fun startGps() {
-                    if (gpsController.mode == GpsController.Mode.OFF) cycleGps()
-                }
+                override fun startGps() = startGpsAsked()
                 override fun stopFollowing() {
                     if (gpsController.releaseFollow()) updateGpsButton()
                 }
@@ -773,11 +790,23 @@ class MainActivity : AppCompatActivity() {
     private fun watchConnectivity() {
         val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            // A new network, or the same one working again, is worth a fresh try of the online basemap at once.
+            private var lastNetwork: android.net.Network? = null
+            private var lastValidated = false
+
+            override fun onLost(network: android.net.Network) {
+                lastValidated = false
+            }
+
             override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
-                if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                val validated = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val newConnection = validated && (!lastValidated || network != lastNetwork)
+                lastValidated = validated
+                lastNetwork = network
+                if (!validated) return
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
-                    styleCoordinator.onConnectivityRestored()
+                    styleCoordinator.onConnectivityRestored(newConnection = newConnection)
                     if (::conditions.isInitialized) conditions.onConnectivityRestored()
                     if (::fishing.isInitialized) fishing.onConnectivityRestored()
                 }
@@ -804,7 +833,8 @@ class MainActivity : AppCompatActivity() {
         }
         views.mapView.getMapAsync { map ->
             mapHolder.map = map
-            map.cameraPosition = settingsRepository.loadCameraPosition()
+            // The first start after an update finds the place where the main settings kept it.
+            map.cameraPosition = (if (cameraPreferences.all.isEmpty()) settingsRepository else cameraSettings).loadCameraPosition()
             // The credits line under the chart names every source shown; MapLibre's
             // logo and its (i) button only took room at the bottom.
             map.uiSettings.isLogoEnabled = false
@@ -857,7 +887,7 @@ class MainActivity : AppCompatActivity() {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - cameraSavedAt >= CAMERA_SAVE_MS) {
                     cameraSavedAt = now
-                    settingsRepository.saveCameraPosition(position)
+                    cameraSettings.saveCameraPosition(position)
                 }
                 graticule.refresh()
                 // Contour lines are for the part of the chart on screen: worked out again once it rests.
@@ -1043,12 +1073,7 @@ class MainActivity : AppCompatActivity() {
             gpsController.start()
             watchForFirstFix()
         } else {
-            locationPermission.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            askLocationPermission()
         }
         updateGpsButton()
     }
@@ -1094,6 +1119,33 @@ class MainActivity : AppCompatActivity() {
                 GpsController.Mode.OFF -> AppTheme.palette.secondaryText
             }
         )
+    }
+
+    /** True while Android's location question is on screen: a second ask would be refused at once. */
+    private var askingLocation = false
+
+    /** Asks for location, unless already asking (Android answers a second ask "no" straight away). */
+    private fun askLocationPermission() {
+        if (askingLocation) return
+        askingLocation = true
+        locationPermission.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    /**
+     * A feature (track, anchor, fishing tools) needs the GPS: turned on if it is off, and if it is
+     * on but SeaBathy has no location permission (taken away in Android's settings), asked for again.
+     */
+    private fun startGpsAsked() {
+        if (gpsController.mode == GpsController.Mode.OFF) {
+            cycleGps()
+        } else if (!hasLocationPermission()) {
+            askLocationPermission()
+        }
     }
 
     private fun hasLocationPermission(): Boolean = ContextCompat.checkSelfPermission(
@@ -1779,8 +1831,48 @@ class MainActivity : AppCompatActivity() {
         var provisionalId: String? = null
     }
 
-    /** The man overboard waiting for a good fix, or null. Called off when the GPS is turned off. */
+    /**
+     * The man overboard waiting for a good fix, or null. Called off when the GPS is turned off.
+     * While one waits, the screen stays on and the GPS keeps running when SeaBathy is paused
+     * (see onPause): a screen timeout used to stop the GPS, so the mark waited in the dark and
+     * went down late, wherever the boat had got to by then.
+     */
     private var mob: PendingMob? = null
+        set(value) {
+            val wasWaiting = field != null
+            field = value
+            findViewById<android.view.View>(android.R.id.content)?.keepScreenOn = value != null
+            // A location foreground service keeps the GPS at full rate if the phone is locked meanwhile.
+            // Posted: a man overboard marked at once (a good fix already there) never starts it.
+            if (value != null && !wasWaiting) window.decorView.post { if (mob != null) au.opendepth.app.nav.MobWaitService.start(this) }
+            if (value == null && wasWaiting) au.opendepth.app.nav.MobWaitService.stop(this)
+            // Settled while SeaBathy was in the background: the GPS it kept on is let go, as onPause does.
+            // Posted, so it comes after this fix is handled: a mark starts steering, which asks for the
+            // GPS again, and would otherwise leave it running in the background.
+            if (value == null && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                window.decorView.post {
+                    if (mob == null && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) gpsController.stop()
+                }
+            }
+        }
+
+    /** The man overboard message on screen, replaced by the next one. */
+    private var mobNote: Snackbar? = null
+
+    /**
+     * A man overboard message: a bar along the bottom of the screen that stays until OK is tapped
+     * or the next message replaces it. A toast was cut to two lines on Android 12 and up, and gone
+     * in a few seconds, which lost the call for help.
+     */
+    private fun mobMessage(message: String) {
+        if (isFinishing || isDestroyed) return
+        val root = findViewById<android.view.View>(android.R.id.content) ?: return
+        mobNote?.dismiss()
+        mobNote = Snackbar.make(root, message, Snackbar.LENGTH_INDEFINITE)
+            .setTextMaxLines(MOB_MESSAGE_LINES)
+            .setAction("OK") { }
+            .also { it.show() }
+    }
 
     /**
      * Man overboard: marks the boat's position at a GPS fix that is recent and accurate (see
@@ -1797,12 +1889,12 @@ class MainActivity : AppCompatActivity() {
         if (mob === pending) followWithGps()
         if (mob !== pending || pending.provisionalId != null) return
         if (!gpsController.isLocationOn) {
-            toastLong("Man overboard NOT marked yet: Location is off. Turn it on in Android's settings and the mark goes down at the first good GPS fix. Call for help: VHF 16, 000 or your EPIRB.")
+            mobMessage("Man overboard NOT marked yet: Location is off. Turn it on in Android's settings and the mark goes down at the first good GPS fix. Call for help: VHF 16, 000 or your EPIRB.")
         } else {
-            toastLong("Man overboard: waiting for a good GPS fix, the mark goes down then. Steering back needs GPS and SeaBathy open. Call for help: VHF 16, 000 or your EPIRB.")
+            mobMessage("Man overboard: waiting for a good GPS fix, the mark goes down then. Steering back needs GPS and SeaBathy open. Call for help: VHF 16, 000 or your EPIRB.")
         }
         views.mapView.postDelayed({
-            if (mob === pending && pending.provisionalId == null) toastLong("Man overboard still NOT marked: no good GPS fix yet.")
+            if (mob === pending && pending.provisionalId == null) mobMessage("Man overboard still NOT marked: no good GPS fix yet. Call for help: VHF 16, 000 or your EPIRB.")
         }, MOB_STILL_WAITING_MS)
     }
 
@@ -1828,7 +1920,7 @@ class MainActivity : AppCompatActivity() {
             }
             MobFix.Action.GIVE_UP -> {
                 mob = null
-                toastLong("No good GPS fix came to correct the man overboard mark: it stays approximate.")
+                mobMessage("No good GPS fix came to correct the man overboard mark: it stays approximate.")
             }
         }
     }
@@ -1842,7 +1934,7 @@ class MainActivity : AppCompatActivity() {
     private fun cancelPendingMob() {
         val pending = mob ?: return
         mob = null
-        toastLong(
+        mobMessage(
             if (pending.provisionalId == null) "Man overboard NOT marked: the GPS is off."
             else "The man overboard mark stays approximate: the GPS is off."
         )
@@ -1871,7 +1963,7 @@ class MainActivity : AppCompatActivity() {
         pending.provisionalId = waypoint.id
         refreshWaypoints()
         vibrateMob()
-        toastLong("Man overboard marked at an approximate position, within about $within m. It moves to the first good GPS fix. Call for help too: VHF 16, 000 or your EPIRB.")
+        mobMessage("Man overboard marked at an approximate position, within about $within m. It moves to the first good GPS fix. Call for help too: VHF 16, 000 or your EPIRB.")
         navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, name)), name, quiet = true)
     }
 
@@ -1883,7 +1975,7 @@ class MainActivity : AppCompatActivity() {
         waypoint.lng = fix.longitude
         waypoint.desc = "Man overboard, marked at ${clockTime(pending.pressedAtMillis)}. Moved to a good GPS fix at ${clockTime(System.currentTimeMillis())}."
         refreshWaypoints()
-        toastLong("Man overboard position corrected to a good GPS fix. Steering back to it.")
+        mobMessage("Man overboard position corrected to a good GPS fix. Steering back to it.")
         navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, waypoint.name)), waypoint.name, quiet = true)
     }
 
@@ -1913,7 +2005,7 @@ class MainActivity : AppCompatActivity() {
         refreshWaypoints()
         navFeature.startNavigation(listOf(RoutePoint(fix.latitude, fix.longitude, name)), name, quiet = true)
         vibrateMob()
-        toastLong("Man overboard marked. Steering back to it while GPS works and SeaBathy stays open. Call for help too: VHF 16, 000 or your EPIRB.")
+        mobMessage("Man overboard marked. Steering back to it while GPS works and SeaBathy stays open. Call for help too: VHF 16, 000 or your EPIRB.")
     }
 
     private fun vibrateMob() {
@@ -1975,9 +2067,7 @@ class MainActivity : AppCompatActivity() {
         if (hasLocationPermission()) {
             gpsController.start()
         } else {
-            locationPermission.launch(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
+            askLocationPermission()
         }
         updateGpsButton()
     }
@@ -2476,13 +2566,19 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onPause() {
-        mapHolder.map?.cameraPosition?.let { settingsRepository.saveCameraPosition(it) }
+        mapHolder.map?.cameraPosition?.let {
+            cameraSettings.saveCameraPosition(it)
+            // Also in the main settings, once per pause (not every 10 s): a backup takes the chart's place from there.
+            settingsRepository.saveCameraPosition(it)
+        }
         downloadPrompts.onPause()
         navFeature.onPause()
         conditions.onPause()
         terrain3d.onPause()
         waypointStore.save()
-        gpsController.stop()
+        // A man overboard still waiting for its fix keeps the GPS (the screen locked, say): it is
+        // let go when the mark is settled or called off (see mob).
+        if (mob == null) gpsController.stop()
         views.mapView.onPause()
         super.onPause()
     }
@@ -2499,6 +2595,7 @@ class MainActivity : AppCompatActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         au.opendepth.app.geotiff.DepthGridRenderer.releasePool()
+        overlays.trimMemory(level)
         ResourceTracker.snapshot(this, "onTrimMemory level=$level", overlays.serverLayerCount)
     }
 
@@ -2507,6 +2604,7 @@ class MainActivity : AppCompatActivity() {
             runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
         networkCallback = null
+        au.opendepth.app.nav.MobWaitService.stop(this)
         navFeature.onDestroy()
         if (::fishingTools.isInitialized) fishingTools.release()
         if (::fishing.isInitialized) fishing.release()
@@ -2547,6 +2645,8 @@ class MainActivity : AppCompatActivity() {
         private const val MOB_FIX_MAX_AGE_MS = 30_000L
         /** Still no good fix this long after MOB was pressed: said again. */
         private const val MOB_STILL_WAITING_MS = 30_000L
+        /** A man overboard message shows this many lines at most: enough for the longest, with the call for help. */
+        private const val MOB_MESSAGE_LINES = 6
         /** A photo no older than this was most likely taken where the phone still is. */
         private const val PHOTO_JUST_TAKEN_MS = 10 * 60_000L
         /** Waypoint photos, under the app's files folder (backed up with the rest). */
@@ -2557,6 +2657,8 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_PHOTO_FOR_FILE = "photo_for_file"
         const val TAG = "SeaBathy"
         const val PREFERENCES_NAME = "od"
+        /** The chart's place alone (see cameraPreferences); older builds kept it in [PREFERENCES_NAME]. */
+        const val CAMERA_PREFERENCES_NAME = "od_camera"
         const val DEPTH_QUERY_DEBOUNCE_MS = 60L
         const val REGION_3D_FRACTION = 0.6
         const val RESOURCE_SNAPSHOT_INTERVAL_MS = 60_000L

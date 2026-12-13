@@ -2,6 +2,7 @@ package au.opendepth.app.storage
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.gdal.GdalSupport
@@ -43,17 +44,19 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
     /** What one import produced — either fits in memory, or is served on demand from GDAL. */
     sealed class ImportedGeoTiff {
         abstract val displayName: String
+        /** What the layer records as its source: the picked `content://` URI, or the path of the app's own copy. */
+        abstract val sourceUri: String
 
         data class InMemory(
             override val displayName: String,
-            val sourceUri: String,
+            override val sourceUri: String,
             val result: GeoTiffReader.Result
         ) : ImportedGeoTiff()
 
         /** GDAL-routed: [tileSource] serves tiles live as the map requests them, not a precomputed file. */
         class OnDemand(
             override val displayName: String,
-            val sourceUri: String,
+            override val sourceUri: String,
             val tileSource: GdalTileSource,
             val cacheFile: File
         ) : ImportedGeoTiff()
@@ -65,9 +68,15 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
             // Big surveys and BigTIFFs: GDAL reads the picked document in place
             // (see DescriptorPaths). Smaller ones are quick to copy into the app,
             // which also lets the in-memory Kotlin reader decode them.
-            inPlaceGdalPath(uri)?.let { gdalPath ->
+            inPlaceGdalPath(uri)?.let { opened ->
                 DiagnosticLog.log(TAG, "reading $displayName in place through GDAL, no copy")
-                return importViaGdal(gdalPath, sourceLabel = uri.toString(), displayName = displayName)
+                return try {
+                    importViaGdal(opened.path, sourceLabel = uri.toString(), displayName = displayName)
+                } catch (error: Throwable) {
+                    // Opened just for this import, which failed: closed again rather than held open for good.
+                    if (opened.fresh) DescriptorPaths.release(uri.toString())
+                    throw error
+                }
             }
             return importFile(copyIntoApp(uri, displayName))
         }
@@ -86,9 +95,11 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
     /**
      * A GDAL path that reads [uri] in place, for a BigTIFF or a file over
      * [GeoTiffImportRouter.GDAL_SIZE_THRESHOLD_BYTES] (both go to GDAL anyway);
-     * null for smaller classic TIFFs, or when GDAL isn't available.
+     * null for smaller classic TIFFs, or when GDAL's in-place reader isn't
+     * available. Throws straight away when GDAL can't run on this phone at all
+     * ([canUseGdal]), rather than copying a big file that could never open.
      */
-    private fun inPlaceGdalPath(uri: Uri): String? {
+    private fun inPlaceGdalPath(uri: Uri): DescriptorPaths.Opened? {
         val size = querySize(context, uri) ?: return null
         val bigTiff = runCatching {
             contentResolver.openInputStream(uri)?.use { input ->
@@ -98,9 +109,10 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
             } ?: false
         }.getOrDefault(false)
         if (!bigTiff && size <= GeoTiffImportRouter.GDAL_SIZE_THRESHOLD_BYTES) return null
+        if (!canUseGdal) throw IOException(NO_GDAL_MESSAGE)
         return runCatching {
             GdalSupport.ensureInitialized(context)
-            DescriptorPaths.gdalPathFor(context, uri)
+            DescriptorPaths.openFor(context, uri)
         }.getOrNull()
     }
 
@@ -108,7 +120,9 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
      * Copies a picked survey into [SURVEY_COPY_DIR], always afresh: an earlier
      * copy with the same name and size may hold different depths (a survey
      * exported again after a correction), so it is never reused. Refuses up
-     * front when the phone hasn't the room, rather than filling it.
+     * front when the phone hasn't the room, rather than filling it. A note
+     * beside the copy names the document and how it was when copied, so the
+     * same document picked again unchanged is found ([earlierCopiesOf]).
      */
     private fun copyIntoApp(uri: Uri, displayName: String): File {
         val dir = File(context.filesDir, SURVEY_COPY_DIR).apply { mkdirs() }
@@ -118,8 +132,61 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
             throw IOException("Not enough free space on the phone to open this file: it needs about $needGb GB.")
         }
         DiagnosticLog.log(TAG, "no readable path: copying $displayName into the app (sizeBytes=$size)")
-        return PrivateFileImporter(contentResolver, dir, EXTENSION, "survey", context).import(uri).file
+        // Read before the copy: a document changed while it was being copied looks changed next time.
+        val (pickedSize, pickedModified) = documentStamp(uri)
+        val copy = PrivateFileImporter(contentResolver, dir, EXTENSION, "survey", context).import(uri).file
+        runCatching {
+            File(dir, copy.name + AppOwnedArtifacts.PICKED_SUFFIX)
+                .writeText(PickedCopy.note(uri.toString(), pickedSize, pickedModified))
+        }.onFailure { DiagnosticLog.logError(TAG, "couldn't note where ${copy.name} came from", it) }
+        return copy
     }
+
+    /** A survey copied into the app earlier from a picked document, and whether the document is the same now. */
+    class EarlierCopy(val file: File, val unchanged: Boolean)
+
+    /**
+     * The copies made earlier ([copyIntoApp]) of the document [uri], found by the note beside
+     * each. One is [EarlierCopy.unchanged] when the document's size and time are as they were
+     * when it was copied; a document whose provider gives no time counts as changed, so a survey
+     * exported again is never missed. Reads files and asks the provider: off the main thread.
+     */
+    fun earlierCopiesOf(uri: Uri): List<EarlierCopy> = runCatching {
+        val dir = File(context.filesDir, SURVEY_COPY_DIR)
+        val key = uri.toString()
+        val copies = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(AppOwnedArtifacts.PICKED_SUFFIX) }
+            .mapNotNull { note ->
+                val picked = PickedCopy.parse(note.readText())
+                val copy = File(dir, note.name.removeSuffix(AppOwnedArtifacts.PICKED_SUFFIX))
+                if (picked != null && picked.uri == key && copy.isFile) copy to picked else null
+            }
+        if (copies.isEmpty()) {
+            emptyList<EarlierCopy>()
+        } else {
+            val (size, modified) = documentStamp(uri)
+            copies.map { (copy, picked) -> EarlierCopy(copy, picked.sameAs(size, modified)) }
+        }
+    }.getOrDefault(emptyList())
+
+    /** The picked document's size and last-modified time as its provider gives them; either is null when unknown. */
+    private fun documentStamp(uri: Uri): Pair<Long?, Long?> = runCatching {
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                fun valueOf(column: String): Long? =
+                    cursor.getColumnIndex(column).takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getLong(it) }
+                valueOf(OpenableColumns.SIZE) to valueOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            }
+        }
+    }.getOrNull() ?: (null to null)
 
     /**
      * Opens [file] through GDAL whatever its size: for files built tiled with overviews (the
@@ -161,6 +228,7 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
             DiagnosticLog.log(TAG, "import routing: format=$format useGdal=$useGdal file=$displayName")
 
             if (useGdal) {
+                if (!canUseGdal) throw IOException(NO_GDAL_MESSAGE)
                 if (!gdalAllowed) throw IOException(NO_REAL_PATH_MESSAGE)
                 return importViaGdal(path, sourceLabel, displayName)
             }
@@ -178,7 +246,7 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
                     "${kotlinAttempt.exceptionOrNull()?.javaClass?.simpleName}: " +
                     "${kotlinAttempt.exceptionOrNull()?.message}"
             )
-            if (!gdalAllowed) throw kotlinAttempt.exceptionOrNull() ?: IOException(NO_REAL_PATH_MESSAGE)
+            if (!gdalAllowed || !canUseGdal) throw kotlinAttempt.exceptionOrNull() ?: IOException(NO_REAL_PATH_MESSAGE)
             return runCatching { importViaGdal(path, sourceLabel, displayName) }
                 .getOrElse { gdalError ->
                     DiagnosticLog.logError(TAG, "GDAL fallback also failed", gdalError)
@@ -214,6 +282,8 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
     }.getOrDefault(null to null)
 
     private fun importViaGdal(path: String, sourceLabel: String, displayName: String): ImportedGeoTiff.OnDemand {
+        // Said plainly here, not as GDAL's missing-library error.
+        if (!canUseGdal) throw IOException(NO_GDAL_MESSAGE)
         tileCacheDir.mkdirs()
         val cacheFile = File(tileCacheDir, "${UUID.randomUUID()}.${GdalTileCache.EXTENSION}")
         val tileSource = GdalTileSource.open(context, path, cacheFile)
@@ -225,6 +295,29 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
         )
     }
 
+    /** The note kept beside a survey copied into the app: the document it came from, and how it was then. */
+    internal object PickedCopy {
+        class Note(val uri: String, val size: Long?, val modified: Long?) {
+            /**
+             * The document is as it was when copied: the same size and time. Without a time
+             * it can't be told, and counts as changed.
+             */
+            fun sameAs(size: Long?, modified: Long?): Boolean =
+                this.modified != null && modified == this.modified && size == this.size
+        }
+
+        fun note(uri: String, size: Long?, modified: Long?): String =
+            "$uri\n${size ?: ""}\n${modified ?: ""}\n"
+
+        /** The note in [text], or null when it isn't one. */
+        fun parse(text: String): Note? {
+            val lines = text.lines()
+            val uri = lines.firstOrNull()?.trim().orEmpty()
+            if (uri.isEmpty()) return null
+            return Note(uri, lines.getOrNull(1)?.trim()?.toLongOrNull(), lines.getOrNull(2)?.trim()?.toLongOrNull())
+        }
+    }
+
     companion object {
         private const val TAG = "GeoTiffImporter"
         private const val PLANAR_SEPARATE = 2
@@ -232,7 +325,19 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
         private const val NO_REAL_PATH_MESSAGE =
             "Couldn't access this file directly — try picking it from \"This device\" in " +
                 "the file browser rather than Recent."
+        private const val NO_GDAL_MESSAGE =
+            "This phone runs SeaBathy as a 32-bit app, which can't open survey files this big. " +
+                "Smaller GeoTIFFs still open."
         const val EXTENSION = "tif"
+
+        /**
+         * Whether GDAL can run here. Its native library ships for 64-bit ARM and x86 only (see the
+         * GDAL dependency in build.gradle.kts), so with the app running as 32-bit, files that only
+         * GDAL opens (big surveys, BigTIFFs, high-detail depths) can't be opened at all. The app's
+         * process counts, not the phone: a 64-bit phone can still run the app as 32-bit.
+         */
+        val canUseGdal: Boolean
+            get() = android.os.Process.is64Bit()
 
         /** With no real file path, files up to this size are opened from a private copy; bigger ones are refused. */
         private const val SMALL_FILE_FALLBACK_MAX_BYTES = 50L * 1024 * 1024

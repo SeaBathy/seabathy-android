@@ -231,3 +231,96 @@ object TrackCodec {
         TrackPoint(time, lat, lng)
     }.toList()
 }
+
+/**
+ * The live track's lines as GeoJSON MultiLineString coordinates, kept as the track grows: what
+ * is written stays written, and only the newest points (no more than [chunk]) are written out
+ * again on each redraw. Each [chunk] of points is thinned ([TrackMath.simplify]) once, when it
+ * fills. Before, the whole track was split, thinned and written out every couple of seconds
+ * on the main thread: tens of thousands of points by the end of a long day.
+ */
+class LiveTrail(private val chunk: Int, private val toleranceM: Double) {
+
+    /** Lines that ended at a gap, written out: "[[lng,lat],…],[…]". */
+    private val closed = StringBuilder()
+    /** The open line's start, thinned and written out: "[lng,lat],[lng,lat]…". */
+    private val frozen = StringBuilder()
+    private var frozenCount = 0
+    /** The open line's newest points; once [frozen] has some, the first of these is its last. */
+    private val tail = mutableListOf<TrackPoint>()
+    /** How many of the track's points are in here, and the first and last of them. */
+    private var taken = 0
+    private var first: TrackPoint? = null
+    private var last: TrackPoint? = null
+
+    /**
+     * The coordinates for [points] (the live track, which is only ever added to, or cleared
+     * and started again), or null while there isn't a line of two points yet.
+     */
+    fun coordinates(points: List<TrackPoint>): String? {
+        val sameTrack = points.size >= taken &&
+            (taken == 0 || (points[0] == first && points[taken - 1] == last))
+        if (!sameTrack) reset()
+        for (i in taken until points.size) add(points[i])
+        taken = points.size
+        first = points.firstOrNull()
+        last = points.lastOrNull()
+        val open = openLine()
+        return when {
+            closed.isEmpty() -> open
+            open == null -> closed.toString()
+            else -> "$closed,$open"
+        }
+    }
+
+    /** Forgets the track (it was stopped). */
+    fun reset() {
+        closed.setLength(0)
+        frozen.setLength(0)
+        frozenCount = 0
+        tail.clear()
+        taken = 0
+        first = null
+        last = null
+    }
+
+    private fun add(point: TrackPoint) {
+        val previous = tail.lastOrNull()
+        if (previous != null && TrackMath.isGap(previous, point)) {
+            // A line of a single point isn't drawn, as in TrackMath.segments' use for saved tracks.
+            openLine()?.let {
+                if (closed.isNotEmpty()) closed.append(',')
+                closed.append(it)
+            }
+            frozen.setLength(0)
+            frozenCount = 0
+            tail.clear()
+        }
+        tail += point
+        if (tail.size > chunk) {
+            val thinned = TrackMath.simplify(tail, toleranceM)
+            // The tail starts at the last point already written, when there is one.
+            val fresh = if (frozenCount > 0) thinned.subList(1, thinned.size) else thinned
+            val written = frozenCount
+            fresh.forEachIndexed { i, p -> appendPoint(frozen, p, comma = written > 0 || i > 0) }
+            frozenCount += fresh.size
+            val end = tail.last()
+            tail.clear()
+            tail += end
+        }
+    }
+
+    /** The open line, "[[lng,lat],…]", or null while it has fewer than two points. */
+    private fun openLine(): String? {
+        val fresh = if (frozenCount > 0) tail.subList(1, tail.size) else tail
+        if (frozenCount + fresh.size < 2) return null
+        val text = StringBuilder(frozen.length + fresh.size * 40 + 2).append('[').append(frozen)
+        fresh.forEachIndexed { i, p -> appendPoint(text, p, comma = frozenCount > 0 || i > 0) }
+        return text.append(']').toString()
+    }
+
+    private fun appendPoint(text: StringBuilder, p: TrackPoint, comma: Boolean) {
+        if (comma) text.append(',')
+        text.append('[').append(p.lng).append(',').append(p.lat).append(']')
+    }
+}

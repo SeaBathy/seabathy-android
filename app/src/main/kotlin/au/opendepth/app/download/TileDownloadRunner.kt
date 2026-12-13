@@ -3,6 +3,7 @@ package au.opendepth.app.download
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteFullException
 import android.os.Build
 import android.os.Environment
 import au.opendepth.app.diagnostics.DiagnosticLog
@@ -36,8 +37,42 @@ class TileDownloadRunner(
     /** Aborts in-flight fetches so a cancelled [download] finishes promptly; see [TileFetchClient.cancelInFlight]. */
     fun cancelInFlight() = fetchClient.cancelInFlight()
 
-    /** [failedTiles] > 0 means the archive has holes: those tiles will be blank offline. */
-    class Result(val file: File, val totalBytes: Long, val totalTiles: Long, val failedTiles: Long)
+    /** Set by [finishEarly]; cleared when a download starts. */
+    @Volatile
+    private var finishEarlyRequested = false
+
+    /**
+     * Asks a running [download] to stop at its next batch and keep the tiles saved so far as an
+     * incomplete map, rather than cancelling it (which deletes them). For Android's time limit on
+     * background downloads, which leaves only a few seconds to stop.
+     */
+    fun finishEarly() {
+        finishEarlyRequested = true
+        fetchClient.cancelInFlight()
+    }
+
+    /** Why a download stopped before the end but kept what it had saved. */
+    enum class EarlyStop {
+        /** [finishEarly] was called. */
+        REQUESTED,
+        /** The phone was down to its last [DOWNLOAD_MIN_FREE_BYTES]. */
+        LOW_STORAGE
+    }
+
+    /**
+     * [failedTiles] > 0 means the archive has holes: those tiles will be blank offline. [stoppedEarly]
+     * says why, when the download stopped before the end (its remaining tiles count as failed).
+     */
+    class Result(
+        val file: File,
+        val totalBytes: Long,
+        val totalTiles: Long,
+        val failedTiles: Long,
+        val stoppedEarly: EarlyStop? = null
+    )
+
+    /** What [downloadTiles] got done. */
+    private class TilesOutcome(val failedTiles: Long, val stoppedEarly: EarlyStop?)
 
     suspend fun download(
         source: DataSource,
@@ -46,6 +81,7 @@ class TileDownloadRunner(
         onWaitingForNetwork: () -> Unit = {},
         onProgress: (done: Long, total: Long, bytesDone: Long) -> Unit
     ): Result {
+        finishEarlyRequested = false
         fetchClient.resetLogBudget()
         fetchClient.resetCancellation()
         fetchClient.resetPoliteness()
@@ -59,12 +95,18 @@ class TileDownloadRunner(
         if (tiles.size > most) {
             throw IOException("That area needs ${tiles.size} tiles; the most for this map is $most. Choose a smaller area.")
         }
+        // Not even started on a nearly full phone: the size was checked when assessed, but space can go since.
+        if (isLowOnStorage(usableSpaceFor(downloadsDir))) throw IOException(NOT_ENOUGH_STORAGE_FOR_DOWNLOAD)
         // Written under a .part name and renamed only once complete, so a
         // download cut short by process death never leaves a file that
         // looks like a finished, importable .mbtiles.
         val partial = partFileFor(destination)
-        val failedTiles = try {
+        val outcome = try {
             downloadTiles(source, bounds, zoomRange, tiles, partial, onWaitingForNetwork, onProgress)
+        } catch (error: SQLiteFullException) {
+            // Storage ran out between the batch checks: say so, not just "could not be downloaded".
+            deletePart(partial)
+            throw IOException(NOT_ENOUGH_STORAGE_FOR_DOWNLOAD, error)
         } catch (error: Throwable) {
             deletePart(partial)
             throw error
@@ -90,7 +132,14 @@ class TileDownloadRunner(
             "verified on disk: path=${destination.absolutePath} bytes=${destination.length()}"
         )
 
-        return Result(destination, destination.length(), tiles.size.toLong(), failedTiles)
+        return Result(destination, destination.length(), tiles.size.toLong(), outcome.failedTiles, outcome.stoppedEarly)
+    }
+
+    /** Whether to stop now and keep what is saved: asked to ([finishEarly]), or the phone is nearly full. */
+    private fun earlyStopReason(): EarlyStop? = when {
+        finishEarlyRequested -> EarlyStop.REQUESTED
+        isLowOnStorage(usableSpaceFor(downloadsDir)) -> EarlyStop.LOW_STORAGE
+        else -> null
     }
 
     private suspend fun downloadTiles(
@@ -101,7 +150,7 @@ class TileDownloadRunner(
         destination: File,
         onWaitingForNetwork: () -> Unit,
         onTileProgress: (done: Long, total: Long, bytesDone: Long) -> Unit
-    ): Long {
+    ): TilesOutcome {
         val total = tiles.size.toLong()
 
         DiagnosticLog.log(
@@ -114,14 +163,29 @@ class TileDownloadRunner(
         var bytesDone = 0L
         var succeeded = 0L
         var failed = 0L
+        // Tiles the server has none of (404 and the like): blank offline, but not failures.
+        var empty = 0L
         val succeededByZoom = mutableMapOf<Int, Long>()
         val failedByZoom = mutableMapOf<Int, Long>()
-        var lastProgressAt = start
         val jobContext = currentCoroutineContext()
         // Tiles that could not be fetched, retried once at the end; and
         // whether the connection stayed down so long that the rest was skipped.
         val failedCoords = mutableListOf<Triple<Int, Int, Int>>()
         var gaveUpWaiting = false
+        // Set when the download stops before the end but keeps what it has.
+        var stoppedEarly: EarlyStop? = null
+
+        // By time only, at most once a second: per batch, not per tile, so the
+        // notification is never updated in bursts that Android drops.
+        val progressGate = ProgressThrottle(PROGRESS_INTERVAL_MS)
+        fun reportProgress() {
+            if (!progressGate.tryPass()) return
+            onTileProgress(done, total, bytesDone)
+            DiagnosticLog.log(
+                TAG,
+                "progress: done=$done/$total succeeded=$succeeded failed=$failed empty=$empty bytes=$bytesDone"
+            )
+        }
 
         destination.parentFile?.mkdirs()
         try {
@@ -141,79 +205,86 @@ class TileDownloadRunner(
                     jobContext.ensureActive()
                     // The server refused (blocked, or kept saying slow down): stop, don't keep knocking.
                     fetchClient.refusal?.let { throw IOException("$it ${TileFetchClient.TRY_A_KEY}") }
+                    // Android's time limit, or a nearly full phone: stop here and keep what is saved.
+                    if (stoppedEarly == null) stoppedEarly = earlyStopReason()
                     // Signal drops at sea: wait for it to come back rather
                     // than burning every remaining tile as a failure.
-                    if (!gaveUpWaiting && !waitForNetwork(onWaitingForNetwork)) gaveUpWaiting = true
-                    if (gaveUpWaiting) {
+                    if (stoppedEarly == null && !gaveUpWaiting && !waitForNetwork(onWaitingForNetwork)) gaveUpWaiting = true
+                    if (gaveUpWaiting || stoppedEarly != null) {
                         failed += chunk.size
                         failedCoords += chunk
                         chunk.forEach { failedByZoom.merge(it.first, 1L, Long::plus) }
                         done += chunk.size
-                        onTileProgress(done, total, bytesDone)
+                        reportProgress()
                         continue
                     }
 
                     // Fetched a few at a time, but written only from this coroutine, so the
                     // SQLite writer is never used from two threads.
                     val fetched = boundedConcurrentMap(chunk, Dispatchers.IO, CONCURRENT_FETCH_LIMIT) { (z, x, y) ->
-                        Triple(z, x, y) to fetchClient.fetchTile(source.urlTemplate, z, x, y)
+                        Triple(z, x, y) to fetchClient.fetchForDownload(source.urlTemplate, z, x, y)
                     }
 
                     writer.inTransaction {
-                        for ((coord, data) in fetched) {
+                        for ((coord, outcome) in fetched) {
                             val (z, x, y) = coord
-                            if (data != null) {
-                                writer.writeTile(z, x, y, data)
-                                succeeded++
-                                bytesDone += data.size
-                                succeededByZoom.merge(z, 1L, Long::plus)
-                            } else {
-                                failed++
-                                failedByZoom.merge(z, 1L, Long::plus)
-                                failedCoords += coord
+                            when (outcome) {
+                                is FetchOutcome.Success -> {
+                                    writer.writeTile(z, x, y, outcome.bytes)
+                                    succeeded++
+                                    bytesDone += outcome.bytes.size
+                                    succeededByZoom.merge(z, 1L, Long::plus)
+                                }
+                                // Open sea or outside the server's coverage: blank offline as online, nothing to retry.
+                                is FetchOutcome.NoTile -> empty++
+                                else -> {
+                                    failed++
+                                    failedByZoom.merge(z, 1L, Long::plus)
+                                    failedCoords += coord
+                                }
                             }
-
                             done++
-                            val now = System.currentTimeMillis()
-                            if (done % PROGRESS_EVERY_TILES == 0L ||
-                                now - lastProgressAt >= PROGRESS_INTERVAL_MS ||
-                                done == total
-                            ) {
-                                onTileProgress(done, total, bytesDone)
-                                DiagnosticLog.log(
-                                    TAG,
-                                    "progress: done=$done/$total succeeded=$succeeded failed=$failed bytes=$bytesDone"
-                                )
-                                lastProgressAt = now
-                            }
                         }
                     }
+                    reportProgress()
                 }
+                // Asked to stop while waiting for signal: that is a stop, not just a lost connection.
+                if (stoppedEarly == null && finishEarlyRequested) stoppedEarly = EarlyStop.REQUESTED
 
                 // One more go at whatever failed (a dropped connection
                 // mid-batch, a busy server), once the connection is back.
-                if (failedCoords.isNotEmpty() && !gaveUpWaiting && waitForNetwork(onWaitingForNetwork)) {
+                if (failedCoords.isNotEmpty() && !gaveUpWaiting && stoppedEarly == null && waitForNetwork(onWaitingForNetwork)) {
                     DiagnosticLog.log(TAG, "retrying ${failedCoords.size} failed tiles")
                     for (chunk in failedCoords.toList().chunked(WRITE_BATCH_SIZE)) {
                         jobContext.ensureActive()
+                        stoppedEarly = earlyStopReason()
+                        if (stoppedEarly != null) break
                         if (!waitForNetwork(onWaitingForNetwork)) break
                         val fetched = boundedConcurrentMap(chunk, Dispatchers.IO, CONCURRENT_FETCH_LIMIT) { (z, x, y) ->
-                            Triple(z, x, y) to fetchClient.fetchTile(source.urlTemplate, z, x, y)
+                            Triple(z, x, y) to fetchClient.fetchForDownload(source.urlTemplate, z, x, y)
                         }
                         writer.inTransaction {
-                            for ((coord, data) in fetched) {
-                                if (data == null) continue
-                                writer.writeTile(coord.first, coord.second, coord.third, data)
-                                succeeded++
+                            for ((coord, outcome) in fetched) {
+                                when (outcome) {
+                                    is FetchOutcome.Success -> {
+                                        writer.writeTile(coord.first, coord.second, coord.third, outcome.bytes)
+                                        succeeded++
+                                        bytesDone += outcome.bytes.size
+                                        succeededByZoom.merge(coord.first, 1L, Long::plus)
+                                    }
+                                    is FetchOutcome.NoTile -> empty++
+                                    else -> continue
+                                }
                                 failed--
-                                bytesDone += data.size
-                                succeededByZoom.merge(coord.first, 1L, Long::plus)
                                 failedByZoom.merge(coord.first, -1L, Long::plus)
                             }
                         }
-                        onTileProgress(done, total, bytesDone)
+                        reportProgress()
                     }
                 }
+                // Asked to stop during the retry pass (its fetches cut off, or its wait for signal
+                // ended): the tiles still missing are down to that, so say it stopped.
+                if (stoppedEarly == null && finishEarlyRequested) stoppedEarly = EarlyStop.REQUESTED
             }
         } catch (error: Throwable) {
             destination.delete()
@@ -228,7 +299,8 @@ class TileDownloadRunner(
         DiagnosticLog.log(
             TAG,
             "downloadTiles finished: source=${source.name} elapsedMs=${System.currentTimeMillis() - start} " +
-                "succeeded=$succeeded failed=$failed bytes=$bytesDone byZoom=[$byZoomSummary]"
+                "succeeded=$succeeded failed=$failed empty=$empty bytes=$bytesDone byZoom=[$byZoomSummary]" +
+                (stoppedEarly?.let { " stoppedEarly=$it" } ?: "")
         )
 
         fetchClient.refusal?.let {
@@ -237,9 +309,19 @@ class TileDownloadRunner(
         }
         if (succeeded == 0L) {
             destination.delete()
-            throw IOException("None of the $total tiles in this area could be downloaded")
+            throw IOException(
+                if (stoppedEarly == EarlyStop.LOW_STORAGE) {
+                    // Space ran out before the first batch was saved.
+                    NOT_ENOUGH_STORAGE_FOR_DOWNLOAD
+                } else if (failed == 0L) {
+                    "This map's server has none of the $total tiles in this area at these zooms, so nothing was " +
+                        "saved. Check the area, the zooms and the tile link."
+                } else {
+                    "None of the $total tiles in this area could be downloaded"
+                }
+            )
         }
-        return failed
+        return TilesOutcome(failed, stoppedEarly)
     }
 
     /**
@@ -253,6 +335,8 @@ class TileDownloadRunner(
         DiagnosticLog.log(TAG, "no internet: waiting for the connection to come back")
         val deadline = System.currentTimeMillis() + NETWORK_WAIT_MS
         while (System.currentTimeMillis() < deadline) {
+            // Asked to stop: finish with what is saved instead of waiting on.
+            if (finishEarlyRequested) return false
             delay(NETWORK_POLL_MS)
             if (isOnline()) {
                 DiagnosticLog.log(TAG, "internet back: resuming download")
@@ -296,7 +380,7 @@ class TileDownloadRunner(
 
     private companion object {
         const val TAG = "OfflineTileDownload"
-        const val PROGRESS_EVERY_TILES = 20L
+        /** At most one progress update a second: Android drops notification updates that come faster than about 5 a second. */
         const val PROGRESS_INTERVAL_MS = 1000L
         /** Tiles per SQLite transaction — batched rather than one transaction for the whole download. */
         const val WRITE_BATCH_SIZE = 200

@@ -14,6 +14,7 @@ import au.opendepth.app.model.ChartColours
 import au.opendepth.app.model.ChartFineLines
 import au.opendepth.app.model.ChartSpec
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
@@ -472,6 +473,53 @@ object ChartTiles {
     interface Store : AutoCloseable {
         fun read(z: Int, x: Int, y: Int): ByteArray?
         fun write(z: Int, x: Int, y: Int, bytes: ByteArray)
+    }
+
+    /**
+     * A [Store] opened by [openStore] when the first tile is read or written (on
+     * a tile server thread), not when it is made (on the main thread, when
+     * the chart goes on the map): opening a chart's file can mean emptying a
+     * big store of tiles drawn to old settings. One that can't be opened
+     * ([openStore] gives null or throws) is not tried again, and its tiles are
+     * simply drawn. Closed before it was ever opened, it opens nothing;
+     * closed while it opens, what it opened is closed as soon as it is open.
+     */
+    class LazyStore(private val openStore: () -> Store?) : Store {
+        private val opening = Any()
+        private val opened = AtomicReference<Store?>(null)
+
+        /** Guarded by [opening]. */
+        private var tried = false
+
+        @Volatile
+        private var closed = false
+
+        private fun store(): Store? {
+            if (closed) return null
+            opened.get()?.let { return it }
+            return synchronized(opening) {
+                if (closed) return null
+                opened.get()?.let { return it }
+                if (tried) return null
+                tried = true
+                val store = runCatching { openStore() }.getOrNull() ?: return null
+                opened.set(store)
+                // Closed while it opened (the chart left the map): let it go now.
+                if (closed) opened.getAndSet(null)?.let { runCatching { it.close() } }
+                opened.get()
+            }
+        }
+
+        override fun read(z: Int, x: Int, y: Int): ByteArray? = store()?.read(z, x, y)
+
+        override fun write(z: Int, x: Int, y: Int, bytes: ByteArray) {
+            store()?.write(z, x, y, bytes)
+        }
+
+        override fun close() {
+            closed = true
+            opened.getAndSet(null)?.close()
+        }
     }
 
     class Renderer(

@@ -1,7 +1,9 @@
 package au.opendepth.app.track
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Location
 import androidx.core.content.ContextCompat
 import au.opendepth.app.diagnostics.DiagnosticLog
@@ -80,13 +82,22 @@ object TrackRecorder {
         notifyListeners()
     }
 
-    /** (Re)starts the service for a recording that should be running. */
+    /** (Re)starts the service for a recording that should be running, once location is allowed. */
     fun ensureService(context: Context) {
         if (!isRecording(context) || TrackRecordingService.isRunning) return
+        // Without location the service stops before it can go to the foreground, and Android
+        // crashes an app whose foreground service does that: on every launch, after location
+        // was taken away or allowed "only this time" before a restart. The recording waits
+        // instead (the chip says so) and carries on from TrackFeature once location is back.
+        if (!hasLocationPermission(context)) return
         runCatching {
             ContextCompat.startForegroundService(context, Intent(context, TrackRecordingService::class.java))
         }.onFailure { DiagnosticLog.logError(TAG, "couldn't start track recording", it) }
     }
+
+    /** Precise location is allowed: the recording service needs it. */
+    fun hasLocationPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** How [stop] went. */
     sealed class StopResult {
@@ -112,6 +123,7 @@ object TrackRecorder {
         }
         prefs(context).edit().remove(KEY_ID).remove(KEY_NAME).remove(KEY_STARTED).apply()
         context.stopService(Intent(context, TrackRecordingService::class.java))
+        TrackRecordingService.cancelPausedNotice(context)
         loadedId = null
         livePoints.clear()
         distanceM = 0.0

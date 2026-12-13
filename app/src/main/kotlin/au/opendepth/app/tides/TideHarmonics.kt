@@ -206,6 +206,11 @@ class TideHarmonics(
         /** A full nodal cycle and a bit, as LAT is defined over. */
         private const val LAT_YEARS = 19
         private const val LAT_CANDIDATES = 40
+        /**
+         * How much of a constituent's period a record must cover to fit it (a relaxed Rayleigh
+         * criterion): a year download with a few weeks missing still fits SA.
+         */
+        private const val RESOLVE_FRACTION = 0.8
 
         /** The constituents a year of hourly data can separate. */
         val CONSTITUENTS = listOf(
@@ -224,15 +229,28 @@ class TideHarmonics(
         )
 
         /**
+         * True when a record [recordHours] long can tell [c] apart from the mean level: it has
+         * to cover most of the constituent's period. Only the seasonal ones (SA, a year; SSA,
+         * half a year) ever fail this, with less than about ten and five months of data.
+         */
+        fun resolvable(c: Constituent, recordHours: Double): Boolean =
+            recordHours >= RESOLVE_FRACTION * 360.0 / c.degreesPerHour
+
+        /**
          * Least-squares fit to hourly samples. Needs about a year for the
-         * long-period constituents; shorter records still fit, with those
-         * absorbing less well.
+         * long-period constituents. A shorter record leaves out those it can't
+         * tell from the mean level ([resolvable]): fitted anyway, they swing by
+         * metres and send predictions and the lowest tide far off.
          */
         fun fit(timesMillis: LongArray, heights: DoubleArray, nodal: Boolean = true): TideHarmonics {
             require(timesMillis.size == heights.size && timesMillis.size > 2 * CONSTITUENTS.size + 1) {
                 "Not enough tide data to analyse"
             }
             val epoch = timesMillis[timesMillis.size / 2]
+            // The hours the record covers: its span, less any gaps (the samples are hourly). Two
+            // months at each end of a year span it, but see SA at the same few phases twice.
+            val recordHours = minOf((timesMillis.max() - timesMillis.min()) / HOUR_MS, timesMillis.size.toDouble())
+            val fitted = BooleanArray(CONSTITUENTS.size) { resolvable(CONSTITUENTS[it], recordHours) }
             val n = 1 + 2 * CONSTITUENTS.size
             val ata = Array(n) { DoubleArray(n) }
             val atb = DoubleArray(n)
@@ -248,6 +266,11 @@ class TideHarmonics(
                 }
                 row[0] = 1.0
                 for (i in CONSTITUENTS.indices) {
+                    if (!fitted[i]) {
+                        row[1 + 2 * i] = 0.0
+                        row[2 + 2 * i] = 0.0
+                        continue
+                    }
                     val kind = CONSTITUENTS[i].nodal
                     val f = if (nodal) factors.f(kind) else 1.0
                     val u = if (nodal) factors.u(kind) else 0.0
@@ -262,6 +285,11 @@ class TideHarmonics(
                 }
             }
             for (a in 0 until n) for (b in 0 until a) ata[a][b] = ata[b][a]
+            // A constituent left out solves to zero: kept in the list, so saved tides read as before.
+            for (i in CONSTITUENTS.indices) if (!fitted[i]) {
+                ata[1 + 2 * i][1 + 2 * i] = 1.0
+                ata[2 + 2 * i][2 + 2 * i] = 1.0
+            }
             val x = solve(ata, atb)
             return TideHarmonics(
                 mean = x[0],

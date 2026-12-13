@@ -5,6 +5,13 @@ import android.widget.TextView
 import au.opendepth.app.settings.DepthDisplayMode
 import au.opendepth.app.settings.VisualSettings
 import au.opendepth.app.util.CoordinateFormatter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -620,14 +627,42 @@ class SettingsPanel(
         runCatching { context.startActivity(market) }.onFailure { openLink(AppLinks.storeWebUrl(context.packageName)) }
     }
 
+    /**
+     * The licence texts are long (over 200,000 characters): one block of text that size
+     * froze the screen while it was laid out. They are read away from the screen's thread
+     * and shown a few paragraphs at a time, a few blocks each frame, from the top.
+     */
     private fun showLicences() {
         val body = panels.body()
-        val text = panels.caption(context.assets.open("licenses.txt").bufferedReader().use { it.readText() })
-        body.addView(text)
-        panels.showPanel("Licences and credits", body)
-        // A panel draws any text that reads like "remove" or "delete" as a warning;
-        // the licence texts happen to, and are not one.
-        text.setTextColor(AppTheme.palette.secondaryText)
+        val loading = panels.caption("Loading…")
+        body.addView(loading)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        panels.showPanel("Licences and credits", body, onDismiss = { scope.cancel() })
+        loading.setTextColor(AppTheme.palette.secondaryText)
+        scope.launch {
+            val chunks = withContext(Dispatchers.IO) {
+                runCatching {
+                    licenceChunks(context.assets.open("licenses.txt").bufferedReader().use { it.readText() })
+                }.getOrNull()
+            }
+            if (chunks == null) {
+                loading.text = "The licence texts couldn't be read."
+                return@launch
+            }
+            body.removeView(loading)
+            var index = 0
+            while (index < chunks.size) {
+                var chars = 0
+                while (index < chunks.size && (chars == 0 || chars + chunks[index].length <= LICENCE_CHARS_PER_FRAME)) {
+                    // Added after the panel's colours were set, so a licence that says "remove"
+                    // or "delete" isn't drawn as a warning: it keeps the caption's colour.
+                    body.addView(panels.caption(chunks[index], topPaddingDp = if (index == 0) 4 else 8))
+                    chars += chunks[index].length
+                    index++
+                }
+                if (index < chunks.size) awaitFrame()
+            }
+        }
     }
 
     /** The open Settings sheet; tides, anchor and tracks close it, as they work on the chart. */
@@ -639,6 +674,8 @@ class SettingsPanel(
     }
 
     private companion object {
+        /** About how much licence text is added to the panel in one frame. */
+        const val LICENCE_CHARS_PER_FRAME = 8_000
         const val PRIVACY_POLICY_URL = "https://seabathy.com/privacy"
         const val ROW_CROSSHAIR = "crosshair"
         const val ROW_COORDINATE = "coordinate"
@@ -672,4 +709,39 @@ class SettingsPanel(
         val COORDINATE_SIZES = listOf(11, 12, 13, 14, 15, 16)
         val DEPTH_SIZES = listOf(10, 11, 12, 13, 14, 15, 16)
     }
+}
+
+/** About how long each block of the licence texts is, in characters. */
+private const val LICENCE_CHUNK_CHARS = 3_000
+
+/**
+ * Splits [text] into blocks of whole paragraphs at the blank lines between them, each block
+ * at least [target] characters (the last one can be shorter; a paragraph longer than that is a
+ * block of its own). The blank line where one block ends is left out, as the space between the
+ * blocks on screen stands for it, and no block starts or ends with a blank line. Pure, unit-tested.
+ */
+internal fun licenceChunks(text: String, target: Int = LICENCE_CHUNK_CHARS): List<String> {
+    val chunks = mutableListOf<String>()
+    val lines = mutableListOf<String>()
+    var size = 0
+    fun flush() {
+        while (lines.isNotEmpty() && lines.last().isBlank()) lines.removeAt(lines.lastIndex)
+        if (lines.isNotEmpty()) chunks += lines.joinToString("\n")
+        lines.clear()
+        size = 0
+    }
+    for (line in text.lines()) {
+        if (line.isBlank()) {
+            // No block starts with a blank line; a long enough block ends at one.
+            if (lines.isEmpty()) continue
+            if (size >= target) {
+                flush()
+                continue
+            }
+        }
+        lines += line
+        size += line.length + 1
+    }
+    flush()
+    return chunks
 }

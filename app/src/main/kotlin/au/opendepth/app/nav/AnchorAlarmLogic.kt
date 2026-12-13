@@ -81,9 +81,15 @@ class AnchorAlarmLogic(nowMs: Long) {
         }
     }
 
-    /** Stops the sound until the alarm clears and comes back. False when nothing was sounding. */
-    fun silence(): Boolean {
-        if (alarm == null) return false
+    /**
+     * Stops the sound until the alarm clears and comes back. False when nothing was sounding, or
+     * when [shown] (the alarm the person was told about) has since given way to a different one:
+     * Silence on an old "No GPS" must not silence the anchor dragging. Lost and rough GPS count
+     * as the same alarm here, as they do in [raise].
+     */
+    fun silence(shown: AnchorAlarm? = null): Boolean {
+        val current = alarm ?: return false
+        if (shown != null && shown != current && !(shown in GPS_TROUBLE && current in GPS_TROUBLE)) return false
         silenced = true
         return true
     }

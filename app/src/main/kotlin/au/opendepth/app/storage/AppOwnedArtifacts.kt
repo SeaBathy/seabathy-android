@@ -9,7 +9,8 @@ import java.io.File
  * are compared canonically, so `..` and links can't point outside.
  *
  * A GDAL cache is several files with one base name (`.gdaltiles`, `.values`,
- * a chart's drawn tiles `.charttiles`, old `.dem`, and SQLite's
+ * a chart's drawn tiles `.charttiles`, old `.dem`, a copied survey's
+ * `.picked` note, and SQLite's
  * `-journal`/`-wal`/`-shm`), handled together via
  * [baseNameOf]. Every method touches the disk: call them off the main thread.
  */
@@ -76,6 +77,8 @@ class AppOwnedArtifacts(filesDir: File, subdirectories: List<String>) {
         private const val VALUES_SUFFIX = ".values"
         /** The credits saved beside a high-detail depths file. */
         const val SOURCES_SUFFIX = ".sources.txt"
+        /** The note saved beside a survey copied into the app, naming the document it was copied from. */
+        const val PICKED_SUFFIX = ".picked"
 
         /** `x.gdaltiles.dem-journal` -> `x.gdaltiles`; `x.gdaltiles.values` -> `x.gdaltiles`; `a.mbtiles-wal` -> `a.mbtiles`. */
         fun baseNameOf(name: String): String {
@@ -85,6 +88,7 @@ class AppOwnedArtifacts(filesDir: File, subdirectories: List<String>) {
             if (base.endsWith(VALUES_SUFFIX)) base = base.removeSuffix(VALUES_SUFFIX)
             if (base.endsWith(CHART_TILES_SUFFIX)) base = base.removeSuffix(CHART_TILES_SUFFIX)
             if (base.endsWith(SOURCES_SUFFIX)) base = base.removeSuffix(SOURCES_SUFFIX)
+            if (base.endsWith(PICKED_SUFFIX)) base = base.removeSuffix(PICKED_SUFFIX)
             return base
         }
     }

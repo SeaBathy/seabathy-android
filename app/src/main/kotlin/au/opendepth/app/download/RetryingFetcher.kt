@@ -1,9 +1,12 @@
 package au.opendepth.app.download
 
-/** One fetch attempt: a permanent failure (404, no tile there) isn't retried; a passing one (network, 429, 5xx) is. */
+/** One fetch attempt: a permanent failure isn't retried; a passing one (network, 429, 5xx) is. */
 sealed class FetchOutcome {
     class Success(val bytes: ByteArray) : FetchOutcome()
+    /** Not fetched and not worth asking again straight away: refused, a bad link, a tile far too big. */
     object Permanent : FetchOutcome()
+    /** The server says there is no tile here (404, 410, 204, an empty reply): blank, not a failure. */
+    object NoTile : FetchOutcome()
     class Retryable(val error: Throwable? = null) : FetchOutcome()
 }
 
@@ -21,18 +24,25 @@ class RetryingFetcher(
     private val shouldStop: () -> Boolean = { false },
     private val attempt: (url: String) -> FetchOutcome
 ) {
-    fun fetch(url: String): ByteArray? {
+    fun fetch(url: String): ByteArray? = (fetchOutcome(url) as? FetchOutcome.Success)?.bytes
+
+    /**
+     * How the last try went: [FetchOutcome.Success], [FetchOutcome.NoTile], or a failure
+     * ([FetchOutcome.Permanent], or [FetchOutcome.Retryable] once the tries ran out or it was told to stop).
+     */
+    fun fetchOutcome(url: String): FetchOutcome {
+        var last: FetchOutcome = FetchOutcome.Retryable()
         for (attemptNumber in 1..maxAttempts) {
-            if (shouldStop()) return null
+            if (shouldStop()) return last
             when (val outcome = attempt(url)) {
-                is FetchOutcome.Success -> return outcome.bytes
-                is FetchOutcome.Permanent -> return null
+                is FetchOutcome.Success, is FetchOutcome.Permanent, is FetchOutcome.NoTile -> return outcome
                 is FetchOutcome.Retryable -> {
+                    last = outcome
                     if (attemptNumber < maxAttempts && !shouldStop()) sleep(backoffMillis(attemptNumber))
                 }
             }
         }
-        return null
+        return last
     }
 
     companion object {

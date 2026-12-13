@@ -73,12 +73,19 @@ class TideFeature(
     private var lastFix: Pair<Double, Double>? = null
     private var refreshJob: Job? = null
     private var lowestJob: Job? = null
-    private var lowestFailedAt = 0L
+    /** A failed chart datum download waits longer each time it fails again ([TideRetry]). */
+    private val lowestRetry = TideRetry()
     private var saveJob: Job? = null
     /** True while long-range tides download; the job itself is still "active" when it redraws the screen. */
     private var saving = false
     private var lastError: String? = null
-    private var lastFailedAt = 0L
+    /** The same for the forecast's downloads. */
+    private val modelRetry = TideRetry()
+    /**
+     * Set once the saved tides are read at startup. Until then nothing is downloaded: with
+     * none read yet, every start would fetch the forecast again however new the saved one is.
+     */
+    private var loaded = false
     /** Official Queensland predictions: checking or downloading them, and the last failure. */
     private var officialJob: Job? = null
     private var fetchingOfficial = false
@@ -176,7 +183,11 @@ class TideFeature(
             }
         }
         scope.launch {
-            loadTides()
+            try {
+                loadTides()
+            } finally {
+                loaded = true
+            }
             refreshChip()
             refreshIfNeeded()
         }
@@ -428,6 +439,9 @@ class TideFeature(
         update(settings.copy(placeId = placeId, locationChosen = true, mode = TideMode.MODEL))
         lastError = null
         officialError = null
+        // A new choice is tried at once, whatever failed before.
+        modelRetry.reset()
+        lowestRetry.reset()
         scope.launch {
             loadTides()
             callbacks.tidesChanged()
@@ -448,7 +462,8 @@ class TideFeature(
             ?: forecast?.let { it.requestLat to it.requestLng }
 
     private fun refreshIfNeeded(force: Boolean = false) {
-        if (settings.mode != TideMode.MODEL) return
+        // Startup asks again once the saved tides are read (bind).
+        if (!loaded || settings.mode != TideMode.MODEL) return
         val (lat, lng) = position() ?: return
         val station = store.officialStationAt(lat, lng)
         if (station == null) {
@@ -476,8 +491,9 @@ class TideFeature(
     private fun refreshModelIfNeeded(force: Boolean) {
         val (lat, lng) = position() ?: return
         // Don't retry a failing download on every GPS fix.
-        if (!force && System.currentTimeMillis() - lastFailedAt < RETRY_MS) return
-        if (force || store.needsRefresh(key, lat, lng)) refresh(manual = false) else ensureLowest()
+        if (!force && !modelRetry.due(System.currentTimeMillis(), lat, lng)) return
+        // Only the user forces one (choosing a place, the Refresh button), so it counts as theirs.
+        if (force || store.needsRefresh(key, lat, lng)) refresh(manual = false, userAsked = force) else ensureLowest()
     }
 
     /** Refresh button: the official predictions near a Queensland station, the model elsewhere. */
@@ -550,24 +566,29 @@ class TideFeature(
         if (settings.mode != TideMode.MODEL || lowestJob?.isActive == true) return
         val (lat, lng) = position() ?: return
         if (!store.needsLowest(key, lat, lng)) return
-        if (System.currentTimeMillis() - lowestFailedAt < RETRY_MS) return
+        if (!lowestRetry.due(System.currentTimeMillis(), lat, lng)) return
         val forKey = key
         lowestJob = scope.launch {
             runCatching { store.findLowest(forKey, lat, lng) }
                 .onSuccess {
+                    lowestRetry.reset()
                     if (forKey != key) return@onSuccess
                     refreshChip()
                     callbacks.tidesChanged()
                     if (dialog.isShowing) showMain()
                 }
                 .onFailure { error ->
-                    lowestFailedAt = System.currentTimeMillis()
+                    lowestRetry.failed(System.currentTimeMillis(), lat, lng)
                     DiagnosticLog.log(TAG, "chart datum failed: ${error.javaClass.simpleName}: ${error.message}")
                 }
         }
     }
 
-    private fun refresh(manual: Boolean) {
+    /**
+     * Downloads the model's forecast. One the user asked for ([userAsked]: the Refresh button,
+     * or choosing a place) may use more of the forecast service's limits than an automatic one.
+     */
+    private fun refresh(manual: Boolean, userAsked: Boolean = manual) {
         if (refreshJob?.isActive == true) return
         val (lat, lng) = position() ?: run {
             if (manual) callbacks.toast("No position yet — turn on GPS")
@@ -576,15 +597,18 @@ class TideFeature(
         val forKey = key
         refreshJob = scope.launch {
             if (dialog.isShowing && forecast == null) showMain()
-            runCatching { store.refresh(forKey, lat, lng) }
+            var updated = false
+            runCatching { store.refresh(forKey, lat, lng, userAsked = userAsked) }
                 .onSuccess {
+                    updated = true
+                    modelRetry.reset()
                     lastError = null
                     // Past every station's reach: the model's tides replace the station's kept till now.
                     if (store.officialStationAt(lat, lng) == null) store.dropOfficial(forKey)
                     if (manual) callbacks.toast("Tides updated")
                 }
                 .onFailure { error ->
-                    lastFailedAt = System.currentTimeMillis()
+                    modelRetry.failed(System.currentTimeMillis(), lat, lng)
                     lastError = error.message ?: "Couldn't download tides"
                     if (manual) callbacks.toast(lastError.orEmpty())
                     DiagnosticLog.log(TAG, "tide refresh failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -593,7 +617,8 @@ class TideFeature(
             refreshChip()
             callbacks.tidesChanged()
             if (dialog.isShowing || manual) showMain()
-            ensureLowest()
+            // Not after a failure: a year of tides for the same spot would fail the same way.
+            if (updated) ensureLowest()
         }
     }
 
