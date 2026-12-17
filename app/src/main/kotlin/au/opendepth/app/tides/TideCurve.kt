@@ -7,7 +7,8 @@ data class TideExtreme(val timeMillis: Long, val heightM: Double, val isHigh: Bo
  * Sea level over time from evenly or unevenly spaced samples (hourly from
  * the model), smoothed with a cubic Hermite curve so the height, trend and
  * the times of high and low water fall between samples. Heights are metres
- * above the model's mean sea level. Pure Kotlin, unit-tested.
+ * above local mean sea level (the model's, once [modelTides] has taken its
+ * own mean off). Pure Kotlin, unit-tested.
  */
 class TideCurve(
     private val timesMillis: LongArray,
@@ -84,6 +85,11 @@ class TideCurve(
 
     fun nextExtremes(fromMillis: Long, count: Int): List<TideExtreme> =
         extremes(fromMillis, fromMillis + LOOKAHEAD_MS).take(count)
+
+    /** The same curve [metres] lower, its known highs and lows too. */
+    fun lowered(metres: Double): TideCurve =
+        if (metres == 0.0) this
+        else TideCurve(timesMillis, DoubleArray(heightsM.size) { heightsM[it] - metres }, knownExtremes?.map { it.copy(heightM = it.heightM - metres) })
 
     private fun slope(i: Int): Double {
         val n = timesMillis.size

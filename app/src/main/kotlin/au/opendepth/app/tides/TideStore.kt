@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import au.opendepth.app.BuildConfig
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.nav.NavGeo
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -110,7 +111,7 @@ class TideForecast(
     val savedUntilMillis: Long? = null,
     /** Space the place's tide files take, bytes. */
     val storedBytes: Long = 0,
-    /** The lowest tide here (LAT), metres from mean sea level (negative), once worked out. */
+    /** The lowest tide here (LAT), metres from local mean sea level (negative), once worked out. */
     val lowestTideM: Double? = null,
     /**
      * The Maritime Safety Queensland station when these are its official predictions
@@ -166,24 +167,14 @@ class TideStore(context: Context) {
             .getOrElse { MsqStationIndex(emptyList(), emptyList()) }
         OfficialTides(File(cacheDir, OFFICIAL_DIR), index, ::getOfficial)
     }
-    /** Short-range model forecasts, as downloaded. */
+    /** Short-range model forecasts, as downloaded (heights from the model's own zero). */
     private val forecasts = mutableMapOf<String, TideForecast>()
 
     /** Long-range tides (harmonic fits) saved for offline use. */
-    private class Saved(
-        val harmonics: TideHarmonics,
-        val untilMillis: Long,
-        val requestLat: Double,
-        val requestLng: Double,
-        val modelLat: Double,
-        val modelLng: Double,
-        val savedMillis: Long
-    )
-    private val saved = mutableMapOf<String, Saved>()
+    private val saved = mutableMapOf<String, SavedTides>()
 
-    /** The lowest tide (LAT) worked out for a place, metres from mean sea level, and where (its forecast's spot). */
-    private class Lowest(val metres: Double, val requestLat: Double, val requestLng: Double)
-    private val lowest = mutableMapOf<String, Lowest>()
+    /** The lowest tide (LAT) worked out for a place. */
+    private val lowest = mutableMapOf<String, LowestTide>()
 
     /** Forecast and saved tides joined into one curve, rebuilt as time moves on. */
     private val merged = mutableMapOf<String, Pair<Long, TideForecast>>()
@@ -196,7 +187,8 @@ class TideStore(context: Context) {
 
     /**
      * Tides for a place: the model forecast while it lasts, then the saved
-     * long-range prediction. Null when neither has been downloaded.
+     * long-range prediction, from local mean sea level ([modelTides]). Null when
+     * neither has been downloaded.
      */
     fun forecast(key: String): TideForecast? {
         val now = System.currentTimeMillis()
@@ -210,38 +202,7 @@ class TideStore(context: Context) {
             merged[key] = now to it
             return it
         }
-        val raw = forecasts[key]
-        val long = saved[key]
-        val result = when {
-            // Saved tides that have run out are left for the user to renew or delete.
-            long == null || long.untilMillis < now -> raw
-            else -> {
-                val from = minOf(raw?.curve?.startMillis ?: now, now - 2 * DAY_MS)
-                val to = maxOf(long.untilMillis, raw?.curve?.endMillis ?: 0L)
-                val start = from - from % TideCurve.HOUR_MS
-                val count = ((to - start) / TideCurve.HOUR_MS).toInt() + 1
-                val times = LongArray(count) { start + it * TideCurve.HOUR_MS }
-                val predicted = long.harmonics.heights(start, count)
-                val heights = joinedHeights(times, predicted, raw?.curve, long.harmonics::heightAt, SEAM_MS)
-                TideForecast(
-                    requestLat = raw?.requestLat ?: long.requestLat,
-                    requestLng = raw?.requestLng ?: long.requestLng,
-                    modelLat = raw?.modelLat ?: long.modelLat,
-                    modelLng = raw?.modelLng ?: long.modelLng,
-                    fetchedMillis = raw?.fetchedMillis ?: long.savedMillis,
-                    curve = TideCurve(times, heights),
-                    savedUntilMillis = long.untilMillis
-                )
-            }
-        }?.let {
-            // Only a lowest tide worked out near these tides' spot: after "follow me" moves on, the
-            // last place's stays out until this one's is worked out (chart datum unknown meanwhile).
-            val low = lowest[key]?.takeIf { l -> lowestTideHolds(it.requestLat, it.requestLng, l.requestLat, l.requestLng) }
-            TideForecast(
-                it.requestLat, it.requestLng, it.modelLat, it.modelLng, it.fetchedMillis, it.curve, it.savedUntilMillis,
-                storedBytes(key), low?.metres
-            )
-        }
+        val result = modelTides(forecasts[key], saved[key], lowest[key], now, storedBytes(key))
         if (result == null) merged.remove(key) else merged[key] = now to result
         return result
     }
@@ -262,19 +223,23 @@ class TideStore(context: Context) {
         if (key !in saved) {
             val file = savedFile(key)
             if (file.isFile) {
-                runCatching { parseSaved(file.readText()) }
+                runCatching { readSavedTides(file.readText()) }
                     .onFailure { DiagnosticLog.logError(TAG, "saved tides unreadable; ignoring them", it) }
                     .getOrNull()
-                    ?.let { saved[key] = it }
+                    ?.let { (entry, moved) ->
+                        saved[key] = entry
+                        // Saved by an older build: written back with its times put right, once.
+                        if (moved) {
+                            runCatching { writeWhole(file, savedTidesJson(entry)) }
+                                .onFailure { DiagnosticLog.logError(TAG, "saved tides not updated; kept as they were", it) }
+                        }
+                    }
             }
         }
         if (key !in lowest) {
             val file = lowestFile(key)
             if (file.isFile) {
-                runCatching {
-                    val o = JsonParser.parseString(file.readText()).asJsonObject
-                    Lowest(o.get("lowest").asDouble, o.get("requestLat").asDouble, o.get("requestLng").asDouble)
-                }.getOrNull()?.let { lowest[key] = it }
+                runCatching { readLowestTide(file.readText()) }.getOrNull()?.let { lowest[key] = it }
             }
         }
         merged.remove(key)
@@ -287,20 +252,21 @@ class TideStore(context: Context) {
      * Takes a few seconds; the saved file is a few KB whatever the period.
      */
     suspend fun saveOffline(key: String, lat: Double, lng: Double, period: SavePeriod): TideForecast = withContext(Dispatchers.IO) {
-        val (harmonics, root) = fitYear(lat, lng, userAsked = true)
+        val (harmonics, root, shiftMs) = fitYear(lat, lng, userAsked = true)
         val low = lowestFrom(key, harmonics, lat, lng)
         val now = System.currentTimeMillis()
         val until = period.endFrom(java.time.ZonedDateTime.now()).toInstant().toEpochMilli()
-        val entry = Saved(
+        val entry = SavedTides(
             harmonics = harmonics,
             untilMillis = until,
             requestLat = lat,
             requestLng = lng,
             modelLat = root.get("latitude")?.asDouble ?: lat,
             modelLng = root.get("longitude")?.asDouble ?: lng,
-            savedMillis = now
+            savedMillis = now,
+            timeShiftMs = shiftMs
         )
-        savedFile(key).writeText(savedJson(entry))
+        savedFile(key).writeText(savedTidesJson(entry))
         saved[key] = entry
         lowest[key] = low
         merged.remove(key)
@@ -314,11 +280,13 @@ class TideStore(context: Context) {
     private fun lowestSpot(key: String, lat: Double, lng: Double): Pair<Double, Double> =
         forecasts[key]?.let { it.requestLat to it.requestLng } ?: (lat to lng)
 
-    /** True when the place's lowest tide (chart datum) isn't known yet, or was worked out somewhere else. */
+    /**
+     * True when the place's lowest tide (chart datum) isn't known yet, was worked out somewhere
+     * else, or was worked out by an older build without the model's mean level ([lowestNeedsFit]).
+     */
     fun needsLowest(key: String, lat: Double, lng: Double): Boolean {
-        val l = lowest[key] ?: return true
         val (sLat, sLng) = lowestSpot(key, lat, lng)
-        return !lowestTideHolds(sLat, sLng, l.requestLat, l.requestLng)
+        return lowestNeedsFit(lowest[key], saved[key], sLat, sLng)
     }
 
     /**
@@ -326,6 +294,7 @@ class TideStore(context: Context) {
      * above chart datum like a tide table: from its saved tides if it has
      * them, otherwise from a year of the model downloaded for it (once).
      * Automatic, so it stops short of the forecast service's limits.
+     * Returns it in metres from local mean sea level.
      */
     suspend fun findLowest(key: String, lat: Double, lng: Double): Double {
         val (sLat, sLng) = lowestSpot(key, lat, lng)
@@ -333,27 +302,26 @@ class TideStore(context: Context) {
         val entry = withContext(Dispatchers.IO) { lowestFrom(key, s?.harmonics ?: fitYear(sLat, sLng, userAsked = false).first, sLat, sLng) }
         lowest[key] = entry
         merged.remove(key)
-        return entry.metres
+        return entry.metres - (entry.mean ?: 0.0)
     }
 
-    /** Computes and saves the lowest tide from a place's harmonics; slow-ish, off the main thread. */
-    private fun lowestFrom(key: String, harmonics: TideHarmonics, lat: Double, lng: Double): Lowest {
+    /** Computes and saves the lowest tide, and the mean level, from a place's harmonics; slow-ish, off the main thread. */
+    private fun lowestFrom(key: String, harmonics: TideHarmonics, lat: Double, lng: Double): LowestTide {
         val metres = harmonics.lowestAstronomical(System.currentTimeMillis())
         // Deeper than any tide on Earth goes: the fit is wrong, and would show metres of water that isn't there.
-        if (!metres.isFinite() || -metres > MAX_CHART_DATUM_M) {
+        if (!metres.isFinite() || !harmonics.mean.isFinite() || harmonics.mean - metres > MAX_CHART_DATUM_M) {
             throw IOException("The tides worked out from the history here aren't believable, so they weren't used.")
         }
-        val entry = Lowest(metres, lat, lng)
-        lowestFile(key).writeText(com.google.gson.JsonObject().apply {
-            addProperty("lowest", entry.metres)
-            addProperty("requestLat", lat)
-            addProperty("requestLng", lng)
-        }.toString())
+        val entry = LowestTide(metres, lat, lng, harmonics.mean)
+        lowestFile(key).writeText(lowestTideJson(entry))
         return entry
     }
 
-    /** Downloads the past year of modelled tides here and fits the harmonics to it. */
-    private fun fitYear(lat: Double, lng: Double, userAsked: Boolean): Pair<TideHarmonics, com.google.gson.JsonObject> {
+    /**
+     * Downloads the past year of modelled tides here and fits the harmonics to it. Also gives the
+     * reply, and how far its times were moved ([MODEL_TIME_SHIFT_MS]).
+     */
+    private fun fitYear(lat: Double, lng: Double, userAsked: Boolean): Triple<TideHarmonics, com.google.gson.JsonObject, Long> {
         val end = java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(2)
         val start = end.minusDays(365)
         val calls = openMeteoCalls(1, java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1)
@@ -364,11 +332,11 @@ class TideStore(context: Context) {
                     "&hourly=sea_level_height_msl&timeformat=unixtime&cell_selection=sea&start_date=%s&end_date=%s",
                 sLat, sLng, start, end
             )
-            JsonParser.parseString(get(url, "Tide service", calls, userAsked)).asJsonObject.also { parseHourly(it) }
+            JsonParser.parseString(get(url, "Tide service", calls, userAsked)).asJsonObject.also { parseModelHourly(it) }
         }
-        val year = parseHourly(root)
-        if (year.first.size < 24 * 60) throw IOException("Not enough tide history here to save tides offline.")
-        return TideHarmonics.fit(year.first, year.second) to root
+        val year = parseModelHourly(root)
+        if (year.timesMillis.size < 24 * 60) throw IOException("Not enough tide history here to save tides offline.")
+        return Triple(TideHarmonics.fit(year.timesMillis, year.heightsM), root, year.shiftMs)
     }
 
     /** Removes the place's downloaded and saved tides. */
@@ -420,7 +388,7 @@ class TideStore(context: Context) {
                 sLat,
                 sLng
             )
-            get(url, "Tide service", openMeteoCalls(1, 1L + 16), userAsked).also { parseHourly(JsonParser.parseString(it).asJsonObject) }
+            get(url, "Tide service", openMeteoCalls(1, 1L + 16), userAsked).also { parseModelHourly(JsonParser.parseString(it).asJsonObject) }
         }
         // Kept against where the user is (not the sea point), so moving on re-checks from there.
         val json = JsonParser.parseString(body).asJsonObject.apply {
@@ -673,63 +641,9 @@ class TideStore(context: Context) {
         return null
     }
 
-    /** Hourly times (ms) and heights from a marine API reply, skipping gaps. */
-    private fun parseHourly(root: com.google.gson.JsonObject): Pair<LongArray, DoubleArray> {
-        val hourly = root.getAsJsonObject("hourly") ?: throw IOException("No tide data in the reply")
-        val times = hourly.getAsJsonArray("time")
-        val heights = hourly.getAsJsonArray("sea_level_height_msl")
-        val t = ArrayList<Long>(times.size())
-        val h = ArrayList<Double>(times.size())
-        for (i in 0 until minOf(times.size(), heights.size())) {
-            val value = heights[i]
-            if (value == null || value.isJsonNull) continue
-            t += times[i].asLong * 1000
-            h += value.asDouble
-        }
-        if (t.size < 6) throw TooFarFromSea()
-        return t.toLongArray() to h.toDoubleArray()
-    }
-
-    private fun savedJson(e: Saved): String = com.google.gson.JsonObject().apply {
-        addProperty("mean", e.harmonics.mean)
-        add("cos", com.google.gson.JsonArray().apply { e.harmonics.cosines.forEach { add(it) } })
-        add("sin", com.google.gson.JsonArray().apply { e.harmonics.sines.forEach { add(it) } })
-        addProperty("epoch", e.harmonics.epochMillis)
-        addProperty("until", e.untilMillis)
-        addProperty("requestLat", e.requestLat)
-        addProperty("requestLng", e.requestLng)
-        addProperty("modelLat", e.modelLat)
-        addProperty("modelLng", e.modelLng)
-        addProperty("saved", e.savedMillis)
-        addProperty("constituents", TideHarmonics.CONSTITUENTS.joinToString(",") { it.name })
-        addProperty("nodal", e.harmonics.nodal)
-    }.toString()
-
-    private fun parseSaved(json: String): Saved {
-        val o = JsonParser.parseString(json).asJsonObject
-        // Saved with a different constituent list (an older version): can't be used.
-        val names = TideHarmonics.CONSTITUENTS.joinToString(",") { it.name }
-        if (o.get("constituents")?.asString != names) throw IOException("saved tides from another version")
-        return Saved(
-            harmonics = TideHarmonics(
-                mean = o.get("mean").asDouble,
-                cosines = o.getAsJsonArray("cos").map { it.asDouble }.toDoubleArray(),
-                sines = o.getAsJsonArray("sin").map { it.asDouble }.toDoubleArray(),
-                epochMillis = o.get("epoch").asLong,
-                nodal = o.get("nodal")?.asBoolean ?: false
-            ),
-            untilMillis = o.get("until").asLong,
-            requestLat = o.get("requestLat").asDouble,
-            requestLng = o.get("requestLng").asDouble,
-            modelLat = o.get("modelLat").asDouble,
-            modelLng = o.get("modelLng").asDouble,
-            savedMillis = o.get("saved").asLong
-        )
-    }
-
     private fun parse(json: String, fetched: Long): TideForecast {
         val root = JsonParser.parseString(json).asJsonObject
-        val (t, h) = parseHourly(root)
+        val hourly = parseModelHourly(root)
         val requestLat = root.get(REQUEST_LAT)?.asDouble ?: 0.0
         val requestLng = root.get(REQUEST_LNG)?.asDouble ?: 0.0
         return TideForecast(
@@ -738,8 +652,18 @@ class TideStore(context: Context) {
             modelLat = root.get("latitude")?.asDouble ?: requestLat,
             modelLng = root.get("longitude")?.asDouble ?: requestLng,
             fetchedMillis = fetched,
-            curve = TideCurve(t, h)
+            curve = TideCurve(hourly.timesMillis, hourly.heightsM)
         )
+    }
+
+    /** Writes [text] to [file] by way of a new file, so one cut short never leaves it half written. */
+    private fun writeWhole(file: File, text: String) {
+        val next = File(file.path + ".new")
+        next.writeText(text)
+        if (!next.renameTo(file)) {
+            next.delete()
+            throw IOException("couldn't replace ${file.name}")
+        }
     }
 
     private fun safe(key: String) = key.filter { it.isLetterOrDigit() || it == '-' }
@@ -766,11 +690,8 @@ class TideStore(context: Context) {
         private const val NO_SEA_FILE = "no_sea.json"
         private const val NO_SEA_MS = 24 * TideCurve.HOUR_MS
         private const val REFRESH_AGE_MS = 12 * TideCurve.HOUR_MS
-        private const val DAY_MS = 24 * TideCurve.HOUR_MS
         /** The joined curve starts two days back, so rebuild it now and then. */
         private const val REBUILD_MS = 6 * TideCurve.HOUR_MS
-        /** How long the forecast's last level takes to ease into the saved prediction. */
-        private const val SEAM_MS = 24 * TideCurve.HOUR_MS
     }
 }
 
@@ -826,6 +747,242 @@ fun lowestTideHolds(lat: Double, lng: Double, lowLat: Double, lowLng: Double): B
  * is counted in part calls; rounded up here). A year of tides at one point is 27, not 1.
  */
 fun openMeteoCalls(points: Int, days: Long): Int = points * ((days + 13) / 14).toInt().coerceAtLeast(1)
+
+/**
+ * How late the model's sea level really is against the times Open-Meteo gives it. The Copernicus
+ * Marine global model it comes from keeps hourly means, each stamped at the middle of its hour
+ * (HH:30), and Open-Meteo's download cuts the time down to the hour, so every height comes
+ * labelled 30 minutes early (a year at 55 Australian ports: highs and lows a steady 30 minutes
+ * early). Added as the times are read ([parseModelHourly]), only to times on the hour
+ * ([modelTimeShiftMs]): if Open-Meteo starts giving them at half past, nothing is added, and this
+ * can go. Downloaded forecasts are kept on disk as they came, so ones cached before this are put
+ * right as they are read too; tides saved offline are moved once ([readSavedTides]).
+ */
+const val MODEL_TIME_SHIFT_MS = 30 * 60_000L
+
+/** [MODEL_TIME_SHIFT_MS] when all of [timesMillis] are on the hour (Open-Meteo's cut-down times), else 0. */
+internal fun modelTimeShiftMs(timesMillis: LongArray): Long =
+    if (timesMillis.isNotEmpty() && timesMillis.all { Math.floorMod(it, TideCurve.HOUR_MS) == 0L }) MODEL_TIME_SHIFT_MS else 0L
+
+/** The model's hourly sea level from a marine API reply: times (ms, moved [shiftMs] later) and heights. */
+internal class ModelHourly(val timesMillis: LongArray, val heightsM: DoubleArray, val shiftMs: Long)
+
+/**
+ * Hourly times and heights from a marine API reply, skipping gaps, with the times put right
+ * ([MODEL_TIME_SHIFT_MS]). The one place the model's times are read.
+ */
+internal fun parseModelHourly(root: JsonObject): ModelHourly {
+    val hourly = root.getAsJsonObject("hourly") ?: throw IOException("No tide data in the reply")
+    val times = hourly.getAsJsonArray("time")
+    val heights = hourly.getAsJsonArray("sea_level_height_msl")
+    val t = ArrayList<Long>(times.size())
+    val h = ArrayList<Double>(times.size())
+    for (i in 0 until minOf(times.size(), heights.size())) {
+        val value = heights[i]
+        if (value == null || value.isJsonNull) continue
+        t += times[i].asLong * 1000
+        h += value.asDouble
+    }
+    if (t.size < 6) throw TideStore.TooFarFromSea()
+    val given = t.toLongArray()
+    val shift = modelTimeShiftMs(given)
+    return ModelHourly(LongArray(given.size) { given[it] + shift }, h.toDoubleArray(), shift)
+}
+
+/** Long-range tides (a harmonic fit, heights from the model's zero) saved for offline use: a place's `<key>.saved.json`. */
+internal class SavedTides(
+    val harmonics: TideHarmonics,
+    val untilMillis: Long,
+    val requestLat: Double,
+    val requestLng: Double,
+    val modelLat: Double,
+    val modelLng: Double,
+    val savedMillis: Long,
+    /**
+     * How far the model's times were moved before the fit ([MODEL_TIME_SHIFT_MS], or 0 if they
+     * came at half past). Kept in the file, so it's known its times are right; files saved by
+     * older builds don't have it and are put right as they are read ([readSavedTides]).
+     */
+    val timeShiftMs: Long
+)
+
+internal fun savedTidesJson(e: SavedTides): String = JsonObject().apply {
+    addProperty("mean", e.harmonics.mean)
+    add("cos", com.google.gson.JsonArray().apply { e.harmonics.cosines.forEach { add(it) } })
+    add("sin", com.google.gson.JsonArray().apply { e.harmonics.sines.forEach { add(it) } })
+    addProperty("epoch", e.harmonics.epochMillis)
+    addProperty("until", e.untilMillis)
+    addProperty("requestLat", e.requestLat)
+    addProperty("requestLng", e.requestLng)
+    addProperty("modelLat", e.modelLat)
+    addProperty("modelLng", e.modelLng)
+    addProperty("saved", e.savedMillis)
+    addProperty("constituents", TideHarmonics.CONSTITUENTS.joinToString(",") { it.name })
+    addProperty("nodal", e.harmonics.nodal)
+    addProperty("timeShiftMs", e.timeShiftMs)
+}.toString()
+
+/**
+ * Reads saved tides; the second value is true when the file came from an older build and was put
+ * right here, to be written back. Those were fitted on the model's times as Open-Meteo gave them,
+ * 30 minutes early ([MODEL_TIME_SHIFT_MS]): their epoch is moved 30 minutes later, which moves
+ * every prediction 30 minutes later, as heights depend only on the time since the epoch (the
+ * nodal factors, worked out a day at a time, barely change). A fit's epoch is one of its samples'
+ * times, so one at half past was fitted on times already right, and isn't moved.
+ */
+internal fun readSavedTides(json: String): Pair<SavedTides, Boolean> {
+    val o = JsonParser.parseString(json).asJsonObject
+    // Saved with a different constituent list (an older version): can't be used.
+    val names = TideHarmonics.CONSTITUENTS.joinToString(",") { it.name }
+    if (o.get("constituents")?.asString != names) throw IOException("saved tides from another version")
+    val epoch = o.get("epoch").asLong
+    val stored = o.get("timeShiftMs")?.takeIf { !it.isJsonNull }?.asLong
+    val move = if (stored == null) modelTimeShiftMs(longArrayOf(epoch)) else 0L
+    val entry = SavedTides(
+        harmonics = TideHarmonics(
+            mean = o.get("mean").asDouble,
+            cosines = o.getAsJsonArray("cos").map { it.asDouble }.toDoubleArray(),
+            sines = o.getAsJsonArray("sin").map { it.asDouble }.toDoubleArray(),
+            epochMillis = epoch + move,
+            nodal = o.get("nodal")?.asBoolean ?: false
+        ),
+        untilMillis = o.get("until").asLong,
+        requestLat = o.get("requestLat").asDouble,
+        requestLng = o.get("requestLng").asDouble,
+        modelLat = o.get("modelLat").asDouble,
+        modelLng = o.get("modelLng").asDouble,
+        savedMillis = o.get("saved").asLong,
+        timeShiftMs = stored ?: move
+    )
+    return entry to (stored == null)
+}
+
+/**
+ * The lowest tide (LAT) worked out for a place, metres from the model's zero, and where (its
+ * forecast's spot): a place's `<key>.lat.json`. [mean] is the model's mean level from the same
+ * fit, metres from its zero; null in files from older builds.
+ */
+internal class LowestTide(val metres: Double, val requestLat: Double, val requestLng: Double, val mean: Double?)
+
+internal fun lowestTideJson(l: LowestTide): String = JsonObject().apply {
+    addProperty("lowest", l.metres)
+    addProperty("requestLat", l.requestLat)
+    addProperty("requestLng", l.requestLng)
+    l.mean?.let { addProperty("mean", it) }
+}.toString()
+
+internal fun readLowestTide(json: String): LowestTide {
+    val o = JsonParser.parseString(json).asJsonObject
+    return LowestTide(
+        o.get("lowest").asDouble,
+        o.get("requestLat").asDouble,
+        o.get("requestLng").asDouble,
+        o.get("mean")?.takeIf { !it.isJsonNull }?.asDouble?.takeIf { it.isFinite() }
+    )
+}
+
+/**
+ * A place's model tides as shown and added to depths: the forecast ([raw], as downloaded) while
+ * it lasts, then the saved prediction ([saved], until it runs out), joined ([joinedCurve]), and
+ * the lowest tide worked out near them ([lowest]). The model's own mean level
+ * ([modelMeanLevel]) is taken off both, so heights and the lowest tide are from local mean sea
+ * level, as official predictions are. Null when there is neither.
+ */
+internal fun modelTides(
+    raw: TideForecast?,
+    saved: SavedTides?,
+    lowest: LowestTide?,
+    nowMillis: Long,
+    storedBytes: Long = 0
+): TideForecast? {
+    // Saved tides that have run out are left for the user to renew or delete.
+    val long = saved?.takeIf { it.untilMillis >= nowMillis }
+    val lat = raw?.requestLat ?: long?.requestLat ?: return null
+    val lng = raw?.requestLng ?: long?.requestLng ?: return null
+    // Only a lowest tide worked out near these tides' spot: after "follow me" moves on, the
+    // last place's stays out until this one's is worked out (chart datum unknown meanwhile).
+    val low = lowest?.takeIf { lowestTideHolds(lat, lng, it.requestLat, it.requestLng) }
+    val mean = modelMeanLevel(low, saved, lat, lng, raw?.curve)
+    val curve = if (long == null) raw!!.curve else joinedCurve(raw?.curve, long.harmonics, long.untilMillis, nowMillis)
+    return TideForecast(
+        requestLat = lat,
+        requestLng = lng,
+        modelLat = raw?.modelLat ?: long!!.modelLat,
+        modelLng = raw?.modelLng ?: long!!.modelLng,
+        fetchedMillis = raw?.fetchedMillis ?: long!!.savedMillis,
+        curve = curve.lowered(mean),
+        savedUntilMillis = long?.untilMillis,
+        storedBytes = storedBytes,
+        lowestTideM = low?.let { it.metres - mean }
+    )
+}
+
+/**
+ * The model's own mean level at [lat]/[lng], metres from its zero. Open-Meteo's sea level is from
+ * the global mean sea level, not the local one: its long-term mean there is a few centimetres to
+ * over half a metre up round Australia (more in the north), and added to depths surveyed from
+ * mean sea level it read that much more water than there is. Taken from the year fit behind the
+ * lowest tide ([lowest]), else from the saved tides fitted here ([saved]); lowest tides worked
+ * out by older builds didn't keep it. Without either, a stop-gap ([forecastMeanLevel]) until the
+ * lowest tide is worked out again ([lowestNeedsFit]). Only the constant: the seasonal terms
+ * (SA, SSA) are real changes in sea level and stay in.
+ */
+internal fun modelMeanLevel(lowest: LowestTide?, saved: SavedTides?, lat: Double, lng: Double, forecast: TideCurve?): Double =
+    lowest?.takeIf { lowestTideHolds(lat, lng, it.requestLat, it.requestLng) }?.mean
+        ?: savedMeanAt(saved, lat, lng)
+        ?: forecastMeanLevel(forecast)
+
+/** The mean level of saved tides fitted near [lat]/[lng], or null. */
+private fun savedMeanAt(saved: SavedTides?, lat: Double, lng: Double): Double? =
+    saved?.takeIf { lowestTideHolds(lat, lng, it.requestLat, it.requestLng) }?.harmonics?.mean?.takeIf { it.isFinite() }
+
+/**
+ * The stop-gap mean level while no year fit gives it: the forecast's own mean over its whole
+ * days, never below zero (0 without a whole day). Never below zero, so depths surveyed from mean
+ * sea level never read deeper than they did before the mean was taken off, where it is above
+ * zero (all round Australia); a week of weather can move it a little either way.
+ */
+internal fun forecastMeanLevel(curve: TideCurve?): Double {
+    val start = curve?.startMillis ?: return 0.0
+    val end = curve.endMillis ?: return 0.0
+    val hours = ((end - start) / DAY_MS * 24).toInt()
+    if (hours < 24) return 0.0
+    var sum = 0.0
+    var count = 0
+    for (i in 0 until hours) curve.heightAt(start + i * TideCurve.HOUR_MS)?.let { sum += it; count++ }
+    return if (count == 0) 0.0 else maxOf(0.0, sum / count)
+}
+
+/**
+ * True when a place's lowest tide has to be worked out (again) for tides at [lat]/[lng]: none
+ * yet, one from somewhere else, or one from an older build that didn't keep the model's mean
+ * level, with no saved tides here to take it from. That is a year of the model downloaded once,
+ * within the automatic share of the service's limits; the stop-gap mean is used till then.
+ */
+internal fun lowestNeedsFit(lowest: LowestTide?, saved: SavedTides?, lat: Double, lng: Double): Boolean {
+    val l = lowest?.takeIf { lowestTideHolds(lat, lng, it.requestLat, it.requestLng) } ?: return true
+    return l.mean == null && savedMeanAt(saved, lat, lng) == null
+}
+
+private const val DAY_MS = 24 * TideCurve.HOUR_MS
+/** How long the forecast's last level takes to ease into the saved prediction. */
+private const val SEAM_MS = 24 * TideCurve.HOUR_MS
+
+/**
+ * The forecast ([raw]) and the saved prediction ([harmonics], to [untilMillis]) joined into one
+ * hourly curve ([joinedHeights]) from two days before [nowMillis]. The hours line up with the
+ * forecast's own (half past, [MODEL_TIME_SHIFT_MS]), so the curve goes through each of its
+ * samples and runs on from the last without a step; on the hour, it would be read between them.
+ */
+internal fun joinedCurve(raw: TideCurve?, harmonics: TideHarmonics, untilMillis: Long, nowMillis: Long, seamMs: Long = SEAM_MS): TideCurve {
+    val from = minOf(raw?.startMillis ?: nowMillis, nowMillis - 2 * DAY_MS)
+    val to = maxOf(untilMillis, raw?.endMillis ?: 0L)
+    val start = from - Math.floorMod(from - (raw?.startMillis ?: 0L), TideCurve.HOUR_MS)
+    val count = ((to - start) / TideCurve.HOUR_MS).toInt() + 1
+    val times = LongArray(count) { start + it * TideCurve.HOUR_MS }
+    val predicted = harmonics.heights(start, count)
+    return TideCurve(times, joinedHeights(times, predicted, raw, harmonics::heightAt, seamMs))
+}
 
 /**
  * The joined curve's heights at [times]: the forecast ([raw]) where it has them, else the saved
