@@ -26,7 +26,7 @@ keeps its source's licence, credited in the sections below:
 | `coastlines/australia_coast.land` (land and shore of charts made in the app) | [GEODATA COAST 100K 2004](https://pid.geoscience.gov.au/dataset/ga/61395), © Commonwealth of Australia (Geoscience Australia), CC BY 4.0; packed as AT5 Chart Maker packs it (`tools/make_land.py` there) |
 
 The scripts that build them are in `tools/` (`tools/zones`, `tools/navmarks`,
-`tools/fishing_layers`, `msq_tide_index.py`, `build_ne_land.py`, `build_place_names.py`).
+`tools/fishing_layers`, `msq_tide_index.py`, `ticon_index.py`, `build_ne_land.py`, `build_place_names.py`).
 
 ## Online maps
 
@@ -79,8 +79,11 @@ any custom tile link or download source you add yourself.
 | Suggested name for a new tide spot | [GeoNames](https://www.geonames.org/), built into the app (`assets/placenames/placenames.bin`, built by `tools/build_place_names.py`); no network contact | CC BY 4.0; credited beside the suggested name |
 
 Tides are modelled, not an official tide table, except near a Maritime Safety
-Queensland station in the Android app, which uses its official predictions. The
-apps say which they show.
+Queensland station in the Android app, which uses its official predictions. Near
+one of the built-in TICON-4 tide gauges (within 10 km, 5 km up a river), the
+Android app works the tides out from that gauge's constants instead of the model;
+those are predictions, not an official tide table either. The apps say which they
+show.
 
 ## Sea conditions
 

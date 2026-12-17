@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.6.3 — 2026-12-17
+
+- **Tide gauges built in.** About 3,500 tide gauges worldwide now come with the app, each with
+  its tide constants (TICON-4, CC BY 4.0). Within 10 km of one (5 km up a river) the tides are
+  worked out on the phone from that gauge, a year ahead, with nothing to download, and its lowest
+  tide (LAT) from 19 years of them. The tide screen says which gauge and how far away it is. Near a
+  Queensland gauge, Maritime Safety Queensland's official predictions still come first; elsewhere
+  the tide model is used as before. Against official tables in Australia, New Zealand and the USA,
+  highs and lows are typically within a few minutes and a few centimetres; less close where the
+  tide is small or turns slowly (south-west WA, Torres Strait, the Gulf). A gauge's lowest tide can
+  sit a little above the chart datum of a tide table (often 10 to 15 cm, up to about 35 cm at a few
+  ports), so heights shown read that much lower and depths on a chart-datum survey err on the safe side.
+- **Modelled tides 30 minutes later.** Open-Meteo labels its sea level 30 minutes early (the model
+  keeps hourly means stamped at half past, and the time is cut down to the hour), so every
+  modelled high and low came 30 minutes early. Tides saved offline by older versions are put right
+  as they are read; nothing needs downloading again.
+- **Modelled tides from local mean sea level.** The model's sea level is from the global mean sea
+  level, which round Australia sits a few centimetres to over half a metre above the local one. On
+  a survey from mean sea level that much water that isn't there was added to depths; it is now
+  taken off. A place whose lowest tide was worked out by an older version downloads a year of the
+  model once more, by itself, to find its mean level; until then depths never read deeper than before.
+- **1, 3, 5 or 7 days on the tide chart.** Buttons under the date pick how many days the chart
+  shows; the arrows move by that many days, and the choice is kept. With more days, the highs and
+  lows list each day with its sunrise, sunset and moon. Where the tides stop inside the chart, it
+  says when.
+
 ## 1.6.2 — 2026-12-13
 
 A full check of the app, with these fixes:

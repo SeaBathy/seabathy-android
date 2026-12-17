@@ -91,6 +91,9 @@ class TideFeature(
     private var fetchingOfficial = false
     private var officialFailedAt = 0L
     private var officialError: String? = null
+    /** Working out a tide gauge's tides, and when that last failed. */
+    private var gaugeJob: Job? = null
+    private var gaugeFailedAt = 0L
     /** "Follow me" was chosen before a GPS fix arrived: fetch on the first one. */
     private var waitingForFix = false
 
@@ -193,11 +196,18 @@ class TideFeature(
         }
     }
 
-    /** Reads the saved tides for where they're wanted: the model's, and the official ones if a station is near. */
+    /**
+     * Reads the saved tides for where they're wanted: the model's, the official ones if a
+     * station is near, and works out a tide gauge's if one is near.
+     */
     private suspend fun loadTides() {
         store.load(key)
         val (lat, lng) = position() ?: return
-        if (settings.mode == TideMode.MODEL) store.useOfficial(key, lat, lng)
+        if (settings.mode == TideMode.MODEL) {
+            store.useOfficial(key, lat, lng)
+            runCatching { store.useGauge(key, lat, lng) }
+                .onFailure { DiagnosticLog.log(TAG, "gauge tides failed: ${it.javaClass.simpleName}: ${it.message}") }
+        }
     }
 
     fun onResume() {
@@ -279,7 +289,7 @@ class TideFeature(
                 settings = settings,
                 placeName = place?.name,
                 forecast = forecast,
-                loading = refreshJob?.isActive == true || fetchingOfficial,
+                loading = refreshJob?.isActive == true || fetchingOfficial || gaugeJob?.isActive == true,
                 saving = saving,
                 error = lastError,
                 savedUntilMillis = store.savedUntil(key),
@@ -310,7 +320,8 @@ class TideFeature(
                 override fun settings() {
                     dialog.closeMain()
                     val officialName = forecast?.station?.name?.takeIf { settings.mode == TideMode.MODEL }
-                    dialog.showSettings(settings, forecast?.lowestTideM?.let { -it }, officialName) { updated ->
+                    val gaugeName = forecast?.gauge?.name?.takeIf { settings.mode == TideMode.MODEL }
+                    dialog.showSettings(settings, forecast?.lowestTideM?.let { -it }, officialName, gaugeName) { updated ->
                         val modeChanged = updated.mode != settings.mode
                         update(updated)
                         callbacks.tidesChanged()
@@ -326,7 +337,9 @@ class TideFeature(
     private fun showLocationPicker() {
         dialog.closeMain()
         val savedUntil = { p: TidePlace -> listOfNotNull(store.savedUntil(p.id), store.officialSavedUntil(p.lat, p.lng)).maxOrNull() }
-        dialog.showLocationPicker(places.all, settings.placeId, savedUntil, object : TideDialog.LocationActions {
+        // A tide gauge's tides are used where no official ones are saved.
+        val gaugeName = { p: TidePlace -> store.gaugeAt(p.lat, p.lng)?.name?.takeIf { store.officialSavedUntil(p.lat, p.lng) == null } }
+        dialog.showLocationPicker(places.all, settings.placeId, savedUntil, gaugeName, object : TideDialog.LocationActions {
             override fun followMe() {
                 select(null)
                 if (lastFix == null) {
@@ -466,13 +479,18 @@ class TideFeature(
         // Startup asks again once the saved tides are read (bind).
         if (!loaded || settings.mode != TideMode.MODEL) return
         val (lat, lng) = position() ?: return
+        // A tide gauge near here: its tides are worked out on the phone, under any official ones.
+        refreshGaugeIfNeeded(lat, lng)
         val station = store.officialStationAt(lat, lng)
         if (station == null) {
             officialError = null
-            // Past every station's reach the model takes over once it has tides here. Until
-            // then (offline, say) the station's predictions stay: the nearest tides there are,
-            // so depths aren't left with no tide added.
-            if (!store.needsRefresh(key, lat, lng)) store.dropOfficial(key)
+            // Past every station's reach a tide gauge's tides, or the model's, take over once
+            // they're here. Until then (offline, say) the station's predictions stay: the nearest
+            // tides there are, so depths aren't left with no tide added. A gauge's the same, past
+            // its reach.
+            val modelHere = !store.needsRefresh(key, lat, lng)
+            if (modelHere || store.gaugeHolds(key, lat, lng)) store.dropOfficial(key)
+            if (modelHere && store.gaugeAt(lat, lng) == null) store.dropGauge(key)
             refreshModelIfNeeded(force)
             return
         }
@@ -488,20 +506,59 @@ class TideFeature(
         }
     }
 
-    /** The tide model's forecast, downloaded when missing, far away or old. */
+    /**
+     * The tide model's forecast, downloaded when missing, far away or old. Not where a tide
+     * gauge's tides hold: they need nothing downloaded, and the model isn't shown there.
+     */
     private fun refreshModelIfNeeded(force: Boolean) {
         val (lat, lng) = position() ?: return
+        if (store.gaugeAt(lat, lng) != null) return
         // Don't retry a failing download on every GPS fix.
         if (!force && !modelRetry.due(System.currentTimeMillis(), lat, lng)) return
         // Only the user forces one (choosing a place, the Refresh button), so it counts as theirs.
         if (force || store.needsRefresh(key, lat, lng)) refresh(manual = false, userAsked = force) else ensureLowest()
     }
 
-    /** Refresh button: the official predictions near a Queensland station, the model elsewhere. */
+    /**
+     * Refresh button: the official predictions near a Queensland station, a tide gauge's
+     * near one (nothing to download), the model elsewhere.
+     */
     private fun manualRefresh() {
         val (lat, lng) = position() ?: return refresh(manual = true)
         val station = store.officialStationAt(lat, lng).takeIf { settings.mode == TideMode.MODEL }
-        if (station != null) refreshOfficial(station, lat, lng, manual = true, force = true) else refresh(manual = true)
+        when {
+            station != null -> refreshOfficial(station, lat, lng, manual = true, force = true)
+            settings.mode == TideMode.MODEL && store.gaugeAt(lat, lng) != null -> {
+                refreshGaugeIfNeeded(lat, lng, force = true)
+                callbacks.toast("Tide gauge tides are worked out on the phone: nothing to download")
+            }
+            else -> refresh(manual = true)
+        }
+    }
+
+    /**
+     * Near a built-in tide gauge: points the tides at it, working out its tides on the phone
+     * (no download) when it's a new gauge, the spot has moved on, or they're a day old. A
+     * failure isn't tried again on every GPS fix, unless [force]d.
+     */
+    private fun refreshGaugeIfNeeded(lat: Double, lng: Double, force: Boolean = false) {
+        if (gaugeJob?.isActive == true) return
+        if (!force && (!store.gaugeNeedsUpdate(key, lat, lng) || System.currentTimeMillis() - gaugeFailedAt < RETRY_MS)) return
+        val forKey = key
+        gaugeJob = scope.launch {
+            val before = store.gaugeFor(forKey)?.id
+            runCatching { store.useGauge(forKey, lat, lng) }
+                .onFailure {
+                    gaugeFailedAt = System.currentTimeMillis()
+                    DiagnosticLog.log(TAG, "gauge tides failed: ${it.javaClass.simpleName}: ${it.message}")
+                }
+            if (forKey != key) return@launch
+            // Past every station's reach: the gauge's tides replace the station's kept till now.
+            if (store.officialStationAt(lat, lng) == null && store.gaugeHolds(forKey, lat, lng)) store.dropOfficial(forKey)
+            refreshChip()
+            callbacks.tidesChanged()
+            if (dialog.isShowing && before != store.gaugeFor(forKey)?.id) showMain()
+        }
     }
 
     /**
@@ -545,6 +602,7 @@ class TideFeature(
                     when {
                         until != null -> "Official tides saved to ${SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(until))}"
                         store.hasOfficial(forKey) -> "Official tides saved"
+                        store.gaugeFor(forKey) != null -> "The official tides saved here don't cover now: the tide gauge's fill in"
                         else -> "The official tides saved here don't cover now: the tide model fills in"
                     }
                 )
@@ -604,8 +662,9 @@ class TideFeature(
                     updated = true
                     modelRetry.reset()
                     lastError = null
-                    // Past every station's reach: the model's tides replace the station's kept till now.
+                    // Past every station's (and gauge's) reach: the model's tides replace the ones kept till now.
                     if (store.officialStationAt(lat, lng) == null) store.dropOfficial(forKey)
+                    if (store.gaugeAt(lat, lng) == null) store.dropGauge(forKey)
                     if (manual) callbacks.toast("Tides updated")
                 }
                 .onFailure { error ->
@@ -625,9 +684,9 @@ class TideFeature(
 
     /**
      * Tides for a route's tide window at [lat]/[lng] (its shallowest point), read only:
-     * the official prediction of a Queensland station near it if saved, else the tides
-     * on the tide screen if they reach there. Heights are above the survey's datum,
-     * like the tide added to depths.
+     * the official prediction of a Queensland station near it if saved, else a tide
+     * gauge's near it (worked out on the phone), else the tides on the tide screen if they
+     * reach there. Heights are above the survey's datum, like the tide added to depths.
      */
     suspend fun routeTides(lat: Double, lng: Double): RouteTides {
         val s = settings
@@ -638,26 +697,32 @@ class TideFeature(
         }
         val now = System.currentTimeMillis()
         val there = store.officialStationAt(lat, lng)
-        // The station that applies there, if saved; else the tide screen's tides, where they hold.
-        val f = store.officialAt(lat, lng) ?: forecast?.takeIf { it.holdsAt(lat, lng, there) && it.curve.covers(now) }
+        val gaugeThere = store.gaugeAt(lat, lng)
+        // The station that applies there, if saved; else the gauge there; else the tide screen's tides, where they hold.
+        val f = store.officialAt(lat, lng)
+            ?: gaugeThere?.let { runCatching { store.gaugeTidesAt(lat, lng) }.getOrNull() }
+            ?: forecast?.takeIf { it.holdsAt(lat, lng, there, gaugeThere) && it.curve.covers(now) }
             ?: return RouteTides.Missing(routeTidesMissing(lat, lng, there))
         val aboveDatum = s.heightAboveDatum(f, now)
             ?: return RouteTides.Missing("The lowest tide (chart datum) isn't known here yet: open Tides once with a connection.")
         val shown = s.shownHeight(f, now) ?: aboveDatum
         val source = f.station?.let { "Official prediction: ${it.name} (Maritime Safety Queensland)" }
-            ?: "Modelled tide (Open-Meteo), not an official prediction"
+            ?: f.gauge?.let { "Tide gauge: ${it.name} (TICON-4), not an official prediction" }
+            ?: "Modelled tides (Open-Meteo), not an official prediction"
         return RouteTides.Known(source, shown - aboveDatum) { t -> s.heightAboveDatum(f, t) }
     }
 
     /** Why a route point has no tides: [there] is the Queensland station that applies at it, if any. */
     private fun routeTidesMissing(lat: Double, lng: Double, there: MsqStation?): String {
         val shownStation = forecast?.station
+        val shownGauge = forecast?.gauge
         val area = store.separateAreaAt(lat, lng)
         return when {
             there != null -> "${there.name}'s official prediction applies here but isn't downloaded yet: choose a tide spot near the route in Tides to get it."
             area != null && shownStation != null ->
                 "This point is in $area, which has tides of its own: ${shownStation.name}'s prediction doesn't hold there. Choose a tide spot there in Tides for modelled tides."
             shownStation != null -> "${shownStation.name}'s official prediction doesn't reach this point: choose a tide spot near it in Tides."
+            shownGauge != null -> "The tide gauge at ${shownGauge.name} doesn't reach this point: choose a tide spot near it in Tides."
             else -> "No tides for this area yet: choose a tide spot near the route in Tides."
         }
     }
@@ -690,14 +755,17 @@ class TideFeature(
 
     /**
      * The credit for the tides on the chip, for the chart's credit line while it shows them
-     * (Open-Meteo asks for a credit next to where its data shows).
+     * (Open-Meteo asks for a credit next to where its data shows; CC BY 4.0 for the others).
      */
     fun credits(): List<String> {
         if (chip.visibility != View.VISIBLE || settings.mode != TideMode.MODEL) return emptyList()
         val f = forecast ?: return emptyList()
         return listOf(
-            if (f.station != null) "Tides: Maritime Safety Queensland, © State of Queensland (CC BY 4.0)"
-            else "Tides: Open-Meteo.com (CC BY 4.0), E.U. Copernicus Marine Service"
+            when {
+                f.station != null -> "Tides: Maritime Safety Queensland, © State of Queensland (CC BY 4.0)"
+                f.gauge != null -> "Tides: TICON-4 tide gauge constants, Hart-Davis, Dettmering & Seitz (CC BY 4.0)"
+                else -> "Tides: Open-Meteo.com (CC BY 4.0), E.U. Copernicus Marine Service"
+            }
         )
     }
 

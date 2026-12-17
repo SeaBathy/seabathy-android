@@ -110,6 +110,9 @@ class GaugeIndex private constructor(
         /** Reads the list from [input] and closes it. */
         fun read(input: InputStream): GaugeIndex = input.use { parse(it.readBytes()) }
 
+        /** No gauges: used if the built-in list can't be read. */
+        fun empty(): GaugeIndex = GaugeIndex(ByteArray(0), emptyList(), emptyList())
+
         fun parse(bytes: ByteArray): GaugeIndex {
             val counter = CountingStream(bytes)
             val d = DataInputStream(counter)

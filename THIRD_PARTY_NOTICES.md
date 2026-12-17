@@ -25,6 +25,7 @@ services are listed separately in [`DATA_ATTRIBUTION.md`](DATA_ATTRIBUTION.md).
 | Open Sans glyphs (`assets/glyphs`) | — | Apache 2.0 (older releases), SIL OFL 1.1 (current) | https://github.com/googlefonts/opensans |
 | PROJ database (`assets/proj/proj.db`) | — | MIT | https://proj.org |
 | Natural Earth 1:10m land (`assets/ne_land.bin`, the built-in coastline for the sea conditions) | 5.1 | Public domain | https://www.naturalearthdata.com |
+| TICON-4 tide gauge constants (`assets/tides/ticon_gauges.bin`, built by `tools/ticon_index.py`), data: Hart-Davis, Dettmering & Seitz (2025), with TICON by Piccioni et al. (2019, doi:10.1002/gdj3.72). The tide engine that uses them (`AstroTide.kt`) is SeaBathy's own code, written from published formulas (Meeus; Schureman), not ported from other software | 4 | CC BY 4.0 (data) | https://doi.org/10.17882/109129 |
 | LeakCanary (debug builds only, not in release APKs) | 2.14 | Apache 2.0 | https://github.com/square/leakcanary |
 | High-detail depths engine (`app/src/main/java/com/seabathy/bathypicker/core`), from [BathyPicker](https://github.com/SeaBathy/BathyPicker) by the same authors | — | GPL-3.0 | this repository |
 | Code in that engine that follows GDAL 3.13.3: `Proximity.java` (from `gdalproximity.cpp`) and the resampling and scale steps in `Builder.java` (from `gdalwarpkernel.cpp` and `gdalwarpoperation.cpp`) | 3.13.3 | MIT (© Frank Warmerdam, Even Rouault); full text in `app/src/main/assets/licenses.txt` | https://github.com/OSGeo/gdal |

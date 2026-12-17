@@ -152,7 +152,7 @@ class TideDialog(
                 nowCard(body, format.tideHeight(h), trend, next)
                 // With tides saved offline, a failed forecast update (no signal at sea) doesn't matter.
                 val savedAhead = (view.savedUntilMillis ?: 0L) > now
-                if (view.error != null && !savedAhead && forecast.station == null) body.addView(panels.caption("Couldn't update: ${view.error}"))
+                if (view.error != null && !savedAhead && forecast.station == null && forecast.gauge == null) body.addView(panels.caption("Couldn't update: ${view.error}"))
                 chartSection(body, forecast, offset, now, actions)
             }
         }
@@ -179,6 +179,12 @@ class TideDialog(
                     "Heights above the lowest tide (chart datum, LAT), as published. Highs and lows are Maritime Safety " +
                         "Queensland's official predictions; the curve between them is drawn from them. Weather can make the " +
                         "real tide higher or lower. Tide predictions © State of Queensland (Department of Transport and Main Roads), CC BY 4.0."
+                } else if (s.mode == TideMode.MODEL && forecast?.gauge != null) {
+                    (if (s.showsChartDatum(forecast)) "Heights above the lowest tide (LAT) worked out from the gauge's constants; " +
+                        "a tide table's chart datum can be a little lower. "
+                    else "Heights from the gauge's mean sea level. ") +
+                        "Worked out on this phone from the tide gauge's harmonic constants: TICON-4, Hart-Davis, Dettmering & Seitz (2025), " +
+                        "CC BY 4.0, from GESLA-4 sea level records. Weather can make the real tide higher or lower. Not an official tide table."
                 } else {
                     (if (s.showsChartDatum(forecast)) "Heights above the lowest tide (chart datum, LAT), like a tide table. "
                     else "Heights from mean sea level — lows read below zero until the lowest tide here is worked out (needs a connection, once). ") +
@@ -195,20 +201,26 @@ class TideDialog(
 
     /**
      * Which tides these are: "Official prediction: Mackay (Maritime Safety Queensland)",
-     * or the model (and why, near a gauge). Null before there are any.
+     * "Tide gauge: Fremantle, 2.1 km (TICON-4)", or the model (and why, near a Queensland
+     * gauge). Null before there are any.
      */
     private fun sourceLine(view: TideView): String? {
-        view.forecast?.station?.let { return "Official prediction: ${it.name} (Maritime Safety Queensland)" }
-        val model = "Modelled tide (Open-Meteo), not an official prediction"
-        val station = view.officialStation ?: return model.takeIf { view.forecast != null }
+        val f = view.forecast
+        f?.station?.let { return "Official prediction: ${it.name} (Maritime Safety Queensland)" }
+        val shown = f?.gauge?.let { String.format(Locale.US, "Tide gauge: %s, %.1f km (TICON-4)", it.name, f.modelDistanceM / 1000) }
+            ?: "Modelled tides (Open-Meteo), not an official prediction"
+        val station = view.officialStation ?: return shown.takeIf { f != null }
         return when {
             view.loading -> "Getting the official prediction for $station…"
-            view.officialError != null -> "$model. The official prediction for $station couldn't be downloaded: ${view.officialError}"
-            else -> "$model, until the official prediction for $station is downloaded."
+            view.officialError != null -> "$shown. The official prediction for $station couldn't be downloaded: ${view.officialError}"
+            else -> "$shown, until the official prediction for $station is downloaded."
         }
     }
 
-    /** "Tide point 10.8 km NE of Mackay · updated 21:41", or "Tide gauge 3.2 km E of Airlie Beach" for official tides. */
+    /**
+     * "Tide point 10.8 km NE of Mackay · updated 21:41", or "Tide gauge 3.2 km E of Airlie Beach"
+     * for official tides and a tide gauge's.
+     */
     private fun whereLine(view: TideView, now: Long): String {
         val s = view.settings
         if (s.mode == TideMode.MANUAL) return "Manual tide from your tide table"
@@ -221,7 +233,7 @@ class TideDialog(
         val here = if (view.noFix) "your last position" else "you"
         val of = view.placeName ?: here
         val km = f.modelDistanceM / 1000
-        if (f.station != null) {
+        if (f.station != null || f.gauge != null) {
             return if (km < 1) {
                 "Tide gauge at ${view.placeName ?: if (view.noFix) "your last position" else "your position"}"
             } else {
@@ -307,7 +319,7 @@ class TideDialog(
             var gapDp = 6
             // Tides that stop inside the chart: say when, and how to see further.
             TideChartSpan.endsInside(curve.endMillis, end)?.let {
-                section.addView(panels.caption(TideChartSpan.endCaption(it, now, official = forecast.station != null), topPaddingDp = gapDp))
+                section.addView(panels.caption(TideChartSpan.endCaption(it, now, official = forecast.station != null, gauge = forecast.gauge != null), topPaddingDp = gapDp))
                 gapDp = 2
             }
             // One day's sun and moon here; with more days each day's are in its heading below.
@@ -416,6 +428,13 @@ class TideDialog(
             })
             return
         }
+        if (f?.gauge != null) {
+            // Worked out from constants built into the app: nothing to save.
+            body.addView(text("Worked out on this phone from the tide gauge's constants, a year ahead. Nothing to download: works offline.", 14f).apply {
+                setPadding(context.dp(2), 0, 0, context.dp(6))
+            })
+            return
+        }
         val until = view.savedUntilMillis
         val bytes = f?.storedBytes ?: 0L
         val forecastEnd = f?.curve?.endMillis?.takeIf { until == null || until < now }
@@ -481,13 +500,23 @@ class TideDialog(
         fun delete(place: TidePlace)
     }
 
-    /** Where tides come from: follow the boat, a saved place, or a new one. */
-    fun showLocationPicker(places: List<TidePlace>, selectedId: String?, savedUntil: (TidePlace) -> Long?, actions: LocationActions) {
+    /**
+     * Where tides come from: follow the boat, a saved place, or a new one. [gaugeName] is the
+     * tide gauge whose tides a place uses, if it uses one.
+     */
+    fun showLocationPicker(
+        places: List<TidePlace>,
+        selectedId: String?,
+        savedUntil: (TidePlace) -> Long?,
+        gaugeName: (TidePlace) -> String?,
+        actions: LocationActions
+    ) {
         val body = panels.body()
         lateinit var dialog: Dialog
         body.addView(
             panels.caption(
                 "Near a Queensland tide gauge, tides are its official prediction (Maritime Safety Queensland); " +
+                    "near another tide gauge, they are worked out from its constants (TICON-4); " +
                     "elsewhere they come from the tide model's nearest ocean point.",
                 topPaddingDp = 0
             )
@@ -512,7 +541,8 @@ class TideDialog(
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 val now = System.currentTimeMillis()
-                val detail = when (val until = savedUntil(place)) {
+                val gauge = gaugeName(place)
+                val detail = if (gauge != null) "Tide gauge: $gauge, works offline" else when (val until = savedUntil(place)) {
                     null -> "Live forecast only"
                     in now..Long.MAX_VALUE -> "Offline until ${dateFormat.format(Date(until))}"
                     else -> "Offline tides ran out ${dateFormat.format(Date(until))}"
@@ -603,9 +633,16 @@ class TideDialog(
 
     /**
      * Tide settings; [autoChartDatumM] is chart datum below mean sea level as worked out
-     * here, if it is, and [officialStation] the gauge whose official prediction is in use.
+     * here, if it is, [officialStation] the gauge whose official prediction is in use, and
+     * [gauge] the tide gauge whose tides are, if one is.
      */
-    fun showSettings(settings: TideSettings, autoChartDatumM: Double?, officialStation: String? = null, onSave: (TideSettings) -> Unit) {
+    fun showSettings(
+        settings: TideSettings,
+        autoChartDatumM: Double?,
+        officialStation: String? = null,
+        gauge: String? = null,
+        onSave: (TideSettings) -> Unit
+    ) {
         val body = panels.body()
         var mode = settings.mode
         var datum = settings.datum
@@ -641,6 +678,9 @@ class TideDialog(
         body.addView(panels.caption("Leave empty to work it out from the tide model. Type your tide table's value (0–${if (height == HeightUnit.FEET) "32" else "10"} ${height.label}) to use that instead.", topPaddingDp = 0))
         officialStation?.let {
             body.addView(panels.caption("With Forecast, $it's official prediction is used here. It is already above chart datum (LAT), so a typed value counts only for modelled tides and for a manual height.", topPaddingDp = 0))
+        }
+        if (officialStation == null) gauge?.let {
+            body.addView(panels.caption("With Forecast, the tide gauge at $it is used here, with its lowest tide worked out from its constants, so a typed value counts only for modelled tides and for a manual height.", topPaddingDp = 0))
         }
         body.addView(panels.caption("Manual tide height, from a tide table (${height.label})", topPaddingDp = 2))
         body.addView(panels.caption("With survey depths from mean sea level, a manual height is added to depths only once chart datum is typed above (or worked out near here).", topPaddingDp = 0))

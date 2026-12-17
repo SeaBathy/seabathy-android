@@ -124,9 +124,14 @@ class TideForecast(
      */
     val station: MsqStation? = null,
     /** Official tides drawn from MSQ's 10-minute predictions (not half cosines between highs and lows). */
-    val tenMinute: Boolean = false
+    val tenMinute: Boolean = false,
+    /**
+     * The built-in tide gauge when these are worked out from its constants (TICON-4,
+     * [GaugeForecasts]; [modelLat]/[modelLng] are then its position), or null.
+     */
+    val gauge: TideGauge? = null
 ) {
-    /** How far the model's nearest ocean point (or the official station) is from the spot asked for. */
+    /** How far the model's nearest ocean point (or the official station, or the tide gauge) is from the spot asked for. */
     val modelDistanceM: Double get() = NavGeo.distanceM(requestLat, requestLng, modelLat, modelLng)
 }
 
@@ -155,7 +160,8 @@ data class PlaceResult(val name: String, val detail: String, val lat: Double, va
  * cell to the spot asked for, so a town or a point on land still gets the
  * tide just offshore. This is a global model, not an official tide table.
  * Near a Maritime Safety Queensland station its official predictions are used
- * instead ([official]), whenever they are saved.
+ * instead ([official]), whenever they are saved; else near one of the built-in
+ * tide gauges, its tides, worked out on the phone ([gauges]).
  */
 class TideStore(context: Context) {
 
@@ -171,6 +177,14 @@ class TideStore(context: Context) {
             .onFailure { DiagnosticLog.logError(TAG, "tide station list unreadable", it) }
             .getOrElse { MsqStationIndex(emptyList(), emptyList()) }
         OfficialTides(File(cacheDir, OFFICIAL_DIR), index, ::getOfficial)
+    }
+
+    /** Tides worked out from the built-in tide gauges' constants (TICON-4): the list is read on first use. */
+    private val gauges: GaugeForecasts by lazy {
+        val index = runCatching { GaugeIndex.read(assets.open(GaugeIndex.ASSET)) }
+            .onFailure { DiagnosticLog.logError(TAG, "tide gauge list unreadable", it) }
+            .getOrElse { GaugeIndex.empty() }
+        GaugeForecasts(GaugeTides(index))
     }
     /** Short-range model forecasts, as downloaded (heights from the model's own zero). */
     private val forecasts = mutableMapOf<String, TideForecast>()
@@ -191,31 +205,32 @@ class TideStore(context: Context) {
     }
 
     /**
-     * Tides for a place: the model forecast while it lasts, then the saved
-     * long-range prediction, from local mean sea level ([modelTides]). Null when
-     * neither has been downloaded.
+     * Tides for a place ([placeTides]): official predictions where they apply and are
+     * saved, else a nearby tide gauge's, else the model forecast while it lasts, then the
+     * saved long-range prediction, from local mean sea level ([modelTides]). Null when
+     * there are none.
      */
     fun forecast(key: String): TideForecast? {
         val now = System.currentTimeMillis()
         merged[key]?.let { (builtAt, value) ->
-            // Kept while fresh, unless official tides have run out, or have just come to cover now.
-            val stillRight = if (value.station == null) !official.covers(key, now) else value.curve.covers(now)
+            // Kept while fresh, unless official tides have run out, or have just come to cover now (or a gauge's).
+            val stillRight = when {
+                value.station != null -> value.curve.covers(now)
+                value.gauge != null -> !official.covers(key, now) && value.curve.covers(now)
+                else -> !official.covers(key, now) && !gauges.covers(key, now)
+            }
             if (now - builtAt < REBUILD_MS && stillRight) return value
         }
-        // Official predictions, where they apply and are saved, come before the model.
-        official.forecast(key, now)?.let {
-            merged[key] = now to it
-            return it
-        }
-        val result = modelTides(forecasts[key], saved[key], lowest[key], now, storedBytes(key))
+        val result = placeTides(key, now, official, gauges) { modelTides(forecasts[key], saved[key], lowest[key], now, storedBytes(key)) }
         if (result == null) merged.remove(key) else merged[key] = now to result
         return result
     }
 
     /** Loads a place's downloaded and saved tides from disk. */
     suspend fun load(key: String): TideForecast? = withContext(Dispatchers.IO) {
-        // Reads the tide station list here, off the main thread.
+        // Reads the tide station and tide gauge lists here, off the main thread.
         if (official.index.stations.isEmpty()) DiagnosticLog.log(TAG, "no official tide stations")
+        if (gauges.tides.index.gauges.isEmpty()) DiagnosticLog.log(TAG, "no tide gauges")
         if (key !in forecasts) {
             val file = file(key)
             if (file.isFile) {
@@ -413,6 +428,7 @@ class TideStore(context: Context) {
         lowest.remove(key)
         lowestFile(key).delete()
         official.forget(key)
+        gauges.forget(key)
     }
 
     // Official predictions (Maritime Safety Queensland) -------------------------------
@@ -462,6 +478,51 @@ class TideStore(context: Context) {
     /** Official tides at [lat]/[lng] from what is saved, without changing which tides a place uses. */
     suspend fun officialAt(lat: Double, lng: Double): TideForecast? = withContext(Dispatchers.IO) {
         official.forecastAt(lat, lng, System.currentTimeMillis())
+    }
+
+    // Tide gauges (TICON-4), worked out on the phone -----------------------------------
+
+    /** The built-in tide gauge whose tides hold at [lat]/[lng], or null. Quick: a look through the list. */
+    fun gaugeAt(lat: Double, lng: Double): TideGauge? = gauges.gaugeAt(lat, lng)
+
+    /** The gauge [key] uses, if any. */
+    fun gaugeFor(key: String): TideGauge? = gauges.chosenGauge(key)
+
+    /**
+     * True when [key] wants pointing at the gauge near [lat]/[lng]: a different gauge, moved on
+     * from where it was chosen, or its tides worked out a day ago. False with no gauge near.
+     */
+    fun gaugeNeedsUpdate(key: String, lat: Double, lng: Double): Boolean {
+        val gauge = gauges.gaugeAt(lat, lng) ?: return false
+        return !gauges.isChosen(key, gauge, lat, lng, OFFICIAL_MOVE_M, System.currentTimeMillis())
+    }
+
+    /** True when [key]'s tides come from the gauge whose tides hold at [lat]/[lng]. */
+    fun gaugeHolds(key: String, lat: Double, lng: Double): Boolean {
+        val gauge = gauges.gaugeAt(lat, lng) ?: return false
+        return gauges.chosenGauge(key)?.id == gauge.id && gauges.covers(key, System.currentTimeMillis())
+    }
+
+    /**
+     * Points [key] at the gauge near [lat]/[lng] (or none), working out its tides a year ahead
+     * and its lowest tide when they aren't yet: no download, up to a second or so on a phone.
+     */
+    suspend fun useGauge(key: String, lat: Double, lng: Double): TideGauge? {
+        val gauge = withContext(Dispatchers.Default) { gauges.choose(key, lat, lng, System.currentTimeMillis()) }
+        merged.remove(key)
+        return gauge
+    }
+
+    /** [key] stops using a gauge's tides. */
+    fun dropGauge(key: String) {
+        if (gauges.chosenGauge(key) == null) return
+        gauges.forget(key)
+        merged.remove(key)
+    }
+
+    /** A gauge's tides at [lat]/[lng], without changing which tides a place uses (a route's tide window). */
+    suspend fun gaugeTidesAt(lat: Double, lng: Double): TideForecast? = withContext(Dispatchers.Default) {
+        gauges.forecastAt(lat, lng, System.currentTimeMillis())
     }
 
     /** Official tide files: data.qld.gov.au, CC BY 4.0; not counted against the tide model's calls. */
@@ -682,7 +743,7 @@ class TideStore(context: Context) {
         private const val TAG = "TideStore"
         private const val CACHE_DIR = "tides"
         private const val OFFICIAL_DIR = "official"
-        /** Following the boat, the official tides' spot moves along every this far. */
+        /** Following the boat, the official (or tide gauge) tides' spot moves along every this far. */
         private const val OFFICIAL_MOVE_M = 1_000.0
         private const val OFFICIAL_MAX_BYTES = 4 * 1024 * 1024
         private const val REQUEST_LAT = "seabathy_request_lat"
@@ -704,12 +765,14 @@ class TideStore(context: Context) {
  * How far chart datum (LAT) is below mean sea level here: typed in, or from the tide
  * model; null until known. Official predictions are published above LAT, so while
  * they are the tides shown (Forecast), theirs is used (the station's mean sea level
- * above LAT), whatever is typed. With a manual height, a typed value counts as before.
- * One worked out that no real tide gives ([validChartDatum]) is taken as unknown, as a
- * typed one is, rather than adding metres of water that isn't there.
+ * above LAT), whatever is typed. A tide gauge's tides are treated the same: its lowest
+ * tide over 19 years, worked out from its constants, goes with its mean sea level. With
+ * a manual height, a typed value counts as before. One worked out that no real tide
+ * gives ([validChartDatum]) is taken as unknown, as a typed one is, rather than adding
+ * metres of water that isn't there.
  */
 fun TideSettings.chartDatumBelowMsl(forecast: TideForecast?): Double? = when {
-    forecast?.station != null && mode == TideMode.MODEL -> forecast.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
+    (forecast?.station != null || forecast?.gauge != null) && mode == TideMode.MODEL -> forecast?.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
     !chartDatumAuto -> chartDatumBelowMslM
     else -> forecast?.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
 }
@@ -719,10 +782,10 @@ const val TIDE_REACH_M = 50_000.0
 
 /**
  * True when these tides are the ones to add to depths at [lat]/[lng]: within [TIDE_REACH_M]
- * of where they're for. Official predictions count there too, beyond their own station's
- * reach, as the model's do: they are the nearest tides there are, and adding none would read
- * depths at mean sea level, metres too deep at a spring low. (A route's tide window is
- * stricter, with [holdsAt], and says when it has no tides.)
+ * of where they're for. Official predictions and a tide gauge's count there too, beyond
+ * their own station's or gauge's reach, as the model's do: they are the nearest tides there
+ * are, and adding none would read depths at mean sea level, metres too deep at a spring low.
+ * (A route's tide window is stricter, with [holdsAt], and says when it has no tides.)
  */
 fun TideForecast.addsTideAt(lat: Double, lng: Double): Boolean =
     NavGeo.distanceM(lat, lng, requestLat, requestLng) <= TIDE_REACH_M
@@ -731,13 +794,15 @@ fun TideForecast.addsTideAt(lat: Double, lng: Double): Boolean =
  * True when these tides (the tide screen's) hold at [lat]/[lng]: within [TIDE_REACH_M] of
  * where they're for, and, for official predictions, only where their own station is the
  * one that applies ([stationThere], from [MsqStationIndex.nearest]); not near another
- * station, nor in waters with tides of their own. Modelled tides say they're modelled,
- * so they hold anywhere within reach.
+ * station, nor in waters with tides of their own. A tide gauge's the same: only where
+ * that gauge is the one that applies ([gaugeThere], from [GaugeIndex.nearest]), within
+ * its reach. Modelled tides say they're modelled, so they hold anywhere within reach.
  */
-fun TideForecast.holdsAt(lat: Double, lng: Double, stationThere: MsqStation?): Boolean {
+fun TideForecast.holdsAt(lat: Double, lng: Double, stationThere: MsqStation?, gaugeThere: TideGauge? = null): Boolean {
     if (NavGeo.distanceM(lat, lng, requestLat, requestLng) > TIDE_REACH_M) return false
-    val own = station ?: return true
-    return stationThere?.id == own.id
+    station?.let { own -> return stationThere?.id == own.id }
+    gauge?.let { own -> return gaugeThere?.id == own.id }
+    return true
 }
 
 /** How far a lowest tide (chart datum) is used from where it was worked out: beyond this it is another place's. */

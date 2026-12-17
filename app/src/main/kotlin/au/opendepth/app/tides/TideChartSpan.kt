@@ -197,12 +197,19 @@ object TideChartSpan {
         return "${DateTimeFormatter.ofPattern(firstPattern, Locale.US).format(first)} – $lastText"
     }
 
-    /** "Tides end Fri 25 Dec 10:00. Save offline for longer." for tides that stop at [end]. */
-    fun endCaption(end: Long, now: Long, official: Boolean, zone: ZoneId = ZoneId.systemDefault()): String {
+    /**
+     * "Tides end Fri 25 Dec 10:00. Save offline for longer." for tides that stop at [end]; for
+     * a tide gauge's ([gauge]), which are worked out a year ahead, nothing to save.
+     */
+    fun endCaption(end: Long, now: Long, official: Boolean, zone: ZoneId = ZoneId.systemDefault(), gauge: Boolean = false): String {
         val at = Instant.ofEpochMilli(end).atZone(zone)
         val pattern = if (at.year != localDate(now, zone).year) "EEE d MMM yyyy HH:mm" else "EEE d MMM HH:mm"
         val text = DateTimeFormatter.ofPattern(pattern, Locale.US).format(at)
-        return if (official) "Official tides end $text." else "Tides end $text. Save offline for longer."
+        return when {
+            official -> "Official tides end $text."
+            gauge -> "Tide gauge tides are worked out a year ahead, to $text."
+            else -> "Tides end $text. Save offline for longer."
+        }
     }
 
     private fun localDate(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
