@@ -14,15 +14,15 @@ import au.opendepth.app.nav.NavFormat
 import au.opendepth.app.nav.NavUnits
 import au.opendepth.app.ui.dpF
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * The tide over the next day and a half: a smooth curve with high and low
- * water marked, a "now" marker, day and hour labels. Heights in metres.
+ * The tide over a day and a half, or over 3, 5 or 7 days: a smooth curve with
+ * high and low water marked, a "now" marker, day and hour labels. Heights in metres.
  */
 class TideGraphView(context: Context) : View(context) {
 
@@ -37,9 +37,17 @@ class TideGraphView(context: Context) : View(context) {
 
     var nowMillis: Long = System.currentTimeMillis()
 
-    /** Left edge of the chart; [AFTER_MS] + [BEFORE_MS] are shown from here. Defaults to just before now. */
-    var windowStartMillis: Long = nowMillis - BEFORE_MS
+    /** Left edge of the chart; [spanMillis] is shown from here. Defaults to just before now. */
+    var windowStartMillis: Long = nowMillis - TideChartSpan.BEFORE_MS
         set(value) { field = value; cursorMillis = null; invalidate() }
+
+    /** How long the chart is: a day and a half for one day, else the whole days shown. */
+    var spanMillis: Long = TideChartSpan.ONE_DAY_SPAN_MS
+        set(value) { field = value; cursorMillis = null; invalidate() }
+
+    /** Days shown (1, 3, 5 or 7): sets how many ticks and labels there are. */
+    var days: Int = 1
+        set(value) { field = value; invalidate() }
 
     /** Sunset-to-sunrise spans, shaded darker. */
     var nights: List<Pair<Long, Long>> = emptyList()
@@ -121,6 +129,30 @@ class TideGraphView(context: Context) : View(context) {
 
     private fun dateAt(timeMillis: Long): Date = date.apply { time = timeMillis }
 
+    // The window's points, highs and lows, ticks and day names: worked out again only when
+    // the window changes, not on every move of a drag.
+    private var preparedFor: List<Any>? = null
+    private var samples: List<Pair<Long, Double>> = emptyList()
+    private var extremes: List<TideExtreme> = emptyList()
+    private var ticks: List<TideChartSpan.Tick> = emptyList()
+    private var dayLabels: List<TideChartSpan.DayLabel> = emptyList()
+
+    private fun prepare(curve: TideCurve, from: Long, to: Long) {
+        val key = listOf(curve, from, to, offsetM, days)
+        if (key == preparedFor) return
+        val n = TideChartSpan.samples(to - from)
+        // Evenly along the window, and exactly where the tides start or stop inside it.
+        val times = (0..n).map { i -> from + (to - from) * i / n }.toMutableList()
+        listOfNotNull(curve.startMillis, curve.endMillis).filter { it > from && it < to }.forEach { times += it }
+        times.sort()
+        samples = times.mapNotNull { t -> curve.heightAt(t)?.let { t to it + offsetM } }
+        extremes = curve.extremes(from, to)
+        val zone = ZoneId.systemDefault()
+        ticks = TideChartSpan.ticks(from, to, days, zone)
+        dayLabels = if (days > 1) TideChartSpan.dayLabels(from, to, days, zone) else emptyList()
+        preparedFor = key
+    }
+
     /** Top and bottom of the plot area, leaving room for labels around it. */
     private fun plotTop() = d(46f)
     private fun plotBottom(viewHeight: Float) = viewHeight - d(62f)
@@ -143,11 +175,9 @@ class TideGraphView(context: Context) : View(context) {
         canvas.drawRoundRect(cardRect, d(14f), d(14f), cardPaint)
         val curve = curve ?: return
         val from = windowStartMillis
-        val to = windowStartMillis + BEFORE_MS + AFTER_MS
-        val samples = (0..SAMPLES).mapNotNull { i ->
-            val t = from + (to - from) * i / SAMPLES
-            curve.heightAt(t)?.let { t to it + offsetM }
-        }
+        val to = windowStartMillis + spanMillis
+        prepare(curve, from, to)
+        val samples = samples
         if (samples.size < 2) return
 
         // Plot area, leaving room for labels around it.
@@ -180,28 +210,39 @@ class TideGraphView(context: Context) : View(context) {
             level += step
         }
 
-        // Midnights (dashed, with the day) and 6-hourly ticks along the bottom.
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = from
-            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            add(Calendar.HOUR_OF_DAY, 1)
-        }
-        while (cal.timeInMillis < to) {
-            val t = cal.timeInMillis
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
-            if (hour == 0) {
+        // Midnights (dashed) and ticks along the bottom: for one day, 6-hourly with the
+        // day's name at its midnight; for more, 12-hourly or none, each day's name in its middle.
+        val oneDay = days <= 1
+        for (tick in ticks) {
+            val t = tick.timeMillis
+            if (tick.midnight) {
                 // Midnight: a dashed line, and the new day's name in the time row.
                 canvas.drawLine(x(t), top - d(6f), x(t), bottom, dayPaint)
-                if (kotlin.math.abs(x(t) - x(nowMillis)) > d(30f)) {
+                if (oneDay && kotlin.math.abs(x(t) - x(nowMillis)) > d(30f)) {
                     val label = dayFormat.format(dateAt(t))
                     canvas.drawText(label, (x(t) - dayText.measureText(label) / 2).coerceIn(left, right - dayText.measureText(label)), bottom + d(52f), dayText)
                 }
-            } else if (hour % 6 == 0 && kotlin.math.abs(x(t) - x(nowMillis)) > d(26f)) {
+            } else if (!oneDay) {
+                canvas.drawLine(x(t), top - d(6f), x(t), bottom, gridPaint)
+            } else if (kotlin.math.abs(x(t) - x(nowMillis)) > d(26f)) {
                 // On their own row below the low-water labels; NOW takes the slot it falls in.
-                val label = String.format(Locale.US, "%02d:00", hour)
+                val label = String.format(Locale.US, "%02d:00", tick.hour)
                 canvas.drawText(label, x(t) - axisText.measureText(label) / 2, bottom + d(52f), axisText)
             }
-            cal.add(Calendar.HOUR_OF_DAY, 1)
+        }
+        val nowShown = nowMillis in from..to && curve.heightAt(nowMillis) != null
+        val nowLabelX = x(nowMillis).coerceIn(left + d(14f), right - d(14f))
+        val nowLabelHalf = nowText.measureText("NOW") / 2
+        for (day in dayLabels) {
+            // Moved aside within its day to keep clear of NOW, or left out when there's no room.
+            val w = dayText.measureText(day.text)
+            val lx = TideChartSpan.placeLabel(
+                w, x(day.startMillis), x(day.endMillis),
+                if (nowShown) nowLabelX - nowLabelHalf else null,
+                if (nowShown) nowLabelX + nowLabelHalf else null,
+                d(6f)
+            ) ?: continue
+            canvas.drawText(day.text, lx, bottom + d(52f), dayText)
         }
 
         // The curve, with a soft fill below it.
@@ -216,18 +257,24 @@ class TideGraphView(context: Context) : View(context) {
         canvas.drawPath(fill, fillPaint)
         canvas.drawPath(path, linePaint)
 
-        // High and low water: a dot and its time and height.
-        curve.extremes(from, to).forEach { e ->
+        // High and low water: a dot each, and its label as room allows: time and height for
+        // one day, the time for three, none for more (the list and a drag give them).
+        val marks = TideChartSpan.marks(days)
+        val labelled = labelled(marks, left, right) { x(it) }
+        extremes.forEachIndexed { i, e ->
             val v = e.heightM + offsetM
             val cx = x(e.timeMillis)
             val cy = y(v)
             dotPaint.color = if (e.isHigh) HIGH else LOW
             canvas.drawCircle(cx, cy, d(5f), dotPaint)
             canvas.drawCircle(cx, cy, d(5f), dotRing)
-            // Already past: just the dot, so its label doesn't crowd the NOW marker.
-            if (e.timeMillis < nowMillis) return@forEach
+            if (!labelled[i]) return@forEachIndexed
             val lx = cx.coerceIn(left + d(22f), right - d(22f))
             val time = hourFormat.format(dateAt(e.timeMillis))
+            if (marks == TideChartSpan.Marks.TIME) {
+                canvas.drawText(time, lx, if (e.isHigh) cy - d(10f) else cy + d(21f), markTime)
+                return@forEachIndexed
+            }
             val metres = heightFormat.tideMark(v)
             if (e.isHigh) {
                 canvas.drawText(time, lx, cy - d(22f), markTime)
@@ -240,13 +287,13 @@ class TideGraphView(context: Context) : View(context) {
 
         // Now, when it's on this chart.
         val nx = x(nowMillis)
-        if (nowMillis in from..to) curve.heightAt(nowMillis)?.let { h ->
+        if (nowShown) curve.heightAt(nowMillis)?.let { h ->
             val ny = y(h + offsetM)
             canvas.drawLine(nx, top - d(4f), nx, bottom, nowLine)
             dotPaint.color = NOW
             canvas.drawCircle(nx, ny, d(6f), dotPaint)
             canvas.drawCircle(nx, ny, d(6f), dotRing)
-            canvas.drawText("NOW", nx.coerceIn(left + d(14f), right - d(14f)), bottom + d(52f), nowText)
+            canvas.drawText("NOW", nowLabelX, bottom + d(52f), nowText)
         }
 
         cursorMillis?.let { t ->
@@ -255,6 +302,31 @@ class TideGraphView(context: Context) : View(context) {
             val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
             drawCursor(canvas, x(t), y(h + offsetM), top, bottom, "${cursorFormat.format(dateAt(t))}   ${heightFormat.tideHeight(h + offsetM)} $arrow")
         }
+    }
+
+    /**
+     * Which highs and lows get a label: those still to come (a past one's would crowd the
+     * NOW marker), unless it would overlap the last one labelled on the same side.
+     */
+    private fun labelled(marks: TideChartSpan.Marks, left: Float, right: Float, x: (Long) -> Float): BooleanArray {
+        val shown = BooleanArray(extremes.size)
+        if (marks == TideChartSpan.Marks.NONE) return shown
+        for (high in listOf(true, false)) {
+            val side = extremes.indices.filter { extremes[it].isHigh == high && extremes[it].timeMillis >= nowMillis }
+            val lefts = FloatArray(side.size)
+            val rights = FloatArray(side.size)
+            side.forEachIndexed { k, i ->
+                val e = extremes[i]
+                val lx = x(e.timeMillis).coerceIn(left + d(22f), right - d(22f))
+                var w = markTime.measureText(hourFormat.format(dateAt(e.timeMillis)))
+                if (marks == TideChartSpan.Marks.TIME_AND_HEIGHT) w = maxOf(w, markHeight.measureText(heightFormat.tideMark(e.heightM + offsetM)))
+                lefts[k] = lx - w / 2
+                rights[k] = lx + w / 2
+            }
+            val keep = TideChartSpan.thin(lefts, rights, d(4f))
+            side.forEachIndexed { k, i -> shown[i] = keep[k] }
+        }
+        return shown
     }
 
     private fun drawCursor(canvas: Canvas, x: Float, y: Float, top: Float, bottom: Float, label: String) {
@@ -276,7 +348,7 @@ class TideGraphView(context: Context) : View(context) {
                 // Keep the scrolling panel from taking the drag.
                 parent?.requestDisallowInterceptTouchEvent(true)
                 if (plotRight <= plotLeft) return true
-                val span = BEFORE_MS + AFTER_MS
+                val span = spanMillis
                 val fraction = ((event.x - plotLeft) / (plotRight - plotLeft)).coerceIn(0f, 1f)
                 val t = windowStartMillis + (span * fraction).toLong()
                 cursorMillis = t
@@ -307,9 +379,6 @@ class TideGraphView(context: Context) : View(context) {
     private val cursorFormat = SimpleDateFormat("EEE HH:mm", Locale.US)
 
     private companion object {
-        const val BEFORE_MS = 3 * 3_600_000L
-        const val AFTER_MS = 33 * 3_600_000L
-        const val SAMPLES = 240
         const val CARD = 0xFF0F1A27.toInt()
         const val WATER = 0xFF38BDF8.toInt()
         const val HIGH = 0xFF38BDF8.toInt()
