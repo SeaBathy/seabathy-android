@@ -74,9 +74,14 @@ class TideDialog(
     /** The day the chart shows, kept while the screen is redrawn; 0 = today. */
     private var dayOffset = 0
 
+    /** Days the chart shows: 1, 3, 5 or 7. */
+    private var chartDays = 1
+
     interface MainActions {
         fun changeLocation()
         fun refresh()
+        /** Keep how many days the chart shows. */
+        fun setChartDays(days: Int)
         fun settings()
         fun saveOffline(period: SavePeriod)
         fun deleteSaved()
@@ -97,6 +102,7 @@ class TideDialog(
         closeMain()
         val body = panels.body()
         val s = view.settings
+        chartDays = TideChartSpan.validDays(s.chartDays)
         val now = System.currentTimeMillis()
         val forecast = view.forecast
         val offset = s.shownOffset(forecast)
@@ -147,7 +153,7 @@ class TideDialog(
                 // With tides saved offline, a failed forecast update (no signal at sea) doesn't matter.
                 val savedAhead = (view.savedUntilMillis ?: 0L) > now
                 if (view.error != null && !savedAhead && forecast.station == null) body.addView(panels.caption("Couldn't update: ${view.error}"))
-                chartSection(body, forecast, offset, now)
+                chartSection(body, forecast, offset, now, actions)
             }
         }
 
@@ -233,31 +239,38 @@ class TideDialog(
 
     // Chart -----------------------------------------------------------------------
 
-    private fun chartSection(body: LinearLayout, forecast: TideForecast, offset: Double, now: Long) {
+    private fun chartSection(body: LinearLayout, forecast: TideForecast, offset: Double, now: Long, actions: MainActions) {
         val curve = forecast.curve
         val section = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(section, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.dp(10)
         })
-        val lastDay = (((curve.endMillis ?: now) - startOfDay(now, 0)) / DAY_MS).toInt() - 1
-        val firstDay = -1
-        dayOffset = dayOffset.coerceIn(firstDay, maxOf(0, lastDay))
+        val lastDay = TideChartSpan.lastDay(curve.endMillis, now)
+        val firstDay = TideChartSpan.FIRST_DAY
+        dayOffset = dayOffset.coerceIn(firstDay, lastDay)
 
         fun render() {
             section.removeAllViews()
+            val days = chartDays
             val nav = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val prev = iconButton(R.drawable.ic_chevron_left, "Previous day") { dayOffset--; render() }.apply {
+            // The arrows move by the days shown.
+            val prev = iconButton(R.drawable.ic_chevron_left, if (days == 1) "Previous day" else "Previous $days days") {
+                dayOffset = TideChartSpan.previous(dayOffset, days); render()
+            }.apply {
                 isEnabled = dayOffset > firstDay
                 alpha = if (isEnabled) 1f else 0.3f
             }
-            val next = iconButton(R.drawable.ic_chevron_right, "Next day") { dayOffset++; render() }.apply {
+            val next = iconButton(R.drawable.ic_chevron_right, if (days == 1) "Next day" else "Next $days days") {
+                dayOffset = TideChartSpan.next(dayOffset, days, lastDay); render()
+            }.apply {
                 isEnabled = dayOffset < lastDay
                 alpha = if (isEnabled) 1f else 0.3f
             }
-            val label = text(dayLabel(dayOffset, now), 15f, bold = true).apply {
+            val (start, end) = TideChartSpan.window(now, dayOffset, days)
+            val label = text(if (days == 1) dayLabel(dayOffset, now) else TideChartSpan.rangeLabel(start, end, now), 15f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setOnClickListener { pickDate(now, firstDay, lastDay) { picked -> dayOffset = picked; render() } }
                 contentDescription = "Choose a date"
@@ -271,32 +284,73 @@ class TideDialog(
             }
             nav.addView(next, LinearLayout.LayoutParams(context.dp(48), context.dp(44)))
             section.addView(nav)
+            section.addView(spanRow(days) { picked ->
+                chartDays = picked
+                actions.setChartDays(picked)
+                render()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dp(6)
+            })
 
-            val start = if (dayOffset == 0) now - 3 * HOUR_MS else startOfDay(now, dayOffset)
             section.addView(TideGraphView(context).apply {
                 this.curve = curve
                 heightFormat = NavFormat(units())
                 offsetM = offset
                 nowMillis = now
                 windowStartMillis = start
-                nights = nights(forecast, start - DAY_MS, start + 3 * DAY_MS)
+                spanMillis = end - start
+                this.days = days
+                nights = nights(forecast, start - DAY_MS, end + DAY_MS)
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = context.dp(4)
             })
-            section.addView(panels.caption(sunAndMoon(forecast, startOfDay(now, dayOffset) + DAY_MS / 2), topPaddingDp = 6))
-            section.addView(panels.caption("Drag along the chart to see the tide at any time.", topPaddingDp = 2))
+            var gapDp = 6
+            // Tides that stop inside the chart: say when, and how to see further.
+            TideChartSpan.endsInside(curve.endMillis, end)?.let {
+                section.addView(panels.caption(TideChartSpan.endCaption(it, now, official = forecast.station != null), topPaddingDp = gapDp))
+                gapDp = 2
+            }
+            // One day's sun and moon here; with more days each day's are in its heading below.
+            if (days == 1) {
+                section.addView(panels.caption(sunAndMoon(forecast, startOfDay(now, dayOffset) + DAY_MS / 2), topPaddingDp = gapDp))
+                gapDp = 2
+            }
+            section.addView(panels.caption("Drag along the chart to see the tide at any time.", topPaddingDp = gapDp))
 
             section.addView(panels.sectionHeader("HIGHS AND LOWS"))
             val dayFormat = SimpleDateFormat("EEEE d MMM", Locale.US)
-            // Three calendar days (a daylight-saving day is 23 or 25 hours), not 72 hours.
+            // The days shown, at least three; calendar days (a daylight-saving day is 23 or 25 hours), not 24-hour steps.
+            val listDays = maxOf(3, days)
             val from = startOfDay(now, dayOffset)
-            val to = startOfDay(now, dayOffset + 3)
-            curve.extremes(from, to)
-                .filter { it.timeMillis < to }
-                .groupBy { dayFormat.format(Date(it.timeMillis)) }
-                .forEach { (day, items) -> dayRow(section, day, items, offset, now) }
+            val to = startOfDay(now, dayOffset + listDays)
+            val extremes = curve.extremes(from, to).filter { it.timeMillis < to }
+            for (k in 0 until listDays) {
+                val dayStart = startOfDay(now, dayOffset + k)
+                val dayEnd = startOfDay(now, dayOffset + k + 1)
+                val items = extremes.filter { it.timeMillis >= dayStart && it.timeMillis < dayEnd }
+                if (items.isEmpty()) continue
+                val sun = if (days == 1) null else sunAndMoon(forecast, dayStart + DAY_MS / 2)
+                dayRow(section, dayFormat.format(Date(dayStart)), items, offset, now, sun)
+            }
         }
         render()
+    }
+
+    /** The 1, 3, 5 and 7 day buttons, [days] picked. */
+    private fun spanRow(days: Int, onPick: (Int) -> Unit) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        TideChartSpan.DAYS.forEachIndexed { i, n ->
+            val b = button(if (n == 1) "1 day" else "$n days", primary = n == days) { if (n != days) onPick(n) }.apply {
+                textSize = 14f
+                isSelected = n == days
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = context.dp(40)
+                minimumHeight = context.dp(40)
+                setPadding(context.dp(4), 0, context.dp(4), 0)
+            }
+            addView(b, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply { if (i > 0) marginStart = context.dp(6) })
+        }
     }
 
     /** "Sunrise 05:41 · Sunset 18:22 · Full moon, spring tides" for the day around [noon]. */
@@ -637,8 +691,10 @@ class TideDialog(
         })
     }
 
-    private fun dayRow(body: LinearLayout, day: String, items: List<TideExtreme>, offset: Double, now: Long) {
-        body.addView(text(day, 13f, bold = true).apply { setPadding(context.dp(2), context.dp(6), 0, context.dp(4)) })
+    /** A day's highs and lows under its name, and [sun] (that day's sun and moon) under the name if given. */
+    private fun dayRow(body: LinearLayout, day: String, items: List<TideExtreme>, offset: Double, now: Long, sun: String? = null) {
+        body.addView(text(day, 13f, bold = true).apply { setPadding(context.dp(2), context.dp(6), 0, context.dp(if (sun == null) 4 else 0)) })
+        sun?.let { body.addView(text(it, 12f, muted = true).apply { setPadding(context.dp(2), 0, 0, context.dp(4)) }) }
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         items.take(4).forEachIndexed { i, e ->
             val cell = LinearLayout(context).apply {
@@ -743,15 +799,10 @@ class TideDialog(
         listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((degrees + 22.5) / 45).toInt() % 8]
 
     /** Local midnight [offset] days from [now]'s day. */
-    private fun startOfDay(now: Long, offset: Int): Long = Calendar.getInstance().apply {
-        timeInMillis = now
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        add(Calendar.DAY_OF_MONTH, offset)
-    }.timeInMillis
+    private fun startOfDay(now: Long, offset: Int): Long = TideChartSpan.startOfDay(now, offset)
 
     private companion object {
-        const val HOUR_MS = 3_600_000L
-        const val DAY_MS = 24 * HOUR_MS
+        const val DAY_MS = TideChartSpan.DAY_MS
         const val MANUAL_NEEDS_DATUM = "Not added to depths: survey depths are from mean sea level and chart datum isn't known here. " +
             "Type your tide table's chart datum (LAT below mean sea level) in Settings. Until then depths are not tide-corrected."
     }

@@ -39,7 +39,9 @@ data class TideSettings(
     val correctDepths: Boolean = true,
     val placeId: String? = null,
     /** Set once the user has chosen where tides come from. */
-    val locationChosen: Boolean = false
+    val locationChosen: Boolean = false,
+    /** Days the tide chart shows: 1, 3, 5 or 7. */
+    val chartDays: Int = 1
 )
 
 /** Chart datum below mean sea level, metres: the biggest tides on Earth put it about 8 m down. */
@@ -68,7 +70,8 @@ class TideSettingsRepository(private val preferences: SharedPreferences) {
             showChip = preferences.getBoolean(K_CHIP, d.showChip),
             correctDepths = preferences.getBoolean(K_CORRECT, d.correctDepths),
             placeId = preferences.getString(K_PLACE, null),
-            locationChosen = preferences.getBoolean(K_CHOSEN, d.locationChosen)
+            locationChosen = preferences.getBoolean(K_CHOSEN, d.locationChosen),
+            chartDays = runCatching { preferences.getInt(K_DAYS, d.chartDays) }.getOrNull()?.takeIf { it in TideChartSpan.DAYS } ?: d.chartDays
         )
     }
 
@@ -83,6 +86,7 @@ class TideSettingsRepository(private val preferences: SharedPreferences) {
             .putBoolean(K_CORRECT, s.correctDepths)
             .putString(K_PLACE, s.placeId)
             .putBoolean(K_CHOSEN, s.locationChosen)
+            .putInt(K_DAYS, TideChartSpan.validDays(s.chartDays))
             .apply()
     }
 
@@ -96,6 +100,7 @@ class TideSettingsRepository(private val preferences: SharedPreferences) {
         const val K_CORRECT = "tide_correct_depths"
         const val K_PLACE = "tide_place_id"
         const val K_CHOSEN = "tide_location_chosen"
+        const val K_DAYS = "tide_chart_days"
     }
 }
 

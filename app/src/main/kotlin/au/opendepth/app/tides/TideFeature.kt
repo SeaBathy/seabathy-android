@@ -293,6 +293,7 @@ class TideFeature(
             object : TideDialog.MainActions {
                 override fun changeLocation() = showLocationPicker()
                 override fun refresh() = manualRefresh()
+                override fun setChartDays(days: Int) = update(settings.copy(chartDays = days))
                 override fun saveOffline(period: SavePeriod) = this@TideFeature.saveOffline(period)
                 override fun deleteSaved() {
                     store.deleteSaved(key)
