@@ -34,12 +34,14 @@ class TideGauge internal constructor(
 
 /**
  * The tide gauges built into the app (assets/[ASSET], made by tools/ticon_index.py from
- * TICON-4, CC BY 4.0): about 3,500 coastal and river gauges worldwide, each with up to 50
+ * TICON-4, CC BY 4.0): about 3,000 coastal and river gauges worldwide, each with up to 50
  * constituents. A spot uses the nearest gauge within that gauge's reach: [COASTAL_REACH_KM],
  * or [RIVER_REACH_KM] for gauges up rivers. Checked against Maritime Safety Queensland's
  * official predictions, beyond about 10 km a port's gauge can be 15 to 40 minutes out
- * (an estuary, an offshore bar, a different channel). The constants are read from the
- * file only when a gauge's tides are worked out.
+ * (an estuary, an offshore bar, a different channel). The nearest gauge is taken whatever
+ * waters the spot is in, so one inside an estuary can be used for the coast outside it, and
+ * TICON lists no Australian or New Zealand gauge as up a river: the tide screen names the
+ * gauge. The constants are read from the file only when a gauge's tides are worked out.
  */
 class GaugeIndex private constructor(
     private val data: ByteArray,
@@ -96,8 +98,8 @@ class GaugeIndex private constructor(
     companion object {
         const val ASSET = "tides/ticon_gauges.bin"
 
-        /** Shown with tides from a gauge (CC BY 4.0 asks for the credit). */
-        const val CREDIT = "Tide gauge constants: TICON-4, Hart-Davis, Dettmering & Seitz (2025), CC BY 4.0"
+        /** Shown with tides from a gauge, on the tide screen and the chart's credit line (CC BY 4.0 asks for the credit). */
+        const val CREDIT = "TICON-4, Hart-Davis, Dettmering & Seitz (2025), CC BY 4.0"
 
         /** How far from a coastal gauge, and from a gauge up a river, its tides are used. */
         const val COASTAL_REACH_KM = 10.0

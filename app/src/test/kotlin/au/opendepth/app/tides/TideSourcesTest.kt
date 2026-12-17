@@ -131,6 +131,35 @@ class TideSourcesTest {
     }
 
     @Test
+    fun `after a restart out past the gauge's reach, its tides stay until the model's come`() {
+        val dir = folder.newFolder("tides")
+        val first = GaugeForecasts(GaugeTides(gaugeIndex), dir)
+        val gauge = first.choose("follow", sydLat, sydLng, now)!!
+        // Restarted 20 km off the coast, with no model tides downloaded (none is near a gauge).
+        val off = -33.85 to 151.43
+        assertNull(first.gaugeAt(off.first, off.second))
+        val restarted = GaugeForecasts(GaugeTides(gaugeIndex), dir)
+        assertEquals(gauge.id, restarted.choose("follow", off.first, off.second, now + hour)?.id)
+        val f = restarted.forecast("follow", now + hour)!!
+        assertEquals(gauge.id, f.gauge!!.id)
+        assertTrue(f.addsTideAt(off.first, off.second))
+        // Choosing it again there keeps it too ("follow me" tapped again).
+        assertEquals(gauge.id, restarted.choose("follow", off.first, off.second, now + hour)?.id)
+        // Far away (past where its tides are added to depths): let go.
+        val again = GaugeForecasts(GaugeTides(gaugeIndex), dir)
+        assertNull(again.choose("follow", seaLat, seaLng, now + hour))
+        assertNull(again.forecast("follow", now + hour))
+        assertNull(GaugeForecasts(GaugeTides(gaugeIndex), dir).choose("follow", off.first, off.second, now + hour))
+        // Once dropped (the model's tides came), not brought back.
+        val dropped = GaugeForecasts(GaugeTides(gaugeIndex), dir)
+        dropped.choose("follow", sydLat, sydLng, now)
+        dropped.forget("follow")
+        assertNull(GaugeForecasts(GaugeTides(gaugeIndex), dir).choose("follow", off.first, off.second, now + hour))
+        // Without a folder, nothing is kept.
+        assertNull(gauges.choose("follow", off.first, off.second, now))
+    }
+
+    @Test
     fun `a gauge's tides are worked out again after a day, and a year ahead`() {
         val gauge = gauges.choose("place", sydLat, sydLng, now)!!
         assertTrue(gauges.isChosen("place", gauge, sydLat, sydLng, 1_000.0, now + hour))
@@ -184,11 +213,13 @@ class TideSourcesTest {
             assertEquals(exact + below, msl.shownHeight(f, t)!!, 0.005)
         }
         assertEquals(below, msl.chartDatumBelowMsl(f)!!, 1e-9)
-        // Like official tides, a typed chart datum counts only for modelled tides and a manual height.
-        val typed = cd.copy(chartDatumAuto = false, chartDatumBelowMslM = 3.0)
+        // Unlike official tides, a typed chart datum counts: the gauge's lowest tide can be tens of cm off a tide
+        // table's chart datum, and a chart's datum may be another (MLLW in the USA).
+        val typed = cd.copy(chartDatumAuto = false, chartDatumBelowMslM = 0.7)
         val t = now + 3 * hour
-        assertEquals(cd.heightAboveDatum(f, t)!!, typed.heightAboveDatum(f, t)!!, 1e-9)
-        assertEquals(3.0, typed.copy(mode = TideMode.MANUAL).chartDatumBelowMsl(f)!!, 1e-9)
+        assertEquals(AstroTide.heightAt(constants, t) + 0.7, typed.heightAboveDatum(f, t)!!, 0.005)
+        assertEquals(0.7, typed.shownOffset(f), 1e-9)
+        assertEquals(0.7, typed.copy(mode = TideMode.MANUAL).chartDatumBelowMsl(f)!!, 1e-9)
         // Shown above the lowest tide, a month of lows never reads below zero.
         val lows = f.curve.extremes(now, now + 30 * day).filter { !it.isHigh }
         assertTrue(lows.size > 50)
@@ -253,6 +284,20 @@ class TideSourcesTest {
             .forEach { (lat, lng) -> assertNotNull("gauge at $lat,$lng", gauges.forecastAt(lat, lng, now)) }
         assertTrue(gauges.builtCount <= GaugeForecasts.MAX_CURVES + 1)
         assertNotNull(gauges.forecast("place", now))
+    }
+
+    @Test
+    fun `places chosen one after another keep only a few gauges' tides`() {
+        val spots = listOf(sydLat to sydLng, -33.83 to 151.255, -32.05 to 115.74, -12.4718 to 130.8459, -18.0008 to 122.2186, -26.6833 to 153.1333, -36.84 to 174.77)
+        spots.forEachIndexed { i, (lat, lng) -> assertNotNull("gauge at $lat,$lng", gauges.choose("place$i", lat, lng, now)) }
+        assertTrue("${gauges.builtCount}", gauges.builtCount <= GaugeForecasts.MAX_CURVES)
+        // The last two places chosen still have theirs; the first is worked out again when chosen again.
+        assertNotNull(gauges.forecast("place${spots.size - 1}", now))
+        assertNotNull(gauges.forecast("place${spots.size - 2}", now))
+        assertNull(gauges.forecast("place0", now))
+        gauges.choose("place0", sydLat, sydLng, now)
+        assertNotNull(gauges.forecast("place0", now))
+        assertTrue("${gauges.builtCount}", gauges.builtCount <= GaugeForecasts.MAX_CURVES)
     }
 
     // The chart ------------------------------------------------------------------------------

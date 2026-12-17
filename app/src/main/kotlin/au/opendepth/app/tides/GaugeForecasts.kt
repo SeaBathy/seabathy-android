@@ -1,7 +1,11 @@
 package au.opendepth.app.tides
 
 import au.opendepth.app.nav.NavGeo
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Which built-in tide gauge ([GaugeIndex]) each tide place (or "follow me") uses, and its
@@ -10,16 +14,22 @@ import java.util.concurrent.ConcurrentHashMap
  * constants ([GaugeTides]) from a few days back to [AHEAD_DAYS] ahead, heights from the
  * gauge's mean sea level, and its lowest tide (LAT) from 19 years of them. That takes up to
  * a second or so on a phone, so [choose] and [forecastAt] do it, off the main thread, and
- * [forecast] only reads what they worked out. Plain Kotlin, unit-tested.
+ * [forecast] only reads what they worked out. Which gauge each place uses is kept in [dir]
+ * (none in tests), so after a restart out past the gauge's reach its tides are still there
+ * until the model's come. Plain Kotlin, unit-tested.
  */
-class GaugeForecasts(val tides: GaugeTides) {
+class GaugeForecasts(val tides: GaugeTides, private val dir: File? = null) {
 
-    private class Choice(val gauge: TideGauge, val lat: Double, val lng: Double)
+    /** [order]: when it was chosen, latest highest. */
+    private class Choice(val gauge: TideGauge, val lat: Double, val lng: Double, val order: Long)
 
     /** A gauge's tides as worked out at [builtMillis], and its lowest tide (negative, metres from mean sea level). */
     private class Built(val curve: TideCurve, val lowestM: Double, val builtMillis: Long)
 
     private val chosen = ConcurrentHashMap<String, Choice>()
+    private val chosenCount = AtomicLong()
+    /** The choices kept on disk ([dir]), read on first use. */
+    private val remembered: ConcurrentHashMap<String, Choice> by lazy { readChoices() }
     /** Tides worked out so far, by gauge. */
     private val built = ConcurrentHashMap<Int, Built>()
 
@@ -28,18 +38,34 @@ class GaugeForecasts(val tides: GaugeTides) {
 
     /**
      * From now on [key] uses the gauge near [lat]/[lng], its tides worked out if they aren't
-     * yet or are a day old; with none near, it stops using one. Slow: off the main thread.
+     * yet or are a day old. With none near, it keeps the gauge it used (this run or the last)
+     * while [lat]/[lng] is within [TIDE_REACH_M] of where that was chosen, as its tides are
+     * still the ones added to depths there ([addsTideAt]), and the tide model's may not be
+     * downloaded yet (none is near a gauge); further away it stops using one. Returns the gauge
+     * [key] uses, or null. Slow: off the main thread.
      */
     fun choose(key: String, lat: Double, lng: Double, now: Long): TideGauge? {
-        val gauge = gaugeAt(lat, lng)
-        if (gauge == null) {
-            chosen.remove(key)
+        val near = gaugeAt(lat, lng)
+        val choice = if (near != null) {
+            Choice(near, lat, lng, chosenCount.incrementAndGet())
+        } else {
+            (chosen[key] ?: remembered[key])
+                ?.takeIf { NavGeo.distanceM(lat, lng, it.lat, it.lng) <= TIDE_REACH_M }
+                ?.let { Choice(it.gauge, it.lat, it.lng, chosenCount.incrementAndGet()) }
+        }
+        if (choice == null) {
+            forget(key)
             return null
         }
-        if (stale(gauge, now)) build(gauge, now, AHEAD_DAYS)
-        chosen[key] = Choice(gauge, lat, lng)
-        trim(gauge.id)
-        return gauge
+        if (stale(choice.gauge, now)) build(choice.gauge, now, AHEAD_DAYS)
+        chosen[key] = choice
+        trim(choice.gauge.id)
+        val before = remembered[key]
+        if (before == null || before.gauge.id != choice.gauge.id || before.lat != choice.lat || before.lng != choice.lng) {
+            remembered[key] = choice
+            writeChoices()
+        }
+        return choice.gauge
     }
 
     /** The gauge [key] uses, or null. */
@@ -53,6 +79,7 @@ class GaugeForecasts(val tides: GaugeTides) {
 
     fun forget(key: String) {
         chosen.remove(key)
+        if (remembered.remove(key) != null) writeChoices()
     }
 
     /** True when [key] uses a gauge whose worked-out tides cover [now]. */
@@ -105,11 +132,53 @@ class GaugeForecasts(val tides: GaugeTides) {
         gauge = gauge
     )
 
-    /** Keeps the worked-out tides (about 1 MB each a year ahead) of the gauges in use, [keep] and at most [MAX_CURVES] more. */
+    /**
+     * Keeps at most [MAX_CURVES] gauges' worked-out tides (about 1 MB each a year ahead), always
+     * [keep]'s and those of the places chosen last ([IN_USE]). A route's go first, then those of
+     * the places chosen longest ago, which are worked out again when chosen again.
+     */
     private fun trim(keep: Int) {
         if (built.size <= MAX_CURVES) return
-        val inUse = chosen.values.mapTo(HashSet()) { it.gauge.id } + keep
-        built.keys.filter { it !in inUse }.take(built.size - MAX_CURVES).forEach { built.remove(it) }
+        val choices = chosen.values.sortedByDescending { it.order }
+        val inUse = choices.take(IN_USE).mapTo(HashSet()) { it.gauge.id } + keep
+        val latest = HashMap<Int, Long>()
+        choices.forEach { latest.putIfAbsent(it.gauge.id, it.order) }
+        built.keys.filter { it !in inUse }.sortedBy { latest[it] ?: -1L }.take(built.size - MAX_CURVES).forEach { built.remove(it) }
+    }
+
+    /** The choices on disk whose gauge is still in the list, at the same spot under the same name. */
+    private fun readChoices(): ConcurrentHashMap<String, Choice> {
+        val map = ConcurrentHashMap<String, Choice>()
+        val file = dir?.let { File(it, CHOICES_FILE) }?.takeIf { it.isFile } ?: return map
+        runCatching {
+            JsonParser.parseString(file.readText()).asJsonObject.entrySet().forEach { (key, value) ->
+                val o = value.asJsonObject
+                val gauge = tides.index.gauges.getOrNull(o.get("id").asInt) ?: return@forEach
+                if (gauge.name != o.get("name").asString || gauge.lat != o.get("gaugeLat").asDouble || gauge.lng != o.get("gaugeLng").asDouble) return@forEach
+                map[key] = Choice(gauge, o.get("lat").asDouble, o.get("lng").asDouble, 0)
+            }
+        }
+        return map
+    }
+
+    @Synchronized
+    private fun writeChoices() {
+        val dir = dir ?: return
+        val json = JsonObject()
+        remembered.forEach { (key, c) ->
+            json.add(key, JsonObject().apply {
+                addProperty("id", c.gauge.id)
+                addProperty("name", c.gauge.name)
+                addProperty("gaugeLat", c.gauge.lat)
+                addProperty("gaugeLng", c.gauge.lng)
+                addProperty("lat", c.lat)
+                addProperty("lng", c.lng)
+            })
+        }
+        runCatching {
+            dir.mkdirs()
+            File(dir, CHOICES_FILE).writeText(json.toString())
+        }
     }
 
     /** How many gauges' tides are kept now (tests). */
@@ -126,6 +195,10 @@ class GaugeForecasts(val tides: GaugeTides) {
         /** Worked out again after this, so the days behind are dropped and a year ahead is kept. */
         private const val REBUILD_MS = DAY_MS
         internal const val MAX_CURVES = 4
+        /** The places chosen last whose gauges' tides are always kept: the one shown and the one before. */
+        private const val IN_USE = 2
+        /** Which gauge each place uses, in [dir]. Not a place's own file name (those have no "_"). */
+        private const val CHOICES_FILE = "gauge_choices.json"
     }
 }
 

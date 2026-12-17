@@ -180,11 +180,14 @@ class TideDialog(
                         "Queensland's official predictions; the curve between them is drawn from them. Weather can make the " +
                         "real tide higher or lower. Tide predictions © State of Queensland (Department of Transport and Main Roads), CC BY 4.0."
                 } else if (s.mode == TideMode.MODEL && forecast?.gauge != null) {
-                    (if (s.showsChartDatum(forecast)) "Heights above the lowest tide (LAT) worked out from the gauge's constants; " +
-                        "a tide table's chart datum can be a little lower. "
-                    else "Heights from the gauge's mean sea level. ") +
-                        "Worked out on this phone from the tide gauge's harmonic constants: TICON-4, Hart-Davis, Dettmering & Seitz (2025), " +
-                        "CC BY 4.0, from GESLA-4 sea level records. Weather can make the real tide higher or lower. Not an official tide table."
+                    (when {
+                        !s.showsChartDatum(forecast) -> "Heights from the gauge's mean sea level. "
+                        !s.chartDatumAuto -> "Heights above the chart datum typed in Settings. "
+                        else -> "Heights above the lowest tide (LAT) worked out from the gauge's constants; a tide table's " +
+                            "chart datum can be up to about 45 cm lower, or a few cm higher: type it in Settings to use it. "
+                    }) +
+                        "Worked out on this phone from the tide gauge's harmonic constants: ${GaugeIndex.CREDIT}, " +
+                        "from GESLA-4 sea level records. Weather can make the real tide higher or lower. Not an official tide table."
                 } else {
                     (if (s.showsChartDatum(forecast)) "Heights above the lowest tide (chart datum, LAT), like a tide table. "
                     else "Heights from mean sea level — lows read below zero until the lowest tide here is worked out (needs a connection, once). ") +
@@ -201,13 +204,14 @@ class TideDialog(
 
     /**
      * Which tides these are: "Official prediction: Mackay (Maritime Safety Queensland)",
-     * "Tide gauge: Fremantle, 2.1 km (TICON-4)", or the model (and why, near a Queensland
+     * "Tide gauge: Fremantle (TICON-4), not an official prediction", or the model (and why, near a Queensland
      * gauge). Null before there are any.
      */
     private fun sourceLine(view: TideView): String? {
         val f = view.forecast
         f?.station?.let { return "Official prediction: ${it.name} (Maritime Safety Queensland)" }
-        val shown = f?.gauge?.let { String.format(Locale.US, "Tide gauge: %s, %.1f km (TICON-4)", it.name, f.modelDistanceM / 1000) }
+        // How far away the gauge is, the line above says.
+        val shown = f?.gauge?.let { "Tide gauge: ${it.name} (TICON-4), not an official prediction" }
             ?: "Modelled tides (Open-Meteo), not an official prediction"
         val station = view.officialStation ?: return shown.takeIf { f != null }
         return when {
@@ -675,12 +679,12 @@ class TideDialog(
         }
         val datumShown = datumOffset.text.toString()
         panels.addRow(body, datumOffset)
-        body.addView(panels.caption("Leave empty to work it out from the tide model. Type your tide table's value (0–${if (height == HeightUnit.FEET) "32" else "10"} ${height.label}) to use that instead.", topPaddingDp = 0))
+        body.addView(panels.caption("Leave empty to work it out from the tides here (a tide gauge's or the tide model's). Type your tide table's value (0–${if (height == HeightUnit.FEET) "32" else "10"} ${height.label}) to use that instead.", topPaddingDp = 0))
         officialStation?.let {
             body.addView(panels.caption("With Forecast, $it's official prediction is used here. It is already above chart datum (LAT), so a typed value counts only for modelled tides and for a manual height.", topPaddingDp = 0))
         }
         if (officialStation == null) gauge?.let {
-            body.addView(panels.caption("With Forecast, the tide gauge at $it is used here, with its lowest tide worked out from its constants, so a typed value counts only for modelled tides and for a manual height.", topPaddingDp = 0))
+            body.addView(panels.caption("With Forecast, the tide gauge at $it is used here. Its lowest tide, worked out from its constants, can differ from your tide table's chart datum by up to about 45 cm: type the table's value to use that instead.", topPaddingDp = 0))
         }
         body.addView(panels.caption("Manual tide height, from a tide table (${height.label})", topPaddingDp = 2))
         body.addView(panels.caption("With survey depths from mean sea level, a manual height is added to depths only once chart datum is typed above (or worked out near here).", topPaddingDp = 0))

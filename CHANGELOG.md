@@ -2,16 +2,22 @@
 
 ## 1.6.3 — 2026-12-17
 
-- **Tide gauges built in.** About 3,500 tide gauges worldwide now come with the app, each with
-  its tide constants (TICON-4, CC BY 4.0). Within 10 km of one (5 km up a river) the tides are
-  worked out on the phone from that gauge, a year ahead, with nothing to download, and its lowest
-  tide (LAT) from 19 years of them. The tide screen says which gauge and how far away it is. Near a
-  Queensland gauge, Maritime Safety Queensland's official predictions still come first; elsewhere
+- **Tide gauges built in.** About 3,000 tide gauges worldwide now come with the app, each with
+  its tide constants (TICON-4, CC BY 4.0). Within 10 km of one the tides are worked out on the phone
+  from that gauge, a year ahead, with nothing to download, and its lowest tide (LAT) from 19 years
+  of them. (Gauges TICON lists as up a river count only within 5 km; it lists none in Australia or
+  New Zealand that way.) The nearest gauge is used, even one inside an estuary or harbour when the
+  spot is on the coast outside it, so the tide screen says which gauge and how far away it is. Near
+  a Queensland gauge, Maritime Safety Queensland's official predictions still come first; elsewhere
   the tide model is used as before. Against official tables in Australia, New Zealand and the USA,
   highs and lows are typically within a few minutes and a few centimetres; less close where the
-  tide is small or turns slowly (south-west WA, Torres Strait, the Gulf). A gauge's lowest tide can
-  sit a little above the chart datum of a tide table (often 10 to 15 cm, up to about 35 cm at a few
-  ports), so heights shown read that much lower and depths on a chart-datum survey err on the safe side.
+  tide is small or turns slowly (south-west WA, Torres Strait, the Gulf). Records whose times
+  aren't in UTC, or too short to trust, are left out where a better record covers the same waters.
+  A gauge's lowest tide is often 10 to 15 cm above the chart datum of a tide table, up to about
+  45 cm at a few ports (Wellington, Fremantle), and at a few others up to about 5 cm below it:
+  heights shown read that much lower or higher, and so do depths on a chart-datum survey (with a
+  manual height on a mean-sea-level survey, the other way). A chart datum typed in Settings is used
+  instead, with a gauge's tides too.
 - **Modelled tides 30 minutes later.** Open-Meteo labels its sea level 30 minutes early (the model
   keeps hourly means stamped at half past, and the time is cut down to the hour), so every
   modelled high and low came 30 minutes early. Tides saved offline by older versions are put right

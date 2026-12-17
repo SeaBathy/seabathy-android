@@ -150,7 +150,7 @@ that gives you your own key.
 
 Tap the **Tide** chip at the top right. Choose a place, or let it follow the GPS. You get the
 height now, the curve for 1, 3, 5 or 7 days, highs and lows, sunrise, sunset and the
-moon. Near one of about 3,500 tide gauges worldwide the tides are worked out on the phone
+moon. Near one of about 3,000 tide gauges worldwide the tides are worked out on the phone
 from the gauge's constants (TICON-4), a year ahead with nothing to download; near a Queensland
 gauge they are Maritime Safety Queensland's official predictions; elsewhere they come from a
 global tide model, and you can save weeks or months ahead for offline use. None of them is
@@ -322,7 +322,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 <details>
 <summary><b>Tides and sea conditions</b></summary>
 
-- Tide curves over 1 to 7 days, highs and lows, heights above the lowest tide, tide-corrected depths; about 3,500 tide gauges worldwide built in (TICON-4); modelled tides saved offline for up to two years
+- Tide curves over 1 to 7 days, highs and lows, heights above the lowest tide, tide-corrected depths; about 3,000 tide gauges worldwide built in (TICON-4); modelled tides saved offline for up to two years
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
 - Colour layers with moving flow lines, a time slider and values at the crosshair

@@ -198,12 +198,14 @@ class TideFeature(
 
     /**
      * Reads the saved tides for where they're wanted: the model's, the official ones if a
-     * station is near, and works out a tide gauge's if one is near.
+     * station is near, and works out a tide gauge's if one is near (or was, out past its
+     * reach: [GaugeForecasts.choose]). With a manual height too, so its chart datum is the
+     * same as before a restart.
      */
     private suspend fun loadTides() {
         store.load(key)
         val (lat, lng) = position() ?: return
-        if (settings.mode == TideMode.MODEL) {
+        if (settings.mode != TideMode.OFF) {
             store.useOfficial(key, lat, lng)
             runCatching { store.useGauge(key, lat, lng) }
                 .onFailure { DiagnosticLog.log(TAG, "gauge tides failed: ${it.javaClass.simpleName}: ${it.message}") }
@@ -326,6 +328,12 @@ class TideFeature(
                         update(updated)
                         callbacks.tidesChanged()
                         if (modeChanged && updated.mode == TideMode.MODEL) refreshIfNeeded()
+                        // A manual height takes its chart datum from the tides here, as after a restart.
+                        if (modeChanged && updated.mode == TideMode.MANUAL) scope.launch {
+                            loadTides()
+                            callbacks.tidesChanged()
+                            if (dialog.isShowing) showMain()
+                        }
                         showMain()
                     }
                 }
@@ -602,7 +610,7 @@ class TideFeature(
                     when {
                         until != null -> "Official tides saved to ${SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(until))}"
                         store.hasOfficial(forKey) -> "Official tides saved"
-                        store.gaugeFor(forKey) != null -> "The official tides saved here don't cover now: the tide gauge's fill in"
+                        store.gaugeFor(forKey) != null -> "The official tides saved here don't cover now: the tide gauge's tides fill in"
                         else -> "The official tides saved here don't cover now: the tide model fills in"
                     }
                 )
@@ -763,7 +771,7 @@ class TideFeature(
         return listOf(
             when {
                 f.station != null -> "Tides: Maritime Safety Queensland, © State of Queensland (CC BY 4.0)"
-                f.gauge != null -> "Tides: TICON-4 tide gauge constants, Hart-Davis, Dettmering & Seitz (CC BY 4.0)"
+                f.gauge != null -> "Tides: tide gauge constants, ${GaugeIndex.CREDIT}"
                 else -> "Tides: Open-Meteo.com (CC BY 4.0), E.U. Copernicus Marine Service"
             }
         )

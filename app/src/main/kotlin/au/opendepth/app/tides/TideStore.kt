@@ -184,7 +184,7 @@ class TideStore(context: Context) {
         val index = runCatching { GaugeIndex.read(assets.open(GaugeIndex.ASSET)) }
             .onFailure { DiagnosticLog.logError(TAG, "tide gauge list unreadable", it) }
             .getOrElse { GaugeIndex.empty() }
-        GaugeForecasts(GaugeTides(index))
+        GaugeForecasts(GaugeTides(index), cacheDir)
     }
     /** Short-range model forecasts, as downloaded (heights from the model's own zero). */
     private val forecasts = mutableMapOf<String, TideForecast>()
@@ -222,6 +222,8 @@ class TideStore(context: Context) {
             if (now - builtAt < REBUILD_MS && stillRight) return value
         }
         val result = placeTides(key, now, official, gauges) { modelTides(forecasts[key], saved[key], lowest[key], now, storedBytes(key)) }
+        // Only the place shown is kept: another's joined curve (a gauge's is a year) is built again when it is chosen.
+        merged.keys.retainAll(setOf(key))
         if (result == null) merged.remove(key) else merged[key] = now to result
         return result
     }
@@ -762,17 +764,18 @@ class TideStore(context: Context) {
 }
 
 /**
- * How far chart datum (LAT) is below mean sea level here: typed in, or from the tide
- * model; null until known. Official predictions are published above LAT, so while
+ * How far chart datum (LAT) is below mean sea level here: typed in, or worked out for the
+ * tides shown; null until known. Official predictions are published above LAT, so while
  * they are the tides shown (Forecast), theirs is used (the station's mean sea level
- * above LAT), whatever is typed. A tide gauge's tides are treated the same: its lowest
- * tide over 19 years, worked out from its constants, goes with its mean sea level. With
- * a manual height, a typed value counts as before. One worked out that no real tide
- * gives ([validChartDatum]) is taken as unknown, as a typed one is, rather than adding
- * metres of water that isn't there.
+ * above LAT), whatever is typed. A tide gauge's lowest tide (over 19 years, worked out
+ * from its constants) is used only when nothing is typed: it can sit up to about 45 cm
+ * above a tide table's chart datum, or a few cm below, and a chart's datum may not be
+ * LAT at all (MLLW in the USA). With a manual height, a typed value counts as before.
+ * One worked out that no real tide gives ([validChartDatum]) is taken as unknown, as a
+ * typed one is, rather than adding metres of water that isn't there.
  */
 fun TideSettings.chartDatumBelowMsl(forecast: TideForecast?): Double? = when {
-    (forecast?.station != null || forecast?.gauge != null) && mode == TideMode.MODEL -> forecast?.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
+    forecast?.station != null && mode == TideMode.MODEL -> forecast.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
     !chartDatumAuto -> chartDatumBelowMslM
     else -> forecast?.lowestTideM?.let { -it }?.takeIf(::validChartDatum)
 }
