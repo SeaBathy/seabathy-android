@@ -19,7 +19,9 @@ import au.opendepth.app.data.RouteRepository
 import au.opendepth.app.data.SavedRoute
 import au.opendepth.app.data.WaypointStore
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.map.DepthProfile
 import au.opendepth.app.map.MapHolder
+import au.opendepth.app.map.MeasureController
 import au.opendepth.app.map.RouteController
 import au.opendepth.app.map.RouteDepthCheck
 import au.opendepth.app.model.RoutePoint
@@ -27,6 +29,7 @@ import au.opendepth.app.model.Waypoint
 import au.opendepth.app.tides.TideFeature
 import au.opendepth.app.track.TrackFeature
 import au.opendepth.app.ui.ChartHud
+import au.opendepth.app.ui.DepthProfileDialog
 import au.opendepth.app.ui.MainViews
 import au.opendepth.app.ui.PanelDialogs
 import au.opendepth.app.ui.dp
@@ -86,6 +89,8 @@ class NavigationFeature(
         fun unitsChanged()
         /** A credit shown on the map (e.g. the tide source) changed. */
         fun creditsChanged() {}
+        /** The depth layers shown, top first, with their names and credits, for the seabed profile (main thread). */
+        fun depthLayers(): List<DepthProfile.Layer> = emptyList()
     }
 
     private val navRepository = NavSettingsRepository(preferences)
@@ -99,6 +104,7 @@ class NavigationFeature(
         override fun units() = settings.units
         override fun tidesChanged() {
             scheduleRouteDepthCheck()
+            measure.show()
             callbacks.depthReadoutChanged()
         }
         override fun closePanels() = callbacks.closePanels()
@@ -134,6 +140,25 @@ class NavigationFeature(
     )
     val library = RouteLibrary(preferences, gson)
     private val routeDialogs = RouteDialogs(activity, panels)
+
+    /** The seabed along a measured line, a route leg or a whole route. */
+    private val profiles: DepthProfileDialog = DepthProfileDialog(activity, panels, scope, object : DepthProfileDialog.Source {
+        override fun units() = settings.units
+        override fun minimumDepthM() = settings.minimumDepthM
+        override fun depthLayers() = callbacks.depthLayers()
+        override fun tideOver(points: List<RoutePoint>) = tideOverRoute(tides.tideNow(), points, tides::coversPoint)
+        override fun tideCredit() = tides.tideNowCredit()
+    })
+
+    /** The measure tool's card: length, time, fuel and least depth, and the seabed profile. */
+    val measure: MeasureFeature = MeasureFeature(views, hud, scope, MeasureController(mapHolder), object : MeasureFeature.Source {
+        override fun settings() = this@NavigationFeature.settings
+        override fun planSpeed() = routes.planSpeed()
+        override fun variation(lat: Double, lng: Double) = this@NavigationFeature.variation(lat, lng)
+        override fun depthSampler() = callbacks.depthSampler()
+        override fun tideOver(points: List<RoutePoint>) = tideOverRoute(tides.tideNow(), points, tides::coversPoint)
+        override fun openProfile(points: List<RoutePoint>, title: String) = profiles.show(points, title)
+    })
     private val navHud: NavHud = NavHud(
         activity,
         onPrevious = { navigation.previous() },
@@ -218,6 +243,7 @@ class NavigationFeature(
         })
         anchor.bind(statusChips)
         tracks.bind(statusChips)
+        measure.bind()
         // The navigation display and the chips sit just below the top bar, whatever height the status bar gives it.
         views.topBar.addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ ->
             val below = bar.bottom + activity.dp(6)
@@ -300,6 +326,8 @@ class NavigationFeature(
         routes.updateGpsSpeedKnots(if (location.hasSpeed()) location.speed * MS_TO_KNOTS else null)
         navigation.onLocation(location)
         if (!routes.routePoints.isEmpty()) showRouteSummary()
+        // A GPS planning speed changes the measured line's time and fuel.
+        if (settings.speedSource == PlanSpeedSource.GPS && measure.points.size >= 2) measure.show()
         tides.onLocation(location)
         anchor.onLocation(location)
         tracks.onLocation(location)
@@ -311,11 +339,15 @@ class NavigationFeature(
         anchor.refreshMap()
         tracks.refreshMap()
         showRouteSummary()
+        measure.refreshMap()
         // The map centre is known from here on, so tides can be fetched for it.
         tides.onMapReady()
     }
 
-    fun onLayersChanged() = scheduleRouteDepthCheck()
+    fun onLayersChanged() {
+        scheduleRouteDepthCheck()
+        measure.layersChanged()
+    }
 
     /** Point added from a map tap (at the crosshair) or a tapped waypoint. */
     fun lastRoutePoint(): RoutePoint? = routes.routePoints.lastOrNull()
@@ -459,7 +491,8 @@ class NavigationFeature(
                 departureMillis = departure,
                 legDepths = if (anySurvey) depths else null,
                 tideM = tideOverRoute(tides.tideNow(), points, tides::coversPoint),
-                tideWindow = tideWindow(plan, depths, speed, departure)
+                tideWindow = tideWindow(plan, depths, speed, departure),
+                onProfile = { line, title -> profiles.show(line, title) }
             )
         }
     }
@@ -584,6 +617,7 @@ class NavigationFeature(
         showCruiseSpeed()
         updateSpeedButtons()
         refreshRoute()
+        measure.show()
         tides.refreshChip()
         callbacks.depthReadoutChanged()
         callbacks.unitsChanged()
@@ -619,18 +653,7 @@ class NavigationFeature(
             val check = withContext(Dispatchers.Default) {
                 RouteDepthCheck.compute(points) { lat, lng -> runCatching { sampler(lat, lng) }.getOrNull() }
             }
-            routeDepthNote = check?.let { c ->
-                val format = NavFormat(settings.units)
-                if (c.shallowestMetres > 0) {
-                    "⚠ Route crosses drying ground (+${format.depth(c.shallowestMetres)})"
-                } else {
-                    val tide = tideOverRoute(tides.tideNow(), points, tides::coversPoint)
-                    val water = -c.shallowestMetres + (tide ?: 0.0)
-                    val covered = if (c.coveredFraction < 0.98) " (${(c.coveredFraction * 100).toInt()}% surveyed)" else ""
-                    val warn = if (water < settings.minimumDepthM) "  ⚠ under your ${format.depth(settings.minimumDepthM)}" else ""
-                    "Least depth ${format.depth(water)}${if (tide != null) " incl. tide" else ""}$covered$warn"
-                }
-            }
+            routeDepthNote = check?.cardNote(tideOverRoute(tides.tideNow(), points, tides::coversPoint), settings.minimumDepthM, NavFormat(settings.units))
             showRouteSummary()
         }
     }

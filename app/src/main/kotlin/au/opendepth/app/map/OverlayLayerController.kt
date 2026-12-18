@@ -1167,6 +1167,19 @@ class OverlayLayerController(
      */
     fun visibleDepthSourcesTopFirst(): List<DepthSource> = visibleDepthSnapshot
 
+    /**
+     * The same layers with their names and credits, for a tool that says which
+     * layer answered (the seabed profile). Main thread; the samplers may then be
+     * read off it, as [visibleDepthSourcesTopFirst]'s are.
+     */
+    fun visibleDepthLayersTopFirst(): List<DepthProfile.Layer> = layers.asReversed()
+        .filter { it.visible }
+        .mapNotNull { layer ->
+            depthSources[layer.id]?.let { source ->
+                DepthProfile.Layer(layer.name, creditOf(layer)) { lat, lng -> runCatching { source.sampleMetres(lat, lng) }.getOrNull() }
+            }
+        }
+
     /** Vector MBTiles layer ids, which is where contour features live. */
     fun contourLayerIds(): Array<String> {
         val style = mapHolder.style ?: return emptyArray()

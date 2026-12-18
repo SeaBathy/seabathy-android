@@ -39,7 +39,6 @@ import au.opendepth.app.map.GraticuleController
 import au.opendepth.app.map.LocalTileConnectivity
 import au.opendepth.app.map.MapHolder
 import au.opendepth.app.map.MapStyleCoordinator
-import au.opendepth.app.map.MeasureController
 import au.opendepth.app.map.OverlayLayerController
 import au.opendepth.app.map.RouteController
 import au.opendepth.app.model.RoutePoint
@@ -143,7 +142,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navFeature: NavigationFeature
     private lateinit var conditions: au.opendepth.app.conditions.ConditionsFeature
     private val routeController: RouteController get() = navFeature.routes
-    private lateinit var measureController: MeasureController
     private lateinit var depthQuery: DepthQueryController
     private lateinit var gpsController: GpsController
     private lateinit var layerImports: LayerImportCoordinator
@@ -482,7 +480,6 @@ class MainActivity : AppCompatActivity() {
             depthUnit = { if (::navFeature.isInitialized) navFeature.settings.units.depth else au.opendepth.app.nav.DepthUnit.METRES }
         )
 
-        measureController = MeasureController(mapHolder)
         waypointOverlay = WaypointOverlayController(this, mapHolder, waypointStore.all)
         depthQuery = DepthQueryController(mapHolder, overlays)
         gpsController = GpsController(
@@ -560,6 +557,7 @@ class MainActivity : AppCompatActivity() {
                     val sources = overlays.visibleDepthSourcesTopFirst()
                     return { lat, lng -> sources.firstNotNullOfOrNull { runCatching { it.sampleMetres(lat, lng) }.getOrNull() } }
                 }
+                override fun depthLayers() = overlays.visibleDepthLayersTopFirst()
                 override fun routeToolActive() = tool == ToolMode.ROUTE
                 override fun creditsChanged() = styleCoordinator.refreshAttribution()
                 override fun mapCentre() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
@@ -856,11 +854,7 @@ class MainActivity : AppCompatActivity() {
                     // Route and measure snap to a tapped waypoint instead of
                     // opening its editor, so a route can be planned through marks.
                     tool == ToolMode.ROUTE -> navFeature.addRoutePoint(waypoint.lat, waypoint.lng, waypoint.name)
-                    tool == ToolMode.MEASURE -> {
-                        measureController.add(waypoint.lat, waypoint.lng)
-                        measureController.refresh()
-                        hud.showMeasureSummary(measureController.summary())
-                    }
+                    tool == ToolMode.MEASURE -> navFeature.measure.add(waypoint.lat, waypoint.lng)
                     else -> showWaypointEditor(waypoint)
                 }
                 true
@@ -920,8 +914,6 @@ class MainActivity : AppCompatActivity() {
         gpsController.onStyleInstalled()
         scaleBar.update()
         navFeature.placeCompass()
-        measureController.refresh()
-        hud.showMeasureSummary(measureController.summary())
         hud.setCrosshairVisible(tool != ToolMode.MEASURE)
         hud.applyVisualSettings(visual)
         layerPanel.rebuild()
@@ -968,11 +960,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            ToolMode.MEASURE -> {
-                measureController.add(lat, lng)
-                measureController.refresh()
-                hud.showMeasureSummary(measureController.summary())
-            }
+            ToolMode.MEASURE -> navFeature.measure.add(lat, lng)
 
             ToolMode.NONE -> if (!fishingTools.structure.showMarkAt(lat, lng)) showNavMarkAt(lat, lng)
         }
@@ -1432,11 +1420,8 @@ class MainActivity : AppCompatActivity() {
         fishingTools.structure.bind(views.mapView.parent as android.view.ViewGroup) { navFeature.topViews }
     }
 
-    private fun clearMeasurement() {
-        measureController.clear()
-        measureController.refresh()
-        hud.showMeasureSummary(measureController.summary())
-    }
+    /** Also stops reading the depths under the line, so no late text comes back. */
+    private fun clearMeasurement() = navFeature.measure.clear()
 
     // Waypoints ------------------------------------------------------------
 

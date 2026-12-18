@@ -10,6 +10,7 @@ import android.widget.TextView
 import au.opendepth.app.data.RouteLibrary
 import au.opendepth.app.data.SavedRoute
 import au.opendepth.app.map.RouteDepthCheck
+import au.opendepth.app.model.RoutePoint
 import au.opendepth.app.ui.AppTheme
 import au.opendepth.app.ui.PanelDialogs
 import au.opendepth.app.ui.applyPrimaryStyle
@@ -136,6 +137,8 @@ class RouteDialogs(
     /**
      * Every leg with distance, bearing, time, arrival and fuel, the totals,
      * and the shallowest water per leg against the boat's draft + margin.
+     * With [onProfile], tapping a leg opens its seabed profile, and a button
+     * under the totals opens the whole route's.
      */
     fun showLegs(
         title: String,
@@ -146,7 +149,8 @@ class RouteDialogs(
         departureMillis: Long,
         legDepths: List<RouteDepthCheck?>?,
         tideM: Double?,
-        tideWindow: RouteTideWindow? = null
+        tideWindow: RouteTideWindow? = null,
+        onProfile: ((points: List<RoutePoint>, title: String) -> Unit)? = null
     ) {
         val body = panels.body()
         val f = NavFormat(settings.units)
@@ -155,7 +159,7 @@ class RouteDialogs(
                 "Departing now at ${f.speed(speedKn)}" +
                     (if (settings.fuelSet) ", burning ${f.fuel(settings.fuelBurnLph)}/h" else "") +
                     (if (tideM != null) ". Depths include the tide now" else ". Depths are survey depths (no tide)") +
-                    ".",
+                    "." + (if (onProfile != null) " Tap a leg for its seabed profile." else ""),
                 topPaddingDp = 0
             )
         )
@@ -184,6 +188,11 @@ class RouteDialogs(
                 setTextColor(if (shallow) 0xFFFF6B6B.toInt() else palette.primaryText)
                 background = context.roundedBackground(palette.raised, if (shallow) 0xFFEF4444.toInt() else palette.border, UiRadius.ROW)
                 setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
+                onProfile?.let { open ->
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { open(listOf(leg.from, leg.to), "Leg ${leg.number} → $name") }
+                }
             }
             panels.addRow(body, row, bottomMarginDp = 6)
         }
@@ -210,6 +219,10 @@ class RouteDialogs(
             setTextColor(palette.primaryText)
             gravity = Gravity.START
         })
+        onProfile?.let { open ->
+            body.addView(smallButton("Profile of the whole route") { open(plan.points, "Seabed profile: whole route") },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.dp(44)).apply { topMargin = context.dp(10) })
+        }
         tideWindow?.let { tideWindowSection(body, it, settings, f) }
         panels.showPanel(title, body)
     }

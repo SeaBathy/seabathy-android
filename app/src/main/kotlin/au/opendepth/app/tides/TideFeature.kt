@@ -717,11 +717,27 @@ class TideFeature(
         val source = f.station?.let { "Official prediction: ${it.name} (Maritime Safety Queensland)" }
             ?: f.gauge?.let { "Tide gauge: ${it.name} (TICON-4), not an official prediction" }
             ?: "Modelled tides (Open-Meteo), not an official prediction"
-        // The credit of the tides used, for wherever they are shown.
-        val credit = if (f.station != null) "Tides: Maritime Safety Queensland predictions, © State of Queensland (Department of Transport and Main Roads), CC BY 4.0"
+        return RouteTides.Known(source, shown - aboveDatum, creditOf(f)) { t -> s.heightAboveDatum(f, t) }
+    }
+
+    /** The credit of the tides in [f], for wherever they are shown. */
+    private fun creditOf(f: TideForecast): String =
+        if (f.station != null) "Tides: Maritime Safety Queensland predictions, © State of Queensland (Department of Transport and Main Roads), CC BY 4.0"
         else if (f.gauge != null) "Tides worked out from ${GaugeIndex.CREDIT}"
         else "Tide model: Weather data by Open-Meteo.com (CC BY 4.0), with E.U. Copernicus Marine Service Information"
-        return RouteTides.Known(source, shown - aboveDatum, credit) { t -> s.heightAboveDatum(f, t) }
+
+    /**
+     * Where the tide now added to depths ([tideNow]) comes from, for under a graph that uses it:
+     * the tides' credit, or that it was typed in; null when no tide is added.
+     */
+    fun tideNowCredit(): String? {
+        val s = settings
+        if (!s.correctDepths) return null
+        return when (s.mode) {
+            TideMode.OFF -> null
+            TideMode.MANUAL -> "The tide was set by hand in Tides."
+            TideMode.MODEL -> forecast?.let(::creditOf)
+        }
     }
 
     /** Why a route point has no tides: [there] is the Queensland station that applies at it, if any; [near] "the route" or "here". */

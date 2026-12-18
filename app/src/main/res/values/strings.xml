@@ -45,6 +45,8 @@
     <string name="hint_waypoint">Tap map to drop a waypoint at the centre crosshair</string>
     <string name="hint_route">Move the map so the crosshair is on each point, then tap to add it</string>
     <string name="hint_measure">Tap map to measure — tap CLEAR when done</string>
+    <string name="action_profile">PROFILE</string>
+    <string name="cd_measure_profile">Seabed profile along the measured line</string>
     <string name="action_route_save">SAVE</string>
     <string name="action_route_library">ROUTES</string>
     <string name="action_route_legs">LEGS</string>

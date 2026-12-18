@@ -1,6 +1,7 @@
 package au.opendepth.app.map
 
 import au.opendepth.app.model.RoutePoint
+import au.opendepth.app.nav.NavFormat
 import au.opendepth.app.util.GeoMath
 import java.util.Locale
 import kotlin.math.abs
@@ -34,6 +35,20 @@ data class RouteDepthCheck(
         } else {
             base
         }
+    }
+
+    /**
+     * The depth line on the route card, and in the same words on the measure card ([what] names
+     * the line: "Route", "Line"): "Least depth 3.1 m incl. tide (64% surveyed)  ⚠ under your 2.0 m",
+     * or "⚠ Route crosses drying ground (+0.4 m)". [tideM] is the tide added (see tideOverRoute);
+     * [minimumDepthM] the boat's draft + safety margin.
+     */
+    fun cardNote(tideM: Double?, minimumDepthM: Double, format: NavFormat, what: String = "Route"): String {
+        if (shallowestMetres > 0) return "⚠ $what crosses drying ground (+${format.depth(shallowestMetres)})"
+        val water = -shallowestMetres + (tideM ?: 0.0)
+        val covered = if (coveredFraction < 0.98) " (${(coveredFraction * 100).toInt()}% surveyed)" else ""
+        val warn = if (water < minimumDepthM) "  ⚠ under your ${format.depth(minimumDepthM)}" else ""
+        return "Least depth ${format.depth(water)}${if (tideM != null) " incl. tide" else ""}$covered$warn"
     }
 
     companion object {

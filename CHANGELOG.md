@@ -28,6 +28,16 @@
   along it to read any time ("Fri 14:00 · wind 14 kn SE, gusts 19 · tide 1.32 m"). Read from the
   sea conditions and tides already saved, so it works offline and downloads nothing; with none
   saved there it says so, with a button to Sea conditions. The two lines chosen are kept.
+- **Measure shows time, fuel and least depth**, warns below your draft and margin, and draws a
+  seabed profile; route legs and whole routes have the profile too. The measure card adds the time
+  at your planning speed (GPS or cruise, as the route card) and the fuel at your burn rate, and the
+  least depth under the line from the depth layers turned on, worded as on the route card (with the
+  tide where it is added, and the share surveyed). Its bearing now follows the True or Magnetic
+  setting. **Profile** draws the seabed along the line in your depth and distance units, with water
+  above it, a dashed red line at your draft + margin (less the tide now where it is added) and red
+  where the seabed rises above it, gaps where there is no survey, a tick where each leg ends, and
+  the depth at any place as you drag along it. In **Legs**, tap a leg for its profile, or **Profile
+  of the whole route**. It reads only the depths already on the phone; hidden layers aren't read.
 
 ## 1.6.3 — 2026-12-17
 

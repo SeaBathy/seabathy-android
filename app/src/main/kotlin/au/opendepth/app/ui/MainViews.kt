@@ -51,6 +51,7 @@ class MainViews(activity: Activity) {
     val measureCard: LinearLayout = activity.findViewById(R.id.measureCard)
     val measureInfo: TextView = activity.findViewById(R.id.tvMeasure)
     val btnMeasureClear: Button = activity.findViewById(R.id.btnMeasureClear)
+    val btnMeasureProfile: Button = activity.findViewById(R.id.btnMeasureProfile)
     val measureNavSpacer: View = activity.findViewById(R.id.measureNavSpacer)
 
     val panelScrim: FrameLayout = activity.findViewById(R.id.panelScrim)

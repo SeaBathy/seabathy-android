@@ -188,7 +188,12 @@ where fish gather.
 
 Tap the route button, then move the map so the crosshair is on each point and tap to add it
 (or tap waypoints). **Legs** lists each leg's bearing, distance, time, fuel and the least survey
-depth against your draft plus safety margin. A guide only: it can miss shallows the surveys don't show.
+depth against your draft plus safety margin; tap a leg, or **Profile of the whole route**, for a
+seabed profile. A guide only: it can miss shallows the surveys don't show.
+
+The measure tool gives the same for a quick line: distance and bearing, time and fuel at your
+planning speed, and the least depth under it against your draft plus margin. **Profile** draws the
+seabed along it, with your draft plus margin as a red line; drag along it to read any depth.
 
 **Settings** → **Saved routes**: load, reverse, rename, export as GPX, or **Go** to navigate it.
 While navigating you get distance and bearing to the next point, cross-track error and ETA, with
@@ -344,7 +349,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 
 - Free seabed depths anywhere (GMRT), and high-detail depths built on the phone for Australia (IMAS, AusSeabed), the USA (NOAA), Canada (CHS), Europe (EMODnet), New Zealand (LINZ) and the Pacific islands (Digital Earth Pacific); NASA's daily true colour picture; a latitude and longitude grid
 - Offline map downloads of an area you draw, with a tile count, a size estimate, background progress and retries
-- Waypoints with icons, colours, notes and search; measurement tool; positions written as DDM, DMS or DD, your choice
+- Waypoints with icons, colours, notes and search; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
 - A scale bar, a course arrow on the boat, and a storage screen showing what the app keeps
 - Licences and credits screen in Settings
 </details>
