@@ -137,7 +137,8 @@ object ConditionsPolicy {
         val inside = older.south >= newer.south - slack && older.north <= newer.north + slack &&
             older.west >= newer.west - slack && older.east <= newer.east + slack
         val hasForecast = older.forecastUntilMillis == null || newer.forecastUntilMillis != null
-        return inside && hasForecast && newer.satellites.containsAll(older.satellites)
+        // The maps count, not a model kept for the eddy forecast (fetched only while that's on).
+        return inside && hasForecast && newer.satellites.containsAll(older.satellites.filter { !it.isModel })
     }
 
     private fun span(area: ConditionsStore.Summary) = maxOf(area.north - area.south, area.east - area.west)

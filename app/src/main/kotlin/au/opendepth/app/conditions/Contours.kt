@@ -404,6 +404,8 @@ object Contours {
     fun geoJson(
         lines: List<Pair<ContourLine, Pair<String, String>>>,
         eddies: List<EddyCentre> = emptyList(),
+        /** Features made elsewhere, as GeoJSON ([EddyForecast.features]). */
+        extra: List<String> = emptyList(),
         /** An eddy centre's sea level, as its label words it after the W or C. */
         eddyAmount: (EddyCentre) -> String = { String.format(Locale.US, "%+.0f", it.valueCm) }
     ): String {
@@ -425,6 +427,11 @@ object Contours {
             first = false
             sb.append(String.format(Locale.US, """{"type":"Feature","properties":{"kind":"%s","label":"%s %s"},"geometry":{"type":"Point","coordinates":[%.4f,%.4f]}}""",
                 if (e.warm) "warm" else "cold", if (e.warm) "W" else "C", eddyAmount(e).replace("\"", ""), e.lng, e.lat))
+        }
+        for (f in extra) {
+            if (!first) sb.append(',')
+            first = false
+            sb.append(f)
         }
         return sb.append("]}").toString()
     }

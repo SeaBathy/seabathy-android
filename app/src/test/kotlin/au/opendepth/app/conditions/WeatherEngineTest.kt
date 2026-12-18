@@ -88,8 +88,12 @@ class WeatherEngineTest {
             ))
         }
 
+        /** Each picture asked for, in order. */
+        val kindsAsked = mutableListOf<SatelliteKind>()
+
         override fun satellite(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double, depthM: Int): SatelliteGrid {
             satellites++
+            kindsAsked += kind
             workingAtSatellite += engine.workingOnId
             fail?.let { throw it() }
             satelliteFail?.invoke(kind)?.let { throw it }
@@ -177,7 +181,7 @@ class WeatherEngineTest {
         assertEquals(2, saved.size)
         assertTrue(saved[0].satellites.isEmpty())
         assertNotNull(saved[0].forecast)
-        assertEquals(SatelliteKind.entries.size, saved[1].satellites.size)
+        assertEquals(SatelliteKind.observed.size, saved[1].satellites.size)
     }
 
     @Test
@@ -523,7 +527,7 @@ class WeatherEngineTest {
         assertTrue(SatelliteKind.SEA_LEVEL in engine.spotArea!!.satellites)
         // Just the picture: the forecast wasn't downloaded again for it.
         assertEquals(1, net.forecasts)
-        assertEquals(SatelliteKind.entries.size + 1, net.satellites)
+        assertEquals(SatelliteKind.observed.size + 1, net.satellites)
     }
 
     @Test
@@ -547,16 +551,16 @@ class WeatherEngineTest {
     @Test
     fun satellitePicturesOnceADay() {
         engine.setSpot(atSea)
-        assertEquals(SatelliteKind.entries.size, net.satellites)
+        assertEquals(SatelliteKind.observed.size, net.satellites)
         advance(7 * hour)
         engine.setSpot(atSea)
         assertEquals(2, net.forecasts)
-        assertEquals(SatelliteKind.entries.size, net.satellites)
+        assertEquals(SatelliteKind.observed.size, net.satellites)
         // The pictures are kept with the new forecast.
-        assertEquals(SatelliteKind.entries.size, engine.spotArea!!.satellites.size)
+        assertEquals(SatelliteKind.observed.size, engine.spotArea!!.satellites.size)
         advance(14 * hour)
         engine.setSpot(atSea)
-        assertEquals(2 * SatelliteKind.entries.size, net.satellites)
+        assertEquals(2 * SatelliteKind.observed.size, net.satellites)
     }
 
     @Test
@@ -798,6 +802,81 @@ class WeatherEngineTest {
         engine.downloadDepth(ConditionsFeature.SPOT_ID)
         assertEquals(fetched, engine.spotArea!!.fetchedMillis)
         assertEquals(50, engine.spotArea!!.belowDepthM)
+    }
+
+    // The eddy forecast's ocean model ---------------------------------------------------
+
+    private fun modelAsks() = net.kindsAsked.count { it == SatelliteKind.MODEL_SEA_LEVEL }
+
+    @Test
+    fun theOceanModelIsNotFetchedWhileTheEddyForecastIsOff() {
+        engine.setSpot(atSea)
+        sail(30)
+        assertEquals(0, modelAsks())
+        assertFalse(SatelliteKind.MODEL_SEA_LEVEL in engine.spotArea!!.satellites)
+    }
+
+    @Test
+    fun theOceanModelComesOnceADayAndIsKeptAcrossForecastUpdates() {
+        settings = settings.copy(eddyForecast = true)
+        engine.setSpot(atSea)
+        assertEquals(1, modelAsks())
+        assertEquals(SatelliteKind.observed.size + 1, net.satellites)
+        // A newer forecast 7 hours on (the wind alone or all of it): the model's days are kept, not fetched again.
+        advance(7 * hour)
+        engine.setSpot(atSea)
+        assertEquals(2, net.forecasts)
+        assertEquals(1, modelAsks())
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_SEA_LEVEL])
+        // The next day's round brings a new one.
+        advance(14 * hour)
+        engine.setSpot(atSea)
+        assertEquals(2, modelAsks())
+    }
+
+    @Test
+    fun turnedOnLaterTheModelComesByItselfWithoutTheOtherPictures() {
+        engine.setSpot(atSea)
+        val before = net.satellites
+        settings = settings.copy(eddyForecast = true)
+        sail(2)
+        assertEquals(1, modelAsks())
+        assertEquals(before + 1, net.satellites)
+        assertEquals(1, net.forecasts)
+    }
+
+    @Test
+    fun turnedOffTheNextModelFetchIsSkipped() {
+        settings = settings.copy(eddyForecast = true)
+        engine.setSpot(atSea)
+        settings = settings.copy(eddyForecast = false)
+        advance(21 * hour)
+        engine.setSpot(atSea)
+        sail(2)
+        assertEquals(1, modelAsks())
+    }
+
+    @Test
+    fun aWholeSetOfPicturesStartsANewRoundWhateverTheModelDoes() {
+        val round = WeatherEngine.KEY_SATELLITES_ROUND + ConditionsFeature.SPOT_ID
+        for (on in listOf(false, true)) {
+            settings = settings.copy(eddyForecast = on)
+            kv[round] = "LEFT_FROM_BEFORE"
+            advance(21 * hour)
+            engine.setSpot(atSea)
+            assertFalse("eddy forecast $on: ${kv[round]}", kv[round].orEmpty().contains("LEFT_FROM_BEFORE"))
+        }
+    }
+
+    @Test
+    fun aModelWhoseServerFailedIsAskedAgainWithoutLooping() {
+        settings = settings.copy(eddyForecast = true)
+        net.satelliteFail = { kind -> if (kind == SatelliteKind.MODEL_SEA_LEVEL) IOException("503") else null }
+        engine.setSpot(atSea)
+        sail(6)
+        // Once at the start, then at most once an hour after.
+        assertTrue("${modelAsks()} asks", modelAsks() in 2..7)
+        assertEquals(1, net.forecasts)
     }
 }
 

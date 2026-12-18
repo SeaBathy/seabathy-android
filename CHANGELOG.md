@@ -99,6 +99,11 @@
   in your distance unit, on the sea level and eddies map and in the chartplotter export. Sea level is
   now fetched a degree past the area so eddies at its edge can be measured; its colours still come
   from inside the area.
+- **Eddy forecast**: where eddies are expected to move over the next 7 days, from the Copernicus
+  Marine ocean model (Settings > Sea conditions > Eddy forecast). Each eddy on the sea level map gets
+  a thin dashed path with dots at +3 d and +7 d, also in the chartplotter export. Off by default;
+  when on, the model's sea level (about 40 small map tiles) comes once a day with the satellite maps
+  and is saved for offline use. A guide only: eddies can stall, split or merge.
 
 ## 1.6.3 — 2026-12-17
 

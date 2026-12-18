@@ -230,7 +230,9 @@ class ConditionsStore(private val dir: File) {
                     val kind = SatelliteKind.valueOf(input.readUTF())
                     val grid = readGrid(input)
                     val date = input.readLong()
-                    satellites[kind] = SatelliteGrid(kind, grid, date, readFloats(input))
+                    val values = readFloats(input)
+                    // A model's forecast holds a grid a day, one after another (still version 1: told by its size).
+                    satellites[kind] = SatelliteGrid(kind, grid, date, values, days = (values.size / grid.size).coerceAtLeast(1))
                 }
                 val belowDepth = runCatching { input.readInt() }.getOrDefault(ConditionsArea.DEFAULT_BELOW_DEPTH_M)
                 var source = runCatching { input.readInt() }.getOrDefault(ConditionsArea.SOURCE_MAIN)

@@ -78,7 +78,8 @@ object PlotterLines {
      * "kind" and "label") named for a plotter: temperature lines "21.5 °C",
      * the target band's edges "Band edge 21.5 °C", eddy outlines "Warm eddy
      * edge +20 cm", fronts "Temperature front 1.4 °C (major)", "Chlorophyll
-     * front (medium)"; eddy middles as points. [temperatureLabel] is "°C" or "°F".
+     * front (medium)", eddy forecast paths "Warm eddy path (forecast to 25 Dec)"; eddy middles
+     * and the forecast's marked days ("Warm eddy +7 d") as points. [temperatureLabel] is "°C" or "°F".
      */
     fun seaLines(geoJson: String, temperatureLabel: String): Pair<List<SeaLine>, List<SeaPoint>> {
         val lines = ArrayList<SeaLine>()
@@ -100,6 +101,10 @@ object PlotterLines {
                         "warm", "warm_light" -> "Warm eddy edge $label"
                         "cold", "cold_light" -> "Cold eddy edge $label"
                         in FRONT_GRADES -> frontName(kind, label, temperatureLabel)
+                        "path_warm", "path_warm_light", "path_cold", "path_cold_light" -> {
+                            val until = properties.get("until")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().trim()
+                            (if (kind.startsWith("path_warm")) "Warm" else "Cold") + " eddy path" + if (until.isEmpty()) "" else " (forecast to $until)"
+                        }
                         else -> continue
                     }
                     val xy = DoubleArray(coordinates.size() * 2)
@@ -115,6 +120,10 @@ object PlotterLines {
                     val name = when (kind) {
                         "warm" -> "Warm eddy " + label.removePrefix("W").trim()
                         "cold" -> "Cold eddy " + label.removePrefix("C").trim()
+                        "eddy_day" -> {
+                            val eddy = properties.get("eddy")?.takeIf { it.isJsonPrimitive }?.asString
+                            (if (eddy == "cold") "Cold" else "Warm") + " eddy $label"
+                        }
                         else -> continue
                     }
                     points += SeaPoint(name, coordinates[1].asDouble, coordinates[0].asDouble)

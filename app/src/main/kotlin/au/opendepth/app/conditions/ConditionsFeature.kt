@@ -51,6 +51,7 @@ import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
@@ -143,7 +144,7 @@ class ConditionsFeature(
                     preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
                 }
             },
-            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated) },
+            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated, eddyForecast) },
             clock = System::currentTimeMillis,
             online = ::online,
             scope = scope,
@@ -218,6 +219,10 @@ class ConditionsFeature(
         ?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 && it[0] < it[1] }?.let { it[0] to it[1] }
     private var eddyMode = runCatching { EddyMode.valueOf(preferences.getString(KEY_EDDIES, null)!!) }.getOrDefault(EddyMode.WITH_SEA_LEVEL)
     private var frontMode = FrontMode.of(preferences.getString(KEY_FRONTS, null))
+    /** Where the eddies are expected to move over the next week, from the ocean model ([EddyForecast]). */
+    private var eddyForecast = preferences.getBoolean(KEY_EDDY_FORECAST, false)
+    /** The map's lines include eddy forecast paths: the model's credit is shown. */
+    private var eddyPathsShown = false
     private var directionStyle = runCatching { DirectionStyle.valueOf(preferences.getString(KEY_STYLE, null)!!) }.getOrDefault(DirectionStyle.FLOW)
     private var boxShown = preferences.getBoolean(KEY_BOX, true)
     /** Sea temperature, current and wind over the marks on screen. */
@@ -893,13 +898,15 @@ class ConditionsFeature(
             // credited for a picture saved before the app noted which.
             val clarity = a.satellites[SatelliteKind.WATER_CLARITY]
             val clarityNasa = clarity?.maybeNasa == true
-            if (a.satellites.keys.any { it != SatelliteKind.TEMP_BELOW && it != SatelliteKind.WATER_CLARITY } || clarityNasa) add("NOAA CoastWatch")
+            if (a.satellites.keys.any { !it.isModel && it != SatelliteKind.TEMP_BELOW && it != SatelliteKind.WATER_CLARITY } || clarityNasa) add("NOAA CoastWatch")
             if (SatelliteKind.SEA_TEMP in a.satellites) add("NASA JPL MUR")
             if (clarity?.maybeCopernicus == true) add("Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279")
             if (clarityNasa || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
             if (SatelliteKind.SEA_LEVEL in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("contains modified Copernicus Sentinel data")
             if (SatelliteKind.SEA_LEVEL in a.satellites) add("AVISO+")
             if (SatelliteKind.TEMP_BELOW in a.satellites) add("HYCOM")
+            // The ocean model's sea level, while the eddy forecast's paths are on the map.
+            if (eddyPathsShown && SatelliteKind.MODEL_SEA_LEVEL in a.satellites) add(EDDY_FORECAST_CREDIT)
         }
         return if (sources.isEmpty()) emptyList() else listOf("Sea: " + sources.joinToString(", "))
     }
@@ -934,6 +941,7 @@ class ConditionsFeature(
         shownArrows = null
         shownMarks = null
         lastPictureKey = null
+        eddyPathsShown = false
     }
 
     private fun pickArea(): ConditionsArea? {
@@ -965,7 +973,7 @@ class ConditionsFeature(
             (if (choice.isTemperature) ":$temperatureRange:$targetBand" else "")
         // Already drawing this very picture (a style change asks again at start-up): let it finish.
         val u = units()
-        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:${u.temperature}:${u.distance}:${u.tide}"
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:${u.temperature}:${u.distance}:${u.tide}"
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
         drawingContours = contourKey
         drawingKey = key
@@ -1016,6 +1024,11 @@ class ConditionsFeature(
             if (newLines) {
                 mapHolder.style?.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(contourJson)
                 shownContours = contourJson
+                val paths = "\"kind\":\"path_" in contourJson
+                if (paths != eddyPathsShown) {
+                    eddyPathsShown = paths
+                    callbacks.creditsChanged()
+                }
             }
             showMarks(marksJson, marksTicket)
             if (picture != null && isWhole(a, region)) savePreview(a, choice, picture)
@@ -2247,7 +2260,9 @@ class ConditionsFeature(
                 "one shows; the card says which day it is of. Temperature at depth is an ocean model's estimate for today. " +
                 "Front lines are worked out on the phone from the saved temperature and chlorophyll pictures: one line along " +
                 "the sharpest change, graded major, medium or minor by how much the water differs across it (labelled on " +
-                "majors), so they are of the satellite's day and don't follow the slider."
+                "majors), so they are of the satellite's day and don't follow the slider. The eddy forecast, when on, follows " +
+                "each eddy on the sea level map through the Copernicus Marine ocean model's next 7 days (dashed paths, marked " +
+                "+3 d and +7 d): a guide only, as eddies can stall, split or merge."
         )
         part(
             "DIRECTION",
@@ -2622,6 +2637,25 @@ class ConditionsFeature(
                 refreshDialog()
             }
         })
+        panels.addRow(body, panels.row("Eddy forecast", eddyForecastLabel()) {
+            val choices = listOf(false, true)
+            panels.showChoicePanel("Eddy forecast", listOf("Off", EDDY_FORECAST_ON), choices.indexOf(eddyForecast)) { i ->
+                if (choices[i] == eddyForecast) return@showChoicePanel
+                eddyForecast = choices[i]
+                preferences.edit().putBoolean(KEY_EDDY_FORECAST, eddyForecast).apply()
+                if (eddyForecast) {
+                    val saved = (area ?: spotArea)?.satellites?.containsKey(SatelliteKind.MODEL_SEA_LEVEL) == true
+                    if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
+                    else if (!saved) callbacks.toast("Saved: the next update gets the eddy forecast")
+                }
+                redraw()
+                refreshDialog()
+            }
+        })
+        body.addView(panels.caption(
+            "From the Copernicus Marine ocean model, one forecast a day. Eddies can stall, split or merge: a guide only.",
+            topPaddingDp = 0
+        ))
         panels.addRow(body, panels.row("Front lines", frontMode.label) {
             val choices = FrontMode.entries
             panels.showChoicePanel("Front lines", choices.map { it.label }, choices.indexOf(frontMode)) { i ->
@@ -2677,10 +2711,11 @@ class ConditionsFeature(
             val forecastText = s.forecastUntilMillis?.let { until ->
                 if (until < System.currentTimeMillis()) "forecast ran out ${day(until)}" else "forecast to ${day(until)}"
             }
-            val satText = when (s.satellites.size) {
+            val maps = s.satellites.filter { !it.isModel }
+            val satText = when (maps.size) {
                 0 -> null
-                1 -> s.satellites.first().label.lowercase(Locale.US)
-                else -> "${s.satellites.size} satellite maps"
+                1 -> maps.first().label.lowercase(Locale.US)
+                else -> "${maps.size} satellite maps"
             }
             val detail = listOfNotNull(
                 if (active && shown) "Showing" else null,
@@ -2742,6 +2777,12 @@ class ConditionsFeature(
     }
 
     // Temperature lines, target band and eddy outlines -------------------------------
+
+    private fun eddyForecastLabel(): String = when {
+        !eddyForecast -> "Off"
+        eddyMode == EddyMode.OFF -> "Needs eddy outlines on"
+        else -> EDDY_FORECAST_ON
+    }
 
     private fun contourStepLabel(): String {
         val unit = units().temperature
@@ -2823,6 +2864,7 @@ class ConditionsFeature(
         val lines = mutableListOf<Pair<ContourLine, Pair<String, String>>>()
         var eddies = emptyList<EddyCentre>()
         val eddySizes = HashMap<EddyCentre, Double>()
+        var extra = emptyList<String>()
         val tempGrid = when (choice) {
             ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS -> a.satellites[SatelliteKind.SEA_TEMP]
             ColourChoice.TEMP_BELOW -> a.satellites[SatelliteKind.TEMP_BELOW]
@@ -2866,11 +2908,16 @@ class ConditionsFeature(
             // Measured on the whole grid, a degree past the area, so an eddy at its edge still closes.
             val all = Contours.eddies(g, level.values)
             for (e in eddies) Contours.eddySize(g, level.values, e, others = all)?.let { eddySizes[e] = it }
+            // Where they're expected to go: the ocean model's days, from the eddies on the map.
+            val model = a.satellites[SatelliteKind.MODEL_SEA_LEVEL]
+            if (eddyForecast && model != null && eddies.isNotEmpty()) {
+                extra = EddyForecast.mapFeatures(level, model, eddies, System.currentTimeMillis(), a.south, a.west, a.north, a.east, light) { shortDay(it) }
+            }
         }
         lines += FrontLines.mapLines(frontMode, choice, a.satellites, a.south, a.west, a.north, a.east, unit)
         if (lines.isEmpty() && eddies.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
         val format = NavFormat(u)
-        return Contours.geoJson(lines, eddies) { e ->
+        return Contours.geoJson(lines, eddies, extra) { e ->
             format.seaLevel(e.valueCm) + (eddySizes[e]?.let { " · " + Contours.eddySizeText(it, u.distance) } ?: "")
         }
     }
@@ -2917,6 +2964,15 @@ class ConditionsFeature(
                 PropertyFactory.lineWidth(width(1.5f, "cold_light" to 1.3f)),
                 PropertyFactory.lineDasharray(arrayOf(3f, 2f))
             ).withFilter(Expression.all(isLine, kindIn(ContourKinds.COLD))))
+            // Eddy forecast paths: thin dashes, red and blue on the sea level map, light over the others.
+            add(LineLayer(EDDY_PATH_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xE6FFFFFF.toInt()),
+                    Expression.stop("path_warm", Expression.color(0xFFD8281E.toInt())),
+                    Expression.stop("path_cold", Expression.color(0xFF1E4FD8.toInt())))),
+                PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(5, 1.2f), Expression.stop(11, 2.4f))),
+                PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.EDDY_PATHS))))
             // Fronts: one magenta line along the sharpest change, on a dark edge so it shows over any colours;
             // thicker the more the water differs across it. Chlorophyll fronts dashed.
             add(LineLayer(FRONT_CASING_LAYER, CONTOUR_SOURCE).withProperties(
@@ -2951,6 +3007,24 @@ class ConditionsFeature(
                 PropertyFactory.textKeepUpright(true),
                 PropertyFactory.textMaxAngle(35f)
             ).withFilter(Expression.all(isLine, Expression.neq(Expression.get("label"), Expression.literal("")))))
+            // The days marked along the paths: a small dot and "+3 d" / "+7 d".
+            val isPoint = Expression.eq(Expression.geometryType(), Expression.literal("Point"))
+            add(CircleLayer(EDDY_DAY_DOT_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.circleRadius(3f),
+                PropertyFactory.circleColor(Expression.match(Expression.get("eddy"), Expression.color(0xFFD8281E.toInt()),
+                    Expression.stop("cold", Expression.color(0xFF1E4FD8.toInt())))),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(1.2f)
+            ).withFilter(Expression.all(isPoint, kindIn(ContourKinds.EDDY_DAYS))))
+            add(SymbolLayer(EDDY_DAY_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.textField(Expression.get("label")),
+                PropertyFactory.textFont(font),
+                PropertyFactory.textSize(10f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.1f)),
+                PropertyFactory.textColor("#0B1622"),
+                PropertyFactory.textHaloColor("#FFFFFF"),
+                PropertyFactory.textHaloWidth(1.4f)
+            ).withFilter(Expression.all(isPoint, kindIn(ContourKinds.EDDY_DAYS))))
             add(SymbolLayer(EDDY_LABEL_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.textField(Expression.get("label")),
                 PropertyFactory.textFont(font),
@@ -3254,6 +3328,11 @@ class ConditionsFeature(
         private const val EDDY_LABEL_LAYER = "conditions-eddy-labels"
         private const val FRONT_CASING_LAYER = "conditions-fronts-casing"
         private const val FRONT_LINE_LAYER = "conditions-fronts"
+        private const val EDDY_PATH_LAYER = "conditions-eddy-paths"
+        private const val EDDY_DAY_DOT_LAYER = "conditions-eddy-day-dots"
+        private const val EDDY_DAY_LAYER = "conditions-eddy-days"
+        /** The ocean model behind the eddy forecast, credited as Copernicus Marine asks. */
+        const val EDDY_FORECAST_CREDIT = "Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/moi-00016"
         private const val CHL_FRONT_LINE_LAYER = "conditions-fronts-chl"
         /** The fronts' colour: a magenta no sea map's colours use. */
         private const val FRONT_COLOUR = 0xFFFF2BD0.toInt()
@@ -3262,6 +3341,8 @@ class ConditionsFeature(
         private const val KEY_CONTOUR_STEP = "conditions_contour_step"
         private const val KEY_BAND = "conditions_target_band"
         private const val KEY_EDDIES = "conditions_eddies"
+        private const val KEY_EDDY_FORECAST = "conditions_eddy_forecast"
+        private const val EDDY_FORECAST_ON = "Where eddies move, next 7 days"
         private const val KEY_FRONTS = "conditions_fronts"
 
         /** "0.25", "0.5", "1", "24.5": no trailing zeros. */

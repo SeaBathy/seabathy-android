@@ -283,8 +283,12 @@ data class Flow(val speed: Double, val towardsDegrees: Double) {
     }
 }
 
-/** A day's picture of the sea: from satellites, or for [TEMP_BELOW] the HYCOM ocean model. */
-enum class SatelliteKind(val label: String, val unit: String, val required: Boolean = false) {
+/**
+ * A day's picture of the sea: from satellites, or for [TEMP_BELOW] the HYCOM ocean model.
+ * [isModel]: not a map of its own but a model's forecast kept to work something out from
+ * ([MODEL_SEA_LEVEL]); it isn't counted or credited with the satellite maps ([observed]).
+ */
+enum class SatelliteKind(val label: String, val unit: String, val required: Boolean = false, val isModel: Boolean = false) {
     SEA_TEMP("Sea temperature", "°C", required = true),
     CHLOROPHYLL("Chlorophyll", "mg/m³", required = true),
     /** Height of the sea against its long-term average: eddies stand out. Stored in cm. */
@@ -292,7 +296,17 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
     SALINITY("Salinity", "PSU"),
     TEMP_BELOW("Temperature at depth", "°C"),
     /** Kd490, how fast light fades with depth, per metre: shown as a rough visibility ([WaterClarity]). */
-    WATER_CLARITY("Water clarity", "m⁻¹")
+    WATER_CLARITY("Water clarity", "m⁻¹"),
+    /**
+     * The Copernicus Marine ocean model's sea level, a day a grid from a couple of days back to a
+     * week ahead ([CopernicusModel]), for the eddy forecast ([EddyForecast]). Stored in cm.
+     */
+    MODEL_SEA_LEVEL("Sea level forecast (model)", "cm", isModel = true);
+
+    companion object {
+        /** The satellite maps (and temperature at depth): every kind but the models kept for working things out. */
+        val observed: List<SatelliteKind> = entries.filter { !it.isModel }
+    }
 }
 
 /**
@@ -300,13 +314,17 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
  * water clarity), so the credits name the right one. Null when not recorded: other kinds, and
  * pictures saved before it was kept.
  */
-class SatelliteGrid(val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: Long, val values: FloatArray, val source: String? = null) {
+class SatelliteGrid(
+    val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: Long, val values: FloatArray, val source: String? = null,
+    /** Days held, one grid after another a day apart from [dateMillis]: more than one for a model's forecast. */
+    val days: Int = 1
+) {
     init {
-        require(values.size == grid.size) { "satellite size" }
+        require(days >= 1 && values.size == grid.size * days) { "satellite size" }
     }
 
     /** The same picture, marked as [source]'s. */
-    fun from(source: String): SatelliteGrid = SatelliteGrid(kind, grid, dateMillis, values, source)
+    fun from(source: String): SatelliteGrid = SatelliteGrid(kind, grid, dateMillis, values, source, days)
 
     /** Whether Copernicus Marine may have made it: yes when that wasn't recorded. */
     val maybeCopernicus: Boolean get() = source != NASA
@@ -315,6 +333,10 @@ class SatelliteGrid(val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: 
     val maybeNasa: Boolean get() = source != COPERNICUS
 
     fun sample(lat: Double, lng: Double): Float = grid.sample(values, 0, lat, lng)
+
+    /** As [sample], on day [day] (0 is the first, at [dateMillis]); NaN for a day not held. */
+    fun sampleDay(day: Int, lat: Double, lng: Double): Float =
+        if (day !in 0 until days) Float.NaN else grid.sample(values, day * grid.size, lat, lng)
 
     /** As [sample], but any sea corner gives a value: for coarse data, where a finer coastline hides the land. */
     fun sampleToShore(lat: Double, lng: Double): Float = grid.sample(values, 0, lat, lng, strict = false)
@@ -433,7 +455,7 @@ class ConditionsArea(
     private fun filled(grid: SatelliteGrid, cells: Int): SatelliteGrid {
         val values = grid.values.copyOf()
         GeoGrid.fillOutward(grid.grid, values, cells)
-        return SatelliteGrid(grid.kind, grid.grid, grid.dateMillis, values, grid.source)
+        return SatelliteGrid(grid.kind, grid.grid, grid.dateMillis, values, grid.source, grid.days)
     }
 
 

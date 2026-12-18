@@ -48,7 +48,8 @@ fun interface WeatherTimer {
     fun after(delayMs: Long, run: () -> Unit): () -> Unit
 }
 
-data class WeatherSettings(val days: Int, val withSatellite: Boolean, val depthM: Int, val autoUpdate: Boolean)
+/** [eddyForecast]: the ocean model's sea level is fetched too, once a day, for the eddy forecast. */
+data class WeatherSettings(val days: Int, val withSatellite: Boolean, val depthM: Int, val autoUpdate: Boolean, val eddyForecast: Boolean = false)
 
 /** What the engine is doing: shown in the box and the settings sheet. */
 sealed class WeatherState {
@@ -687,7 +688,7 @@ class WeatherEngine(
             kv.put(KEY_SATELLITES_AT + id, clock().toString())
             kv.put(KEY_SATELLITES_RETRY + id, again.joinToString(",").ifEmpty { null })
             // What's been asked for since the day's round began (a whole set starts a new round).
-            val roundBefore = if (kinds.size == SatelliteKind.entries.size) emptyList() else kv.get(KEY_SATELLITES_ROUND + id)?.split(',').orEmpty()
+            val roundBefore = if (kinds.containsAll(SatelliteKind.observed)) emptyList() else kv.get(KEY_SATELLITES_ROUND + id)?.split(',').orEmpty()
             kv.put(KEY_SATELLITES_ROUND + id, (roundBefore + kinds.map { it.name }).filter { it.isNotEmpty() }.distinct().joinToString(","))
             val triedBefore = kv.get(KEY_SATELLITES_TRIED + id)?.split(',').orEmpty()
             kv.put(KEY_SATELLITES_TRIED + id, (triedBefore + kinds.map { it.name } + area.satellites.keys.map { it.name })
@@ -768,7 +769,8 @@ class WeatherEngine(
      * whose server failed), tried again after an hour, and any saved one that's old (see [staleSaved]).
      */
     private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long): List<SatelliteKind> {
-        val all = SatelliteKind.entries.toList()
+        // The ocean model's sea level only while the eddy forecast is on: off, the next fetch is skipped.
+        val all = SatelliteKind.observed + listOfNotNull(SatelliteKind.MODEL_SEA_LEVEL.takeIf { settings().eddyForecast })
         if (!sameBlock || area.satellites.isEmpty()) return all
         val last = kv.get(KEY_SATELLITES_AT + area.id)?.toLongOrNull() ?: 0L
         val age = now - last

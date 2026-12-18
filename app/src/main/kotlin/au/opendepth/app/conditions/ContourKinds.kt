@@ -19,6 +19,10 @@ object ContourKinds {
     val FRONTS = TEMP_FRONTS + CHL_FRONTS
     /** Eddy middles, the points labelled "W" and "C". */
     val EDDY_POINTS = listOf("warm", "cold")
+    /** Eddy forecast paths ([EddyForecast]): thin and dashed, red and blue on the sea level map, light over the others. */
+    val EDDY_PATHS = listOf("path_warm", "path_cold", "path_warm_light", "path_cold_light")
+    /** The days marked along them: points labelled "+3 d" and "+7 d". */
+    val EDDY_DAYS = listOf("eddy_day")
 
     /** The kind of a [kind] front of [grade]. */
     fun front(kind: FrontLines.Kind, grade: FrontLines.Grade): String =

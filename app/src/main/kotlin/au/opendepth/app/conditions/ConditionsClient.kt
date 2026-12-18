@@ -289,17 +289,14 @@ class ConditionsClient(
         kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double,
         belowDepthM: Int = ConditionsArea.DEFAULT_BELOW_DEPTH_M
     ): SatelliteGrid {
+        if (kind == SatelliteKind.MODEL_SEA_LEVEL) return modelSeaLevel(south, west, north, east)
         if (kind == SatelliteKind.WATER_CLARITY && (downHosts[CopernicusClarity.HOST] ?: 0L) <= clock()) {
             // Copernicus Marine's gap-free picture first: every bit of sea every day, cloud or not.
             try {
                 val gapFree = CopernicusClarity.picture(south, west, north, east, clock(), pause, satelliteBytes)
                 if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
             } catch (e: IOException) {
-                if (e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.UnknownHostException ||
-                    e is ServiceBusyException || e is ServiceLimitException
-                ) {
-                    downHosts[CopernicusClarity.HOST] = clock() + HOST_DOWN_MS
-                }
+                if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusClarity.HOST] = clock() + HOST_DOWN_MS
             } catch (e: Exception) {
                 // A picture it couldn't read: NASA's, below.
             }
@@ -318,6 +315,21 @@ class ConditionsClient(
         val backup = runCatching { parseErddapCsv(satelliteHttp(url), kind) }.getOrNull() ?: return picture
         if (clock() - backup.dateMillis > STALE_MS) return picture
         return fillGaps(picture, backup)
+    }
+
+    /**
+     * The Copernicus Marine ocean model's sea level, a grid a day to a week ahead, over the area as
+     * wide as the satellite sea level is fetched: for the eddy forecast. Its server down or swamped
+     * is left alone for a while, as for water clarity (the same server).
+     */
+    private fun modelSeaLevel(south: Double, west: Double, north: Double, east: Double): SatelliteGrid {
+        if ((downHosts[CopernicusModel.HOST] ?: 0L) > clock()) throw IOException("${SatelliteKind.MODEL_SEA_LEVEL.label}: its server is down just now")
+        try {
+            return CopernicusModel.forecast(south, west, north, east, clock(), SEA_LEVEL_PAD, pause, satelliteBytes)
+        } catch (e: IOException) {
+            if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
+            throw e
+        }
     }
 
     /** As [satellite], with the address it came from (null for HYCOM's). */
@@ -619,7 +631,7 @@ class ConditionsClient(
                     url(POLARWATCH, "noaacwSMAPsssDaily", "sss", 0.25, altitude = true),
                     url(NOAA, "noaacwSMOSsssDaily", "sss", 0.25, altitude = true)
                 )
-                SatelliteKind.TEMP_BELOW -> emptyList()
+                SatelliteKind.TEMP_BELOW, SatelliteKind.MODEL_SEA_LEVEL -> emptyList()
                 // NASA's Aqua MODIS Kd490, 4 km, blended over [CLARITY_DAYS] days as clouds leave gaps in
                 // each. NOAA's S-NPP, used until 1.5.8, ended in November 2026, and no other satellite's
                 // Kd490 was served worldwide and up to date then. NASA's own 8-day picture when the
