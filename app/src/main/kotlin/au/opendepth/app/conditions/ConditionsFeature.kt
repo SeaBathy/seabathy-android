@@ -217,6 +217,7 @@ class ConditionsFeature(
     private var targetBand: Pair<Double, Double>? = preferences.getString(KEY_BAND, null)?.split(',')
         ?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 && it[0] < it[1] }?.let { it[0] to it[1] }
     private var eddyMode = runCatching { EddyMode.valueOf(preferences.getString(KEY_EDDIES, null)!!) }.getOrDefault(EddyMode.WITH_SEA_LEVEL)
+    private var frontMode = FrontMode.of(preferences.getString(KEY_FRONTS, null))
     private var directionStyle = runCatching { DirectionStyle.valueOf(preferences.getString(KEY_STYLE, null)!!) }.getOrDefault(DirectionStyle.FLOW)
     private var boxShown = preferences.getBoolean(KEY_BOX, true)
     /** Sea temperature, current and wind over the marks on screen. */
@@ -964,7 +965,7 @@ class ConditionsFeature(
             (if (choice.isTemperature) ":$temperatureRange:$targetBand" else "")
         // Already drawing this very picture (a style change asks again at start-up): let it finish.
         val u = units()
-        val contourKey = "$contourStep:$targetBand:$eddyMode:${u.temperature}"
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:${u.temperature}"
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
         drawingContours = contourKey
         drawingKey = key
@@ -1497,6 +1498,14 @@ class ConditionsFeature(
 
     // Bottom card ------------------------------------------------------------------
 
+    /** The satellite day of the fronts drawn over a forecast map (they don't follow its slider); null when none are. */
+    private fun frontsDay(a: ConditionsArea): String? {
+        if (!colour.forecast) return null
+        val kinds = frontMode.kindsOver(colour)
+        val first = kinds.firstNotNullOfOrNull { a.satellites[if (it == FrontLines.Kind.TEMP) SatelliteKind.SEA_TEMP else SatelliteKind.CHLOROPHYLL] }
+        return first?.let { day(it.dateMillis) }
+    }
+
     private fun refreshCard(a: ConditionsArea) {
         card.visibility = View.VISIBLE
         val forecast = a.forecast
@@ -1522,7 +1531,8 @@ class ConditionsFeature(
                 else "Satellite sea maps are off: turn them on in ⚙, then update"
             colour.forecast && forecast == null -> "No forecast saved for this area"
             usesForecast && time > forecast.endMillis + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(forecast.endMillis)}: update it"
-            usesForecast -> clock(time) + zoneTag(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "")
+            usesForecast -> clock(time) + zoneTag(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "") +
+                (frontsDay(a)?.let { " · fronts: satellite $it" } ?: "")
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
@@ -1829,6 +1839,10 @@ class ConditionsFeature(
             lastPictureKey = null
             scaleCache = null
             maskCache = null
+            // The lines too: a satellite-only update keeps the forecast's download time, which their key goes by.
+            contourCache = null
+            // And a drawing of the old data under way is redone, not left to finish.
+            drawingKey = null
         }
         if (shown && area?.id == saved.id) redraw() else updateBox()
         callbacks.creditsChanged()
@@ -2230,7 +2244,10 @@ class ConditionsFeature(
             "SATELLITE MAPS",
             "Sea temperature, its breaks, chlorophyll, sea level and salinity are measured by satellites: one picture a day, " +
                 "usually 2 to 5 days old by the time it's published. They don't change with the forecast, so the time slider is hidden while " +
-                "one shows; the card says which day it is of. Temperature at depth is an ocean model's estimate for today."
+                "one shows; the card says which day it is of. Temperature at depth is an ocean model's estimate for today. " +
+                "Front lines are worked out on the phone from the saved temperature and chlorophyll pictures: one line along " +
+                "the sharpest change, graded major, medium or minor by how much the water differs across it (labelled on " +
+                "majors), so they are of the satellite's day and don't follow the slider."
         )
         part(
             "DIRECTION",
@@ -2538,7 +2555,8 @@ class ConditionsFeature(
                 "Wind, current, waves and swell are forecasts: the time slider steps " +
                 "through them, with moving lines for their direction. The satellite maps are one picture each, of the day the " +
                 "satellite saw (2 to 5 days ago), and temperature at depth is a model's for today: no slider with those. " +
-                "Temperature breaks are where warm and cold water meet, often where fish gather.",
+                "Temperature breaks are where warm and cold water meet, often where fish gather. " +
+                "Front lines mark the sharpest temperature and chlorophyll changes, thicker the bigger the change.",
             topPaddingDp = 0
         ))
 
@@ -2600,6 +2618,15 @@ class ConditionsFeature(
             panels.showChoicePanel("Eddy outlines", choices.map { it.label }, choices.indexOf(eddyMode)) { i ->
                 eddyMode = choices[i]
                 preferences.edit().putString(KEY_EDDIES, eddyMode.name).apply()
+                redraw()
+                refreshDialog()
+            }
+        })
+        panels.addRow(body, panels.row("Front lines", frontMode.label) {
+            val choices = FrontMode.entries
+            panels.showChoicePanel("Front lines", choices.map { it.label }, choices.indexOf(frontMode)) { i ->
+                frontMode = choices[i]
+                preferences.edit().putString(KEY_FRONTS, frontMode.name).apply()
                 redraw()
                 refreshDialog()
             }
@@ -2840,6 +2867,7 @@ class ConditionsFeature(
             }
             eddies = Contours.eddies(g, inside)
         }
+        lines += FrontLines.mapLines(frontMode, choice, a.satellites, a.south, a.west, a.north, a.east, unit)
         if (lines.isEmpty() && eddies.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
         val format = NavFormat(u)
         return Contours.geoJson(lines, eddies) { format.seaLevel(it.valueCm) }
@@ -2855,7 +2883,8 @@ class ConditionsFeature(
             }
             val kind = Expression.get("kind")
             val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
-            val isCold = Expression.any(Expression.eq(kind, Expression.literal("cold")), Expression.eq(kind, Expression.literal("cold_light")))
+            // Each layer lists its kinds outright ([ContourKinds]), so a new kind never turns up in another's layer.
+            fun kindIn(kinds: List<String>) = Expression.any(*kinds.map { Expression.eq(kind, Expression.literal(it)) }.toTypedArray())
             // Wider with zoom, from the width at zoom 5 to twice it at zoom 11.
             // Zoom must be the outer expression: a width for each kind at zoom 5, doubled by zoom 11.
             fun width(default: Float, vararg cases: Pair<String, Float>): Expression {
@@ -2869,7 +2898,7 @@ class ConditionsFeature(
                 PropertyFactory.lineWidth(width(1.8f, "temp" to 2.6f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
-            ).withFilter(Expression.all(isLine, Expression.any(Expression.eq(kind, Expression.literal("temp")), Expression.eq(kind, Expression.literal("minor"))))))
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.TEMPERATURE))))
             add(LineLayer(CONTOUR_LINE_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xE60B1622.toInt()),
                     Expression.stop("minor", Expression.color(0xCC0B1622.toInt())),
@@ -2879,20 +2908,41 @@ class ConditionsFeature(
                 PropertyFactory.lineWidth(width(1.1f, "minor" to 0.6f, "band" to 2.4f, "warm" to 1.5f, "warm_light" to 1.3f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
-            ).withFilter(Expression.all(isLine, Expression.not(isCold))))
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.LINES))))
             add(LineLayer(CONTOUR_DASH_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xFF1B3A8C.toInt()),
                     Expression.stop("cold_light", Expression.color(0xE6FFFFFF.toInt())))),
                 PropertyFactory.lineWidth(width(1.5f, "cold_light" to 1.3f)),
                 PropertyFactory.lineDasharray(arrayOf(3f, 2f))
-            ).withFilter(Expression.all(isLine, isCold)))
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.COLD))))
+            // Fronts: one magenta line along the sharpest change, on a dark edge so it shows over any colours;
+            // thicker the more the water differs across it. Chlorophyll fronts dashed.
+            add(LineLayer(FRONT_CASING_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.color(0xB30B1622.toInt())),
+                PropertyFactory.lineWidth(width(2.4f, "front1" to 4.4f, "chl1" to 4.4f, "front2" to 3.4f, "chl2" to 3.4f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.TEMP_FRONTS))))
+            add(LineLayer(FRONT_LINE_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.color(FRONT_COLOUR)),
+                PropertyFactory.lineWidth(width(1.2f, "front1" to 3f, "front2" to 2f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.TEMP_FRONTS))))
+            add(LineLayer(CHL_FRONT_LINE_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.color(FRONT_COLOUR)),
+                PropertyFactory.lineWidth(width(1.2f, "chl1" to 3f, "chl2" to 2f)),
+                PropertyFactory.lineDasharray(arrayOf(2.5f, 1.5f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.CHL_FRONTS))))
             val font = arrayOf(MapStyleFactory.labelFont(style))
             add(SymbolLayer(CONTOUR_LABEL_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
                 PropertyFactory.symbolSpacing(320f),
                 PropertyFactory.textField(Expression.get("label")),
                 PropertyFactory.textFont(font),
-                PropertyFactory.textSize(Expression.match(kind, Expression.literal(10.5f), Expression.stop("minor", Expression.literal(9f)), Expression.stop("band", Expression.literal(11f)))),
+                PropertyFactory.textSize(Expression.match(kind, Expression.literal(10.5f), Expression.stop("minor", Expression.literal(9f)), Expression.stop("band", Expression.literal(11f)),
+                    Expression.stop("front1", Expression.literal(11f)), Expression.stop("chl1", Expression.literal(11f)))),
                 PropertyFactory.textColor("#FFFFFF"),
                 PropertyFactory.textHaloColor("#0B1622"),
                 PropertyFactory.textHaloWidth(1.3f),
@@ -2907,7 +2957,7 @@ class ConditionsFeature(
                 PropertyFactory.textHaloColor("#FFFFFF"),
                 PropertyFactory.textHaloWidth(2f),
                 PropertyFactory.textAllowOverlap(true)
-            ).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))))
+            ).withFilter(Expression.all(Expression.eq(Expression.geometryType(), Expression.literal("Point")), kindIn(ContourKinds.EDDY_POINTS))))
         }.onFailure { DiagnosticLog.logError(TAG, "installing contour layers FAILED", it) }
     }
 
@@ -3200,11 +3250,17 @@ class ConditionsFeature(
         private const val CONTOUR_DASH_LAYER = "conditions-contours-cold"
         private const val CONTOUR_LABEL_LAYER = "conditions-contour-labels"
         private const val EDDY_LABEL_LAYER = "conditions-eddy-labels"
+        private const val FRONT_CASING_LAYER = "conditions-fronts-casing"
+        private const val FRONT_LINE_LAYER = "conditions-fronts"
+        private const val CHL_FRONT_LINE_LAYER = "conditions-fronts-chl"
+        /** The fronts' colour: a magenta no sea map's colours use. */
+        private const val FRONT_COLOUR = 0xFFFF2BD0.toInt()
         /** Sea level lines drawn round eddies, cm from average. */
         private val EDDY_LEVELS_CM = doubleArrayOf(-30.0, -20.0, -10.0, 10.0, 20.0, 30.0)
         private const val KEY_CONTOUR_STEP = "conditions_contour_step"
         private const val KEY_BAND = "conditions_target_band"
         private const val KEY_EDDIES = "conditions_eddies"
+        private const val KEY_FRONTS = "conditions_fronts"
 
         /** "0.25", "0.5", "1", "24.5": no trailing zeros. */
         private fun stepText(value: Double): String =

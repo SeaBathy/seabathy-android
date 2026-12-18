@@ -72,4 +72,23 @@ class PlotterLinesTest {
         assertEquals(153.3, points.single().lng, 1e-9)
         assertTrue(PlotterLines.seaLines("not json", "°C").first.isEmpty())
     }
+
+    @Test
+    fun `fronts are named with their grade, and the difference on majors`() {
+        fun line(kind: String, label: String) =
+            """{"type":"Feature","properties":{"kind":"$kind","label":"$label"},"geometry":{"type":"LineString","coordinates":[[153.1,-27.1],[153.2,-27.2]]}}"""
+        val json = """{"type":"FeatureCollection","features":[""" + listOf(
+            line("front1", "1.4°"), line("front2", ""), line("front3", ""), line("chl1", "×2.3"), line("chl2", ""), line("chl3", "")
+        ).joinToString(",") + "]}"
+        assertEquals(
+            listOf(
+                "Temperature front 1.4 °C (major)", "Temperature front (medium)", "Temperature front (minor)",
+                "Chlorophyll front ×2.3 (major)", "Chlorophyll front (medium)", "Chlorophyll front (minor)"
+            ),
+            PlotterLines.seaLines(json, "°C").first.map { it.name }
+        )
+        assertEquals("Temperature front 2.5 °F (major)", PlotterLines.seaLines(
+            """{"type":"FeatureCollection","features":[${line("front1", "2.5°")}]}""", "°F"
+        ).first.single().name)
+    }
 }

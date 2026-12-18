@@ -77,7 +77,8 @@ object PlotterLines {
      * The sea conditions' map lines ([geoJson], as drawn: features with
      * "kind" and "label") named for a plotter: temperature lines "21.5 °C",
      * the target band's edges "Band edge 21.5 °C", eddy outlines "Warm eddy
-     * edge +20 cm"; eddy middles as points. [temperatureLabel] is "°C" or "°F".
+     * edge +20 cm", fronts "Temperature front 1.4 °C (major)", "Chlorophyll
+     * front (medium)"; eddy middles as points. [temperatureLabel] is "°C" or "°F".
      */
     fun seaLines(geoJson: String, temperatureLabel: String): Pair<List<SeaLine>, List<SeaPoint>> {
         val lines = ArrayList<SeaLine>()
@@ -98,6 +99,7 @@ object PlotterLines {
                         "band" -> "Band edge " + label.replace("°", " °")
                         "warm", "warm_light" -> "Warm eddy edge $label"
                         "cold", "cold_light" -> "Cold eddy edge $label"
+                        in FRONT_GRADES -> frontName(kind, label, temperatureLabel)
                         else -> continue
                     }
                     val xy = DoubleArray(coordinates.size() * 2)
@@ -121,6 +123,23 @@ object PlotterLines {
         }
         return lines to points
     }
+
+    /** A front's track name: "Temperature front 1.4 °C (major)", "Chlorophyll front ×2.3 (major)", "Temperature front (medium)". */
+    private fun frontName(kind: String, label: String, temperatureLabel: String): String {
+        val temperature = kind.startsWith("front")
+        val amount = when {
+            label.isEmpty() -> ""
+            temperature -> " ${label.removeSuffix("°").trim()} $temperatureLabel"
+            else -> " $label"
+        }
+        return (if (temperature) "Temperature front" else "Chlorophyll front") + amount + " (${FRONT_GRADES.getValue(kind)})"
+    }
+
+    /** The fronts' map kinds and the grade each is. */
+    private val FRONT_GRADES = mapOf(
+        "front1" to "major", "front2" to "medium", "front3" to "minor",
+        "chl1" to "major", "chl2" to "medium", "chl3" to "minor"
+    )
 
     private fun number(v: Double): String =
         if (Math.abs(v - Math.round(v)) < 0.05) Math.round(v).toString() else String.format(Locale.US, "%.1f", v)

@@ -192,7 +192,10 @@ at marks**, on by default). Open a waypoint and tap **Sea and tide here** for a 
 of wind, current, waves, sea temperature and tide there, past and forecast over 1, 3 or 7 days: drag
 along it to read any hour. It reads what is saved, so it works offline. **Save the area on screen** keeps another fishing
 ground, up to about 500 km across. Temperature breaks are where warm and cold water meet, often
-where fish gather.
+where fish gather. **Front lines** mark the sharpest temperature and chlorophyll changes with one
+line each, graded major, medium or minor by how much the water differs across it, with the
+difference written on majors; they go into the chartplotter export too (**On the map** → **Front
+lines**: on the satellite temperature and chlorophyll maps, on every sea map, or off).
 </details>
 
 <details>
@@ -370,7 +373,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
 - Colour layers with moving flow lines, a time slider and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
-- Labelled temperature lines, a target temperature band, eddy outlines, and sun, moon and solunar times
+- Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines, and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
 - Times in this phone's time zone, UTC or any zone you choose
 </details>

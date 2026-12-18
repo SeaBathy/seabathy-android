@@ -218,6 +218,22 @@ When changing anything that downloads a forecast, keep it going through `Conditi
 it is counted), and run `WeatherEngineTest`: it sails the engine for hours against a fake
 service and fails on any download loop.
 
+## Front lines
+
+`conditions/FrontLines.kt` finds fronts in a saved satellite picture (sea temperature, or
+chlorophyll on a log10 scale): the values are smoothed (twice past 40,000 cells), their
+gradient taken (`gradient` in `ConditionsData.kt`, shared with the temperature breaks map),
+and `conditions/Ridges.kt` keeps the cells where the gradient peaks across the front
+(non-maximum suppression in four directions), starts lines at cells above the higher of a
+floor (0.06 °C/km, 0.015 log10/km) and the sea's 85th percentile, runs them on through cells
+above half that, and takes each patch end to end as one line, dropping lines under 8 km and
+cells beside a blank. Each line's difference is the median of the raw values about 4 km (or two
+cells) either side along the gradient, which grades it: 1, 0.5 and 0.25 °C, or 2, 1.5 and 1.25
+times the chlorophyll; a line breaks where one side is land or cloud. The map's line source
+has one kind per grade (`front1`-`front3`, `chl1`-`chl3`), and every layer filters on its own
+list of kinds (`ContourKinds`), so a new kind never draws in another layer. Fronts don't follow
+the time slider.
+
 ## Tests
 
 `./gradlew testGithubDebugUnitTest` covers GPX import and export, coordinate parsing and
@@ -227,7 +243,8 @@ TIFF format routing, download retries and file naming, polite tile downloading (
 local test server), and the Kotlin GeoTIFF reader. For the sea conditions it covers the
 forecast and satellite readers, the call budget, the backup forecast, the update rules run
 for hours against a fake service, which saved areas are kept or removed, the freshness dot,
-where an inland spot's area goes, reading the coastline from map tiles, and the
+where an inland spot's area goes, reading the coastline from map tiles, front lines and the
+ridges they follow, and the
 good-weather alert's rules (limits, hours, what's new and what's gone). The
 GeoTIFF tests build small synthetic rasters at test time (`SyntheticGeoTiff`), so no
 sample data is checked in.

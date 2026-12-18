@@ -37,7 +37,7 @@ import java.util.Locale
  * the chart as a GPX file to copy to a plotter's SD card. Waypoints and the
  * structure finder's marks go in as waypoints; depth contours at depths of
  * the user's choosing (from the depth layer on top), the sea conditions'
- * temperature lines, band edges and temperature breaks when they're shown,
+ * temperature lines, fronts, band edges and temperature breaks when they're shown,
  * and no-take zone edges when the zones are on, go in as named tracks. Only
  * what is on screen, simplified and capped to suit a plotter ([PlotterGpx]).
  * Shared through the app's usual GPX path.
@@ -146,7 +146,7 @@ class PlotterExport(
         val sea = callbacks.seaConditions()
         // Read when exporting, off the main thread; here only whether any are drawn.
         if (sea?.linesGeoJson?.contains("\"type\":\"Feature\"") == true) {
-            panels.addRow(body, switchRow("Sea conditions lines", "Temperature lines, band edges and eddies as shown", withSea, true) { withSea = it })
+            panels.addRow(body, switchRow("Sea conditions lines", "Temperature lines, fronts, band edges and eddies as shown", withSea, true) { withSea = it })
         }
         if (sea != null && sea.colour == ColourChoice.SEA_TEMP_BREAKS && sea.area.breaks != null) {
             panels.addRow(body, switchRow("Temperature breaks", "Where the sea temperature changes fastest", withBreaks, true) { withBreaks = it })

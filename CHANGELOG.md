@@ -88,6 +88,13 @@
   boat only after a real move); moving a slider, typing a depth or picking a preset sets it back to
   Fixed. Presets has a one-off Fit to the depths on screen. Worked out on the phone from the depths
   already drawn; the 3D view keeps its own Light tab.
+- **Front lines.** Temperature and chlorophyll fronts drawn as single lines, graded and labelled, on
+  the satellite temperature, breaks and chlorophyll maps (or every sea map), and in the chartplotter
+  export. Each is one magenta line along the sharpest change, thicker for a major front (1 °C or
+  more across, or twice the chlorophyll), with the difference written on majors ("1.4°", "×2.3");
+  chlorophyll fronts are dashed. Worked out on the phone from the saved satellite pictures. Sea
+  conditions > On the map > Front lines. Fix: temperature lines and eddies now update after a
+  satellite-only update.
 
 ## 1.6.3 — 2026-12-17
 

@@ -327,15 +327,18 @@ class SatelliteGrid(val kind: SatelliteKind, val grid: GeoGrid, val dateMillis: 
     }
 }
 
+/** How fast a value changes at each point of a grid, per km towards the east and the north; NaN where it has none. */
+class Gradient(val east: DoubleArray, val north: DoubleArray)
+
 /**
- * How fast sea temperature changes across each point of [sst], in °C per km:
- * the breaks fish gather on stand out however warm the water is.
+ * [values]' [Gradient] on [grid]: each point's change from whichever neighbours have values
+ * (both sides when it can, else one), 0 along an axis with none.
  */
-fun temperatureBreaks(sst: SatelliteGrid): SatelliteGrid {
-    val grid = sst.grid
-    val out = FloatArray(grid.size) { Float.NaN }
+fun gradient(grid: GeoGrid, values: FloatArray): Gradient {
+    val eastOut = DoubleArray(grid.size) { Double.NaN }
+    val northOut = DoubleArray(grid.size) { Double.NaN }
     fun at(r: Int, c: Int): Float =
-        if (r < 0 || c < 0 || r >= grid.rows || c >= grid.cols) Float.NaN else sst.values[grid.index(r, c)]
+        if (r < 0 || c < 0 || r >= grid.rows || c >= grid.cols) Float.NaN else values[grid.index(r, c)]
     /** Change per degree along an axis, from whichever neighbours are sea; 0 with none. */
     fun slope(here: Float, lo: Float, hi: Float, loAt: Double, hereAt: Double, hiAt: Double): Double = when {
         !lo.isNaN() && !hi.isNaN() && hiAt > loAt -> (hi - lo) / (hiAt - loAt)
@@ -348,17 +351,27 @@ fun temperatureBreaks(sst: SatelliteGrid): SatelliteGrid {
         for (c in 0 until grid.cols) {
             val here = at(r, c)
             if (here.isNaN()) continue
-            val north = slope(
+            northOut[grid.index(r, c)] = slope(
                 here, at(r - 1, c), at(r + 1, c),
                 grid.lats[(r - 1).coerceAtLeast(0)], grid.lats[r], grid.lats[(r + 1).coerceAtMost(grid.rows - 1)]
             ) / KM_PER_DEGREE
-            val east = slope(
+            eastOut[grid.index(r, c)] = slope(
                 here, at(r, c - 1), at(r, c + 1),
                 grid.lngs[(c - 1).coerceAtLeast(0)], grid.lngs[c], grid.lngs[(c + 1).coerceAtMost(grid.cols - 1)]
             ) / kmPerLng
-            out[grid.index(r, c)] = hypot(north, east).toFloat()
         }
     }
+    return Gradient(eastOut, northOut)
+}
+
+/**
+ * How fast sea temperature changes across each point of [sst], in °C per km:
+ * the breaks fish gather on stand out however warm the water is.
+ */
+fun temperatureBreaks(sst: SatelliteGrid): SatelliteGrid {
+    val grid = sst.grid
+    val g = gradient(grid, sst.values)
+    val out = FloatArray(grid.size) { i -> if (g.north[i].isNaN()) Float.NaN else hypot(g.north[i], g.east[i]).toFloat() }
     return SatelliteGrid(sst.kind, grid, sst.dateMillis, out)
 }
 
