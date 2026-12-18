@@ -57,8 +57,8 @@ class CatchEditDialog(
         val isReading: (Catch) -> Boolean,
         /** Species, kind, kept, notes or photo changed. */
         val onChanged: (Catch) -> Unit,
-        /** Its time or place changed: the record is read again. */
-        val onMoved: (Catch) -> Unit,
+        /** Its time or place changed from [fromLat]/[fromLng] at [fromMillis]: the record is read again. */
+        val onMoved: (c: Catch, fromLat: Double, fromLng: Double, fromMillis: Long) -> Unit,
         val onJumpTo: (Catch) -> Unit,
         val onDelete: (Catch) -> Unit,
         val onAddPhoto: (Catch) -> Unit,
@@ -128,21 +128,24 @@ class CatchEditDialog(
         coordinates.setOnClickListener {
             coordinateEditor.show(title = "Catch position", initialLat = c.lat, initialLng = c.lng, positiveLabel = "Save") { lat, lng ->
                 if (lat == c.lat && lng == c.lng) return@show
+                val fromLat = c.lat
+                val fromLng = c.lng
                 c.lat = lat
                 c.lng = lng
                 c.at = Catch.AT_TYPED
                 c.updated = System.currentTimeMillis()
                 showWhereAndWhen()
-                actions.onMoved(c)
+                actions.onMoved(c, fromLat, fromLng, c.takenMillis)
             }
         }
         time.setOnClickListener {
             pickTime(c.takenMillis) { picked ->
                 if (picked == c.takenMillis) return@pickTime
+                val fromMillis = c.takenMillis
                 c.takenMillis = picked
                 c.updated = System.currentTimeMillis()
                 showWhereAndWhen()
-                actions.onMoved(c)
+                actions.onMoved(c, c.lat, c.lng, fromMillis)
             }
         }
 

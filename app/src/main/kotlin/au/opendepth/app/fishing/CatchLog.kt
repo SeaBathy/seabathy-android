@@ -24,6 +24,7 @@ import au.opendepth.app.map.DepthProfile
 import au.opendepth.app.map.MapHolder
 import au.opendepth.app.model.Catch
 import au.opendepth.app.nav.NavFormat
+import au.opendepth.app.nav.NavGeo
 import au.opendepth.app.nav.NavUnits
 import au.opendepth.app.nav.RouteTides
 import au.opendepth.app.storage.GpxExportService
@@ -83,6 +84,8 @@ class CatchLog(
         suspend fun tidesAt(lat: Double, lng: Double): RouteTides
         /** The tide screen's own tide line at a time, for when the tides there can't be read. */
         fun tideLine(time: Long): String?
+        /** Where [tideLine]'s tide comes from, worded as [RouteTides.Known.source], for its credit; null when typed in. */
+        fun tideLineSource(): String?
         /** The depth layers shown, top first. Main thread; read off it. */
         fun depthLayers(): List<DepthProfile.Layer>
         fun takePhoto(c: Catch)
@@ -179,7 +182,7 @@ class CatchLog(
      * from what is on the phone, off the main thread, and keeps it with the catch. Nothing is
      * downloaded, so no forecast calls are spent.
      */
-    private fun read(c: Catch) {
+    private fun read(c: Catch, keep: CatchRecords.Read? = null) {
         val id = c.id
         val time = c.takenMillis
         val lat = c.lat
@@ -192,7 +195,7 @@ class CatchLog(
         reading[id] = scope.launch {
             val me = coroutineContext[Job]
             try {
-                fill(id, time, lat, lng, seaFrom, layers, zone)
+                fill(id, time, lat, lng, seaFrom, layers, zone, keep)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,8 +208,14 @@ class CatchLog(
         }
     }
 
-    /** [read]'s work: the record for the catch [id] at [time], [lat]/[lng], kept unless it was moved meanwhile. */
-    private suspend fun fill(id: String, time: Long, lat: Double, lng: Double, seaFrom: String?, layers: List<DepthProfile.Layer>, zone: java.time.ZoneId) {
+    /**
+     * [read]'s work: the record for the catch [id] at [time], [lat]/[lng], kept unless it was moved
+     * meanwhile; [keep]'s sea and tide fill in what can't be read now (see [CatchRecords.carryOver]).
+     */
+    private suspend fun fill(
+        id: String, time: Long, lat: Double, lng: Double, seaFrom: String?, layers: List<DepthProfile.Layer>, zone: java.time.ZoneId,
+        keep: CatchRecords.Read?
+    ) {
         val tides = try {
             withContext(Dispatchers.Default) { callbacks.tidesAt(lat, lng) }
         } catch (e: CancellationException) {
@@ -248,8 +257,12 @@ class CatchLog(
         val now = store.byId(id) ?: return
         // Moved meanwhile: the read for the new time or place has the say.
         if (now.takenMillis != time || now.lat != lat || now.lng != lng) return
-        now.record = record
-        now.conditions = if (record.tideM == null) listOfNotNull(callbacks.tideLine(time)) else emptyList()
+        // No tide here: the tide screen's line, with its source so its credit shows with it.
+        val line = if (record.tideM == null) callbacks.tideLine(time) else null
+        val fresh = CatchRecords.Read(if (line != null) record.copy(tideSource = callbacks.tideLineSource()) else record, listOfNotNull(line))
+        val read = CatchRecords.carryOver(keep, fresh)
+        now.record = read.record
+        now.conditions = read.conditions
         store.save()
     }
 
@@ -272,10 +285,13 @@ class CatchLog(
                 store.save()
                 changed(it)
             },
-            onMoved = {
+            onMoved = { moved, fromLat, fromLng, fromMillis ->
                 store.save()
-                read(it)
-                changed(it)
+                // Nudged at the same time: what was kept when caught stays where the phone no longer has it.
+                val nudged = fromMillis == moved.takenMillis &&
+                    NavGeo.distanceM(fromLat, fromLng, moved.lat, moved.lng) <= CatchRecords.CARRY_MAX_M
+                read(moved, keep = moved.record?.takeIf { nudged }?.let { CatchRecords.Read(it, moved.conditions) })
+                changed(moved)
             },
             onJumpTo = {
                 callbacks.closeSidePanel()

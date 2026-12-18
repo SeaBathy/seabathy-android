@@ -728,6 +728,7 @@ class MainActivity : AppCompatActivity() {
                 override fun seaAt(lat: Double, lng: Double, time: Long) = conditions.readingsAt(lat, lng, time)
                 override suspend fun tidesAt(lat: Double, lng: Double) = navFeature.tides.routeTides(lat, lng, forRoute = false)
                 override fun tideLine(time: Long) = navFeature.tides.snapshotAt(time)
+                override fun tideLineSource() = navFeature.tides.snapshotSource()
                 override fun depthLayers() = overlays.visibleDepthLayersTopFirst()
                 override fun takePhoto(c: au.opendepth.app.model.Catch) = this@MainActivity.launchCamera(PHOTO_FOR_CATCH + c.id)
                 override fun showSeaAndTide(lat: Double, lng: Double, name: String) = pointForecast.show(lat, lng, name)

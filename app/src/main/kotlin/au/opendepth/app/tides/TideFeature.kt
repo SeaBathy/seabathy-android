@@ -714,11 +714,14 @@ class TideFeature(
         val aboveDatum = s.heightAboveDatum(f, now)
             ?: return RouteTides.Missing("The lowest tide (chart datum) isn't known here yet: open Tides once with a connection.")
         val shown = s.shownHeight(f, now) ?: aboveDatum
-        val source = f.station?.let { "Official prediction: ${it.name} (Maritime Safety Queensland)" }
+        return RouteTides.Known(sourceOf(f), shown - aboveDatum, creditOf(f)) { t -> s.heightAboveDatum(f, t) }
+    }
+
+    /** Where the tides in [f] come from, in words: "Official prediction: …", "Tide gauge: …" or "Modelled tides …". */
+    private fun sourceOf(f: TideForecast): String =
+        f.station?.let { "Official prediction: ${it.name} (Maritime Safety Queensland)" }
             ?: f.gauge?.let { "Tide gauge: ${it.name} (TICON-4), not an official prediction" }
             ?: "Modelled tides (Open-Meteo), not an official prediction"
-        return RouteTides.Known(source, shown - aboveDatum, creditOf(f)) { t -> s.heightAboveDatum(f, t) }
-    }
 
     /** The credit of the tides in [f], for wherever they are shown. */
     private fun creditOf(f: TideForecast): String =
@@ -779,6 +782,9 @@ class TideFeature(
         curve.heightAt(time) ?: return null
         return snapshotLine(time)
     }
+
+    /** Where [snapshotAt]'s tide comes from (as [routeTides] words it), for its credit; null when set by hand or off. */
+    fun snapshotSource(): String? = forecast?.takeIf { settings.mode == TideMode.MODEL }?.let(::sourceOf)
 
     // Chip ------------------------------------------------------------------------------------
 

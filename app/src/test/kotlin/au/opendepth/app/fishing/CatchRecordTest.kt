@@ -223,6 +223,57 @@ class CatchRecordTest {
     }
 
     @Test
+    fun `the tide screen's line kept beside the record is credited`() {
+        val r = record(tideM = null).copy(tideSource = "Modelled tides (Open-Meteo), not an official prediction")
+        assertTrue(CatchRecords.credits(r).contains(CatchRecords.TIDE_MODEL_CREDIT))
+        assertFalse(CatchRecords.lines(r, metric).any { it.startsWith("Tide ") })
+        val c = Catch(id = "a", takenMillis = day, lat = -33.85, lng = 151.25, record = record(sea = null, seaFrom = null, tideM = null, depthM = null)
+            .copy(tideSource = "Official prediction: Gold Coast Seaway (Maritime Safety Queensland)"), conditions = listOf("Tide at Gold Coast Seaway 1.10 m, rising"))
+        val text = CatchRecords.gpxCredit(listOf(c))!!
+        assertTrue(text.contains("Tide: Maritime Safety Queensland predictions"))
+        assertTrue(text.endsWith("Not for navigation."))
+    }
+
+    @Test
+    fun `a tide height that isn't a number keeps no source`() {
+        val r = record(tideM = Double.NaN)
+        assertNull(r.tideM)
+        assertNull(r.tideSource)
+        assertFalse(CatchRecords.credits(r).contains(CatchRecords.GAUGE_CREDIT))
+    }
+
+    @Test
+    fun `a nudged catch keeps the sea and tide that can no longer be read`() {
+        val old = CatchRecords.Read(record(), emptyList())
+        // Read again days later: the forecast and tides of then are gone, the depth is the new place's.
+        val later = CatchRecords.Read(record(sea = null, seaFrom = null, tideM = null, depthM = -15.5), emptyList())
+        val kept = CatchRecords.carryOver(old, later).record
+        assertEquals(22.1, kept.seaTempC!!, 0.0)
+        assertEquals(12.0, kept.windKn!!, 0.0)
+        assertEquals(CatchRecords.SEA_OPEN_METEO, kept.seaFrom)
+        assertEquals(1.32, kept.tideM!!, 0.0)
+        assertEquals(CatchRecords.RISING, kept.tideTrend)
+        assertEquals(-15.5, kept.chartDepthM!!, 0.0)
+
+        // What can be read now wins.
+        val now = CatchRecords.Read(record(sea = reading(seaTempC = 23.4, satellite = false), tideM = 0.9), emptyList())
+        val fresh = CatchRecords.carryOver(old, now).record
+        assertEquals(23.4, fresh.seaTempC!!, 0.0)
+        assertEquals(0.9, fresh.tideM!!, 0.0)
+
+        // Nothing kept to carry: the new read as it is.
+        assertEquals(later, CatchRecords.carryOver(null, later))
+
+        // The tide screen's line kept before goes on with its source.
+        val line = listOf("Tide at Gold Coast Seaway 1.10 m, rising")
+        val withLine = CatchRecords.Read(record(tideM = null).copy(tideSource = "Modelled tides (Open-Meteo), not an official prediction"), line)
+        val carried = CatchRecords.carryOver(withLine, later)
+        assertEquals(line, carried.conditions)
+        assertEquals("Modelled tides (Open-Meteo), not an official prediction", carried.record.tideSource)
+        assertNull(carried.record.tideM)
+    }
+
+    @Test
     fun `a fresh fix logs at the boat, else the crosshair`() {
         val boat = -33.80 to 151.30
         val crosshair = -33.85 to 151.25

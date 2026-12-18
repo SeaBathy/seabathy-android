@@ -126,6 +126,7 @@ object CatchRecords {
         }
         val forecastUsed = r != null && (r.currentKn != null || r.windKn != null || r.gustKn != null || r.waveM != null || (r.seaTempC != null && !satellite))
         val depth = depthM?.takeIf { it.isFinite() }
+        val tide = tideM?.takeIf { it.isFinite() }
         val text = biteText(bite, time, clock)
         return CatchRecord(
             seaTempC = r?.seaTempC,
@@ -137,9 +138,9 @@ object CatchRecords {
             gustKn = r?.gustKn,
             waveM = r?.waveM,
             seaFrom = seaFrom?.takeIf { forecastUsed && it.isNotEmpty() },
-            tideM = tideM?.takeIf { it.isFinite() },
-            tideTrend = tideTrend.takeIf { tideM != null },
-            tideSource = tideSource.takeIf { tideM != null },
+            tideM = tide,
+            tideTrend = tideTrend.takeIf { tide != null },
+            tideSource = tideSource.takeIf { tide != null },
             moonIllumination = sky?.illumination,
             moonPhase = sky?.phaseName,
             biteText = text,
@@ -149,6 +150,44 @@ object CatchRecords {
             depthCredit = depthCredit.takeIf { depth != null }
         )
     }
+
+    /** A catch's record, and the tide screen's line kept beside it when the record has no tide ([Catch.conditions]). */
+    data class Read(val record: CatchRecord, val conditions: List<String>)
+
+    /** How far a catch can be moved, keeping its time, for what was kept when it was caught to stand in for what can't be read now. */
+    const val CARRY_MAX_M = 2_000.0
+
+    /**
+     * [fresh], read again after a catch was moved a little ([CARRY_MAX_M]) without changing its
+     * time, with [old]'s sea and tide kept where [fresh] has none: the forecast and tides saved
+     * when it was caught may have been replaced since, and what was kept then is the only record
+     * of them. The charted depth, moon and bite time are always the new read's.
+     */
+    fun carryOver(old: Read?, fresh: Read): Read {
+        val was = old?.record ?: return fresh
+        var r = fresh.record
+        var conditions = fresh.conditions
+        if (!hasSea(r) && hasSea(was)) {
+            r = r.copy(
+                seaTempC = was.seaTempC, seaTempFrom = was.seaTempFrom,
+                currentKn = was.currentKn, currentTowardsDeg = was.currentTowardsDeg,
+                windKn = was.windKn, windFromDeg = was.windFromDeg, gustKn = was.gustKn,
+                waveM = was.waveM, seaFrom = was.seaFrom
+            )
+        }
+        if (r.tideM == null && conditions.isEmpty()) {
+            if (was.tideM != null) {
+                r = r.copy(tideM = was.tideM, tideTrend = was.tideTrend, tideSource = was.tideSource)
+            } else if (old.conditions.isNotEmpty()) {
+                r = r.copy(tideSource = was.tideSource)
+                conditions = old.conditions
+            }
+        }
+        return Read(r, conditions)
+    }
+
+    private fun hasSea(r: CatchRecord): Boolean =
+        r.seaTempC != null || r.currentKn != null || r.windKn != null || r.gustKn != null || r.waveM != null
 
     /** A survey depth (negative down) as the crosshair reads it: "14.0 m", or "+0.4 m dries" above the datum. */
     fun depthWords(chartDepthM: Double, format: NavFormat): String =
@@ -225,7 +264,8 @@ object CatchRecords {
                 }
             }
             if (r.seaTempC != null && r.seaTempFrom?.startsWith(SATELLITE) == true) add(SATELLITE_SST_CREDIT)
-            if (r.tideM != null) tideCredit(r.tideSource)?.let(::add)
+            // With a height, or for the tide screen's line kept beside the record ([Catch.conditions]).
+            tideCredit(r.tideSource)?.let(::add)
             if (r.chartDepthM != null) add(depthCredit(r.depthCredit))
         }
     }
@@ -273,7 +313,7 @@ object CatchRecords {
         if (parts.isNotEmpty()) {
             out += parts.joinToString("; ") + ". Values picked from saved forecasts and rounded by SeaBathy (changed from the original)."
         }
-        records.filter { it.tideM != null }.mapNotNull { tideCredit(it.tideSource) }.distinct().forEach { credit ->
+        records.mapNotNull { tideCredit(it.tideSource) }.distinct().forEach { credit ->
             out += "Tide: " + when (credit) {
                 MSQ_CREDIT -> "Maritime Safety Queensland predictions, © State of Queensland (Department of Transport and Main Roads), CC BY 4.0 ($CC_BY)."
                 GAUGE_CREDIT -> "TICON-4, Hart-Davis, Dettmering & Seitz (2025), CC BY 4.0 ($CC_BY), worked out by SeaBathy."

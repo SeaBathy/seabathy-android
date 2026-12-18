@@ -67,7 +67,10 @@ data class CatchRecord(
     val tideM: Double? = null,
     /** "rising", "falling" or "turning". */
     val tideTrend: String? = null,
-    /** "Official prediction: … (Maritime Safety Queensland)", "Tide gauge: … (TICON-4) …" or "Modelled tides (Open-Meteo) …". */
+    /**
+     * "Official prediction: … (Maritime Safety Queensland)", "Tide gauge: … (TICON-4) …" or "Modelled tides (Open-Meteo) …";
+     * without [tideM], the source of the tide screen's line kept in [Catch.conditions], for its credit.
+     */
     val tideSource: String? = null,
     /** 0 new to 1 full. */
     val moonIllumination: Double? = null,
