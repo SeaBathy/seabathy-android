@@ -373,7 +373,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
 - Colour layers with moving flow lines, a time slider and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
-- Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines, and sun, moon and solunar times
+- Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines with each eddy's size, and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
 - Times in this phone's time zone, UTC or any zone you choose
 </details>

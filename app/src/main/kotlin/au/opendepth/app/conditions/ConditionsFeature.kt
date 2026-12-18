@@ -965,7 +965,7 @@ class ConditionsFeature(
             (if (choice.isTemperature) ":$temperatureRange:$targetBand" else "")
         // Already drawing this very picture (a style change asks again at start-up): let it finish.
         val u = units()
-        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:${u.temperature}"
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:${u.temperature}:${u.distance}:${u.tide}"
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
         drawingContours = contourKey
         drawingKey = key
@@ -1394,7 +1394,7 @@ class ConditionsFeature(
             val values = when (choice) {
                 ColourChoice.SEA_TEMP_BREAKS -> a.breaks?.values
                 ColourChoice.SEA_TEMP_FORECAST -> a.forecast?.fields?.get(ForecastField.SEA_TEMP)
-                else -> choice.satellite?.let { a.satellites[it]?.values }
+                else -> choice.satellite?.let { Contours.scaleValues(choice, a.satellites[it], a.south, a.west, a.north, a.east) }
             }
             ColourScale.forChoice(choice, values)
         }
@@ -2822,6 +2822,7 @@ class ConditionsFeature(
         val unit = u.temperature
         val lines = mutableListOf<Pair<ContourLine, Pair<String, String>>>()
         var eddies = emptyList<EddyCentre>()
+        val eddySizes = HashMap<EddyCentre, Double>()
         val tempGrid = when (choice) {
             ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS -> a.satellites[SatelliteKind.SEA_TEMP]
             ColourChoice.TEMP_BELOW -> a.satellites[SatelliteKind.TEMP_BELOW]
@@ -2856,21 +2857,22 @@ class ConditionsFeature(
             val light = choice != ColourChoice.SEA_LEVEL
             // Kept inside the area: the coarse sea level grid reaches a little past it.
             val g = level.grid
-            val inside = FloatArray(level.values.size) { i ->
-                val lat = g.lats[i / g.cols]
-                val lng = g.lngs[i % g.cols]
-                if (lat < a.south || lat > a.north || lng < a.west || lng > a.east) Float.NaN else level.values[i]
-            }
+            val inside = Contours.inside(g, level.values, a.south, a.west, a.north, a.east)
             for (line in Contours.lines(g, inside, EDDY_LEVELS_CM, minPoints = 4, rounding = 2)) {
                 val kind = (if (line.level > 0) "warm" else "cold") + if (light) "_light" else ""
                 lines += line to (kind to NavFormat(u).seaLevel(line.level))
             }
             eddies = Contours.eddies(g, inside)
+            // Measured on the whole grid, a degree past the area, so an eddy at its edge still closes.
+            val all = Contours.eddies(g, level.values)
+            for (e in eddies) Contours.eddySize(g, level.values, e, others = all)?.let { eddySizes[e] = it }
         }
         lines += FrontLines.mapLines(frontMode, choice, a.satellites, a.south, a.west, a.north, a.east, unit)
         if (lines.isEmpty() && eddies.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
         val format = NavFormat(u)
-        return Contours.geoJson(lines, eddies) { format.seaLevel(it.valueCm) }
+        return Contours.geoJson(lines, eddies) { e ->
+            format.seaLevel(e.valueCm) + (eddySizes[e]?.let { " · " + Contours.eddySizeText(it, u.distance) } ?: "")
+        }
     }
 
     private fun installContourLayers(style: org.maplibre.android.maps.Style) {

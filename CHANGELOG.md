@@ -95,6 +95,10 @@
   chlorophyll fronts are dashed. Worked out on the phone from the saved satellite pictures. Sea
   conditions > On the map > Front lines. Fix: temperature lines and eddies now update after a
   satellite-only update.
+- **Eddy size** shown on each eddy (e.g. W +22 cm · 90 nm): the width of its widest closed outline,
+  in your distance unit, on the sea level and eddies map and in the chartplotter export. Sea level is
+  now fetched a degree past the area so eddies at its edge can be measured; its colours still come
+  from inside the area.
 
 ## 1.6.3 — 2026-12-17
 

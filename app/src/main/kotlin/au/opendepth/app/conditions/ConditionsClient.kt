@@ -571,8 +571,8 @@ class ConditionsClient(
         /** Where to get [kind] for the area, best first. */
         fun satelliteUrls(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double): List<String> {
             /** One griddap request. Coarse data reaches a cell beyond the area, so its picture fills the area. */
-            fun url(base: String, dataset: String, variable: String, resolution: Double, time: String = "last", altitude: Boolean = false, northFirst: Boolean = false, maxSide: Int = MAX_SATELLITE_SIDE, lon360: Boolean = false): String? {
-                val pad = if (resolution >= 0.04) resolution else 0.0
+            fun url(base: String, dataset: String, variable: String, resolution: Double, time: String = "last", altitude: Boolean = false, northFirst: Boolean = false, maxSide: Int = MAX_SATELLITE_SIDE, lon360: Boolean = false, padDegrees: Double? = null): String? {
+                val pad = padDegrees ?: if (resolution >= 0.04) resolution else 0.0
                 val latLimit = 90 - resolution / 2
                 val lngLimit = 180 - resolution / 2
                 val s = (south - pad).coerceIn(-latLimit, latLimit)
@@ -609,9 +609,10 @@ class ConditionsClient(
                         url(PFEG, "erdMH1chla1day_R2022NRT", "chlorophyll", 1.0 / 24, days, northFirst = true, maxSide = MAX_BLEND_SIDE)
                     )
                 }
+                // A degree wider than the area, so an eddy at its edge can be measured whole.
                 SatelliteKind.SEA_LEVEL -> listOfNotNull(
-                    url(NOAA, "noaacwBLENDEDsshDaily", "sla", 0.25),
-                    url(POLARWATCH, "noaacwBLENDEDsshDaily", "sla", 0.25)
+                    url(NOAA, "noaacwBLENDEDsshDaily", "sla", 0.25, padDegrees = SEA_LEVEL_PAD),
+                    url(POLARWATCH, "noaacwBLENDEDsshDaily", "sla", 0.25, padDegrees = SEA_LEVEL_PAD)
                 )
                 SatelliteKind.SALINITY -> listOfNotNull(
                     url(NOAA, "noaacwSMAPsssDaily", "sss", 0.25, altitude = true),
@@ -638,6 +639,8 @@ class ConditionsClient(
         private const val NOAA = "https://coastwatch.noaa.gov/erddap"
         private const val HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_t3z/FMRC_ESPC-D-V02_t3z_best.ncd"
         private const val HYCOM_STEP = 0.08
+        /** Degrees fetched past the area for sea level, to measure eddies at its edge. */
+        const val SEA_LEVEL_PAD = 1.0
         /** HYCOM's server often fails at random for a moment ("No space left on device"), and has no backup. */
         private const val HYCOM_ATTEMPTS = 5
 

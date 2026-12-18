@@ -1,9 +1,13 @@
 package au.opendepth.app.conditions
 
+import au.opendepth.app.nav.DistanceUnit
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.sqrt
 
 /** One contour line: its [level] (grid units) and points as lng, lat pairs. */
 class ContourLine(val level: Double, val points: DoubleArray) {
@@ -272,6 +276,126 @@ object Contours {
         }
         return out
     }
+
+    /**
+     * A copy of [values] with every point outside the box [south]..[north],
+     * [west]..[east] blank (NaN): the sea level grid is fetched a degree
+     * wider than the area, so eddies at its edge can be measured, but only
+     * what lies inside the area is outlined or coloured.
+     */
+    fun inside(grid: GeoGrid, values: FloatArray, south: Double, west: Double, north: Double, east: Double): FloatArray =
+        FloatArray(values.size) { i ->
+            val lat = grid.lats[i / grid.cols]
+            val lng = grid.lngs[i % grid.cols]
+            if (lat < south || lat > north || lng < west || lng > east) Float.NaN else values[i]
+        }
+
+    /**
+     * An eddy's size: the width in km of a circle with the area of its
+     * widest closed outline. Sea level outlines are followed from the
+     * [centre] toward average in [stepCm] steps; an outline counts while it
+     * stays clear of land, the grid's edge and every other eddy middle of
+     * the same kind in [others], and is no wider than [maxKm]. Null when
+     * not even the first outline closes.
+     */
+    fun eddySize(
+        grid: GeoGrid,
+        valuesCm: FloatArray,
+        centre: EddyCentre,
+        stepCm: Double = 1.0,
+        maxKm: Double = 600.0,
+        others: List<EddyCentre> = eddies(grid, valuesCm)
+    ): Double? {
+        if (stepCm <= 0 || grid.rows < 3 || grid.cols < 3) return null
+        val row = nearest(grid.lats, centre.lat)
+        val col = nearest(grid.lngs, centre.lng)
+        val start = grid.index(row, col)
+        val peak = valuesCm[start]
+        if (!peak.isFinite() || peak == 0f) return null
+        val sign = if (peak > 0) 1.0 else -1.0
+        // The other middles of the same kind, as grid cells.
+        val blocked = HashSet<Int>()
+        for (o in others) {
+            if (o.warm != (sign > 0)) continue
+            val i = grid.index(nearest(grid.lats, o.lat), nearest(grid.lngs, o.lng))
+            if (i != start) blocked += i
+        }
+        val dLat = abs(grid.north - grid.south) / (grid.rows - 1)
+        val dLng = abs(grid.east - grid.west) / (grid.cols - 1)
+        val cellKm2 = DoubleArray(grid.rows) { r -> cos(Math.toRadians(grid.lats[r])) * dLat * dLng * KM_PER_DEGREE * KM_PER_DEGREE }
+        val maxArea = PI * (maxKm / 2) * (maxKm / 2)
+        val inRegion = BooleanArray(valuesCm.size)
+        val queue = IntArray(valuesCm.size)
+        var best: Double? = null
+        // Whole steps below the middle's own value, toward average.
+        var k = ceil(abs(peak) / stepCm).toLong() - 1
+        while (k >= 1) {
+            val level = k * stepCm
+            // Everything joined to the middle at or past this level (4 neighbours).
+            java.util.Arrays.fill(inRegion, false)
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            inRegion[start] = true
+            var area = 0.0
+            var closed = true
+            fill@ while (head < tail) {
+                val i = queue[head++]
+                val r = i / grid.cols
+                val c = i % grid.cols
+                area += cellKm2[r]
+                if (i in blocked || area > maxArea) {
+                    closed = false
+                    break@fill
+                }
+                for (n in 0 until 4) {
+                    val rr = r + if (n == 0) -1 else if (n == 1) 1 else 0
+                    val cc = c + if (n == 2) -1 else if (n == 3) 1 else 0
+                    if (rr < 0 || cc < 0 || rr >= grid.rows || cc >= grid.cols) {
+                        closed = false
+                        break@fill
+                    }
+                    val j = grid.index(rr, cc)
+                    if (inRegion[j]) continue
+                    val v = valuesCm[j]
+                    if (!v.isFinite()) {
+                        closed = false
+                        break@fill
+                    }
+                    if (sign * v >= level) {
+                        inRegion[j] = true
+                        queue[tail++] = j
+                    }
+                }
+            }
+            if (!closed) break
+            best = 2 * sqrt(area / PI)
+            k--
+        }
+        return best
+    }
+
+    /** An eddy's size worded in the user's distance unit, rounded: "85 nm". */
+    fun eddySizeText(km: Double, unit: DistanceUnit): String =
+        String.format(Locale.US, "%.0f %s", km / KM_PER_NM * unit.perNm, unit.label)
+
+    /** The scale's values for [choice]: sea level from inside the area only, the rest as they are. */
+    fun scaleValues(
+        choice: ColourChoice, sat: SatelliteGrid?, south: Double, west: Double, north: Double, east: Double
+    ): FloatArray? = when {
+        sat == null -> null
+        choice == ColourChoice.SEA_LEVEL -> inside(sat.grid, sat.values, south, west, north, east)
+        else -> sat.values
+    }
+
+    private fun nearest(axis: DoubleArray, value: Double): Int {
+        var best = 0
+        for (i in axis.indices) if (abs(axis[i] - value) < abs(axis[best] - value)) best = i
+        return best
+    }
+
+    private const val KM_PER_DEGREE = 111.2
+    private const val KM_PER_NM = 1.852
 
     /**
      * GeoJSON for the map: lines carry "kind" and "label"; eddy middles are
