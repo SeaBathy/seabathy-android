@@ -125,11 +125,32 @@ class FishingInfoTest {
 
     @Test
     fun `every fishing layer has a credit naming its licence`() {
-        assertEquals(5, FishingInfo.ALL_CREDITS.size)
+        assertEquals(7, FishingInfo.ALL_CREDITS.size)
         FishingInfo.ALL_CREDITS.forEach { credit ->
             assertTrue(credit, credit.isNotBlank())
             assertTrue(credit, credit.contains("CC BY"))
         }
         assertEquals(FishingInfo.NSW_REEF_CREDIT, FishingInfo.nswReef().fine)
+    }
+
+    @Test
+    fun `seagrass and seabed sample credits show only while each is on`() {
+        assertTrue(FishingInfo.creditsFor(false, false, false, false, false).isEmpty())
+        assertEquals(listOf(FishingInfo.SEAGRASS_CREDIT),
+            FishingInfo.creditsFor(false, false, false, false, false, seagrass = true, seabedSamples = false))
+        assertEquals(listOf(FishingInfo.SEABED_SAMPLES_CREDIT),
+            FishingInfo.creditsFor(false, false, false, false, false, seagrass = false, seabedSamples = true))
+        assertEquals(FishingInfo.ALL_CREDITS, FishingInfo.creditsFor(true, true, true, true, true, seagrass = true, seabedSamples = true))
+        assertTrue(FishingInfo.SEAGRASS_CREDIT.contains("Seamap Australia National Benthic Habitat Layer"))
+        assertTrue(FishingInfo.SEAGRASS_CREDIT.contains("Not for navigation"))
+        assertTrue(FishingInfo.SEABED_SAMPLES_CREDIT.contains("Geoscience Australia"))
+    }
+
+    @Test
+    fun `the licences page carries the new layers' credits`() {
+        val file = listOf(java.io.File("src/main/assets/licenses.txt"), java.io.File("app/src/main/assets/licenses.txt")).first { it.exists() }
+        val text = file.readText()
+        assertTrue(text.contains("Seamap Australia National Benthic Habitat Layer"))
+        assertTrue(text.contains("Marine Sediments (MARS)"))
     }
 }

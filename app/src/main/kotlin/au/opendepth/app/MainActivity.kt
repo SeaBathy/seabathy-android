@@ -693,7 +693,7 @@ class MainActivity : AppCompatActivity() {
         downloadZoneDialog = DownloadZoneDialog(this, panels)
         settingsPanel = SettingsPanel(this, panels, xyzDialog, dataSourceDialog)
         storagePanel = au.opendepth.app.ui.StoragePanel(this, panels, scope, clear3dTiles = { terrain3d.clearSavedTiles() },
-            clearReefOutlines = { fishing.clearReefOutlines() })
+            clearReefOutlines = { fishing.clearReefOutlines() }, clearSeabedSamples = { fishing.clearSeabedSamples() })
         customBasemapDialog = CustomBasemapDialog(this, panels)
         creditsPanel = au.opendepth.app.ui.MapCreditsPanel(panels)
         scaleBar = au.opendepth.app.ui.ChartScaleBar(
@@ -1023,7 +1023,12 @@ class MainActivity : AppCompatActivity() {
             // detail map, which lies under them all (it covers every tap in Australian waters zoomed out).
             ToolMode.NONE -> if (!catchLog.showAt(lat, lng) && !fishingTools.structure.showMarkAt(lat, lng) &&
                 !showNavMarkAt(lat, lng)
-            ) detailMap.describeAt(lat, lng)?.let(::showMapInfo)
+            ) {
+                // Seagrass lies over the detail map: its service is asked first, the detail map's card if no bed is there.
+                val detail = detailMap.describeAt(lat, lng)
+                val show = { info: au.opendepth.app.map.MapInfo -> if (!isFinishing && !isDestroyed) showMapInfo(info) }
+                if (!fishing.askSeagrassAt(lat, lng, show, orElse = { detail?.let(show) }, preferOther = detail != null)) detail?.let(show)
+            }
         }
     }
 

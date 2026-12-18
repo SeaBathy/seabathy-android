@@ -25,6 +25,8 @@ object StorageUsage {
         CONDITIONS,
         /** NSW reef outlines kept from looking at the coast with the layer on. */
         REEF_OUTLINES,
+        /** Seabed samples kept from looking at the chart with the layer on. */
+        SEABED_SAMPLES,
         /** Waypoint photos. */
         PHOTOS,
         /** Recorded tracks. */
@@ -68,6 +70,7 @@ object StorageUsage {
         // ConditionsStore and Coastline's folder, and TideStore's.
         Group.CONDITIONS to listOf("conditions", "tides"),
         Group.REEF_OUTLINES to listOf(au.opendepth.app.map.NswReefStore.DIR),
+        Group.SEABED_SAMPLES to listOf(au.opendepth.app.map.SeabedSampleStore.DIR),
         Group.PHOTOS to listOf(MainActivity.PHOTOS_DIR),
         // TrackRecorder's folder.
         Group.TRACKS to listOf("tracks")

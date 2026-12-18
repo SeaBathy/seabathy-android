@@ -267,6 +267,9 @@ GPS and SeaBathy open, so call for help first: VHF 16, 000 or your EPIRB.
 Turn them on in **Settings → Australia** (they cover Australian waters only). Zones cover every Australian marine park, from each authority's official zoning:
 no-take in green, limited fishing in yellow, general use in blue; show all or only the no-take ones,
 and tap a zone for its official name and what's allowed.
+The same page adds wrecks, artificial reefs, shark gear, fishing closures, NSW seabed reefs,
+seagrass beds (Seamap Australia, online only) and seabed samples (mud, sand and gravel from
+Geoscience Australia, kept for offline); tap any of them for what it is.
 With the GPS on, the phone buzzes and warns you when the boat goes into a no-take zone. A guide
 only: the warning can be late or miss a zone, and the official zoning map is the law.
 </details>

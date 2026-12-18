@@ -145,6 +145,13 @@
   wider where channels join; tap one for its depths ("12 m deepening to 25 m, 1.4 km") and whether
   it ends in a hole. An automatic guess from the chart depths, worked out on the phone; Clear
   structure, or removing the layer, takes them away.
+- **Seagrass beds** (online) and **seabed samples** (mud, sand, gravel; kept for offline) in
+  Settings > Australia. Seagrass shows the beds mapped in Seamap Australia's National Benthic
+  Habitat Layer from zoom 8; tap one for its species, place and the survey that mapped it (online
+  only). Seabed samples are Geoscience Australia's grab and core samples, coloured by their main
+  part (mud brown, sand yellow, gravel grey); they load as you zoom in, are kept for offline, and a
+  tap shows the class ("Gravelly sand"), the gravel, sand, mud and carbonate shares, depth, date and
+  survey. Settings > Storage lists and clears the kept samples.
 
 ## 1.6.3 — 2026-12-17
 

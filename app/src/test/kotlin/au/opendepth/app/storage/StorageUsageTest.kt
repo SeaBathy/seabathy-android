@@ -55,6 +55,7 @@ class StorageUsageTest {
         file(File(filesDir, "photos"), "a.jpg", 40)
         file(File(filesDir, "tracks"), "t.csv", 10)
         file(File(filesDir, "reefs-nsw"), "12_3767_2457.json.gz", 25)
+        file(File(filesDir, "seabed-samples"), "8_235_155.json.gz", 15)
         file(File(sharedDir, "OfflineDownloads"), "map.mbtiles", 500)
 
         val report = StorageUsage.measure(places())
@@ -66,9 +67,10 @@ class StorageUsageTest {
         assertEquals(40L, report[Group.PHOTOS])
         assertEquals(10L, report[Group.TRACKS])
         assertEquals(25L, report[Group.REEF_OUTLINES])
+        assertEquals(15L, report[Group.SEABED_SAMPLES])
         assertEquals(0L, report[Group.TEMPORARY])
         assertEquals(0L, report[Group.OTHER])
-        assertEquals(1050L, report.totalBytes)
+        assertEquals(1065L, report.totalBytes)
     }
 
     @Test

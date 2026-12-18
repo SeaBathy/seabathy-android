@@ -36,7 +36,9 @@ class StoragePanel(
     /** Empties the 3D view's saved map tiles through its own cache; called off the main thread. */
     private val clear3dTiles: () -> Unit,
     /** Deletes the kept NSW reef outlines through their owner; called off the main thread. */
-    private val clearReefOutlines: () -> Unit = {}
+    private val clearReefOutlines: () -> Unit = {},
+    /** Deletes the kept seabed samples through their owner; called off the main thread. */
+    private val clearSeabedSamples: () -> Unit = {}
 ) {
     fun show() {
         val body = panels.body()
@@ -85,6 +87,7 @@ class StoragePanel(
         line(body, "Offline maps", report[Group.OFFLINE_MAPS], "in ${offlineDownloadsLabel(context)}")
         line(body, "Sea conditions and tides", report[Group.CONDITIONS], "saved for use offline")
         line(body, "Reef outlines (NSW)", report[Group.REEF_OUTLINES], "kept from looking at the coast, for offline")
+        line(body, "Seabed samples", report[Group.SEABED_SAMPLES], "kept from looking at the chart, for offline")
         line(body, "Waypoint photos", report[Group.PHOTOS])
         line(body, "Tracks", report[Group.TRACKS])
         line(body, "Temporary files", report[Group.TEMPORARY], "map pictures kept from online maps, working files")
@@ -115,6 +118,29 @@ class StoragePanel(
                     confirmLabel = "Clear"
                 ) { clearReefs(body) }
             })
+        }
+        if (report[Group.SEABED_SAMPLES] > 0L) {
+            panels.addRow(body, panels.row("Clear seabed samples", "${size(report[Group.SEABED_SAMPLES])} of seabed samples") {
+                panels.confirm(
+                    title = "Clear the seabed samples?",
+                    message = "This removes the seabed samples kept on the phone. They load again from the internet " +
+                        "when you look at the chart with the layer on, and won't show offline until then.",
+                    confirmLabel = "Clear"
+                ) { clearKept(body, "seabed samples", clearSeabedSamples) }
+            })
+        }
+    }
+
+    private fun clearKept(body: LinearLayout, what: String, clearThem: () -> Unit) {
+        body.removeAllViews()
+        body.addView(panels.caption("Clearing…", topPaddingDp = 0))
+        applyReadableText(body)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { clearThem() }
+                    .onFailure { DiagnosticLog.logError(TAG, "clearing the $what FAILED", it) }
+            }
+            refresh(body, cleared = null)
         }
     }
 

@@ -517,6 +517,9 @@ class SettingsPanel(
                     "closed areas, fishing limits, no-anchoring and fish habitat areas (Qld, WA, Great Barrier Reef)", fishing::setClosures)
                 toggle("NSW seabed reefs", fishing.nswReefs,
                     "reef mapped from lidar and sonar. Loads as you zoom in, kept for offline", fishing::setNswReefs)
+                toggle("Seagrass", fishing.seagrass, "mapped seagrass beds (Seamap Australia). Online only", fishing::setSeagrass)
+                toggle("Seabed samples (mud, sand, gravel)", fishing.seabedSamples,
+                    "Geoscience Australia samples. Load as you zoom in, kept for offline", fishing::setSeabedSamples)
             }
             rows[ROW_NAV_MARKS] = panels.row(
                 "Buoys and beacons (beta)",
@@ -633,7 +636,7 @@ class SettingsPanel(
             Triple("Online and offline maps", "Satellite and other map layers, save maps offline", ::maps),
             Triple("Boat and navigation", "Boat, units, routes, anchor alarm, tracks, drift planner", ::boat),
             Triple("Tides and sea conditions", "Tide charts, wind, waves, currents, sea temperature, time zone", ::tidesAndSea),
-            Triple("Australia", "Marine park zones, closures, wrecks, reefs, boat ramps, buoys", ::australia),
+            Triple("Australia", "Marine park zones, closures, wrecks, reefs, seagrass, boat ramps, buoys", ::australia),
             Triple("Waypoints and backup", "Backup, photos, GPX and KML, storage, debug log", ::dataAndBackup),
             Triple(
                 "About",

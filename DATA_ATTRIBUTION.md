@@ -227,7 +227,7 @@ The structure finder, drift planner, chartplotter export and catch log download 
   sources its catches use, with the licence link, says the values were picked and rounded by SeaBathy,
   and that they are not for navigation.
 
-## Shipwrecks, artificial reefs, shark gear, fishing closures, NSW seabed reefs
+## Shipwrecks, artificial reefs, shark gear, fishing closures, NSW seabed reefs, seagrass, seabed samples
 
 Each is off until turned on (Settings → Australia). The first four are built into the app by
 tools/fishing_layers/build_fishing_layers.py (licences checked at each primary source on
@@ -264,6 +264,21 @@ the chart and kept on the phone. This project doesn't host or proxy any of them.
   Department of Climate Change, Energy, the Environment and Water), CC BY 4.0 (SEED), fetched
   from mapprod3.environment.nsw.gov.au by map tile when the layer is on and the chart is zoomed
   in over the NSW coast.
+- Seagrass: Lucieer V, Walsh P, Monk J, Flukes E (2026), Seamap Australia National Benthic Habitat
+  Layer (NBHL), Institute for Marine and Antarctic Studies (IMAS), University of Tasmania, CC BY 4.0
+  (https://metadata.imas.utas.edu.au/geonetwork/srv/eng/catalog.search#/metadata/4739e4b0-4dba-4ec5-b658-02c09f27ab9a,
+  licence re-read 2026-12-19), not to be used for navigation. Map pictures of the seagrass extent
+  (layer seamap:SeamapAus_NBHL_seagrass) from IMAS's map service, geoserver.imas.utas.edu.au, from
+  zoom 8, only while the layer is on (online only; the chart keeps recent pictures in its cache). A
+  tap asks the same service what is under that one point (GetFeatureInfo) for the card, which names
+  the survey each bed is from (its source owners are in the data). Credited on the chart while on.
+- Seabed samples: Marine Sediments (MARS) database, © Commonwealth of Australia (Geoscience
+  Australia), CC BY 4.0 (https://pid.geoscience.gov.au/dataset/ga/69869, licence re-read
+  2026-12-19 in GA's catalogue), the Seabed Sediments Collection fetched from the AusSeabed data
+  warehouse's WFS (warehouse.ausseabed.gov.au) one zoom-8 map tile at a time, when the layer is on
+  and the chart is at zoom 8 or closer; each request carries only the tile's box. Records at one
+  spot are merged into one sample (the top of a core first) and only samples with a Folk class or
+  grain-size shares are kept, on the phone, for offline. Credited on the chart while on.
 
 Not for navigation.
 

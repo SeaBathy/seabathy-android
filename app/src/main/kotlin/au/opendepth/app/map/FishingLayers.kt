@@ -23,8 +23,11 @@ import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -42,6 +45,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * - Fishing closures and management areas (GBRMPA, Queensland Fish Habitat Areas, WA DPIRD
  *   orders), in assets/fishing/closures.geojson.
  * - NSW seabed reefs, fetched for the area on the chart and kept for offline ([NswReefTiles]).
+ * - Seagrass beds (Seamap Australia), map pictures from the IMAS service, online only ([Seagrass]).
+ * - Seabed samples (Geoscience Australia), fetched for the area on the chart and kept for offline
+ *   ([SeabedSampleTiles]).
  *
  * The bundled files are built by tools/fishing_layers. A layer's data is only read once it is
  * first turned on. These are guides: the tap cards say what each thing is and to check the rules.
@@ -62,8 +68,12 @@ class FishingLayersController(
         private set
     var nswReefs: Boolean = prefs.getBoolean(KEY_NSW_REEFS, false)
         private set
+    var seagrass: Boolean = prefs.getBoolean(KEY_SEAGRASS, false)
+        private set
+    var seabedSamples: Boolean = prefs.getBoolean(KEY_SEABED_SAMPLES, false)
+        private set
 
-    val anyShown: Boolean get() = wrecks || reefs || sharkGear || closures || nswReefs
+    val anyShown: Boolean get() = wrecks || reefs || sharkGear || closures || nswReefs || seabedSamples
 
     fun setWrecks(value: Boolean) = set(KEY_WRECKS, value) { wrecks = it }
     fun setReefs(value: Boolean) = set(KEY_REEFS, value) { reefs = it }
@@ -74,6 +84,14 @@ class FishingLayersController(
         // Switched off: whatever is being fetched stops at the next tile.
         if (it) refreshNswReefs() else reefRequest.incrementAndGet()
     }
+    fun setSeagrass(value: Boolean) = set(KEY_SEAGRASS, value) {
+        seagrass = it
+        if (!it) seagrassRequest.incrementAndGet()
+    }
+    fun setSeabedSamples(value: Boolean) = set(KEY_SEABED_SAMPLES, value) {
+        seabedSamples = it
+        if (it) refreshSeabedSamples() else sampleRequest.incrementAndGet()
+    }
 
     private fun set(key: String, value: Boolean, assign: (Boolean) -> Unit) {
         prefs.edit().putBoolean(key, value).apply()
@@ -82,13 +100,7 @@ class FishingLayersController(
     }
 
     /** The credit of each layer on show. */
-    fun credits(): List<String> = listOfNotNull(
-        FishingInfo.WRECKS_CREDIT.takeIf { wrecks },
-        FishingInfo.REEFS_CREDIT.takeIf { reefs },
-        FishingInfo.SHARK_CREDIT.takeIf { sharkGear },
-        FishingInfo.CLOSURES_CREDIT.takeIf { closures },
-        FishingInfo.NSW_REEF_CREDIT.takeIf { nswReefs }
-    )
+    fun credits(): List<String> = FishingInfo.creditsFor(wrecks, reefs, sharkGear, closures, nswReefs, seagrass, seabedSamples)
 
     // The map ---------------------------------------------------------------------------------------
 
@@ -114,8 +126,15 @@ class FishingLayersController(
         // A style is installed once: a second call for the same one only refreshes it.
         val fresh = style.getLayer(WRECKS) == null
         if (fresh) runCatching {
-            listOf(WRECKS_SOURCE, SITES_SOURCE, CLOSURES_SOURCE, NSW_SOURCE).forEach { id ->
+            listOf(WRECKS_SOURCE, SITES_SOURCE, CLOSURES_SOURCE, NSW_SOURCE, SAMPLES_SOURCE).forEach { id ->
                 if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, MapLayerIds.EMPTY_GEOJSON))
+            }
+            // Pictures are only asked for while the layer is shown (it starts hidden).
+            if (style.getSource(SEAGRASS_SOURCE) == null) {
+                style.addSource(RasterSource(SEAGRASS_SOURCE, TileSet("2.1.0", Seagrass.TILES).apply {
+                    minZoom = Seagrass.MIN_ZOOM
+                    maxZoom = Seagrass.MAX_ZOOM
+                }, 256))
             }
             style.addImage(WRECK_ICON, wreckIcon())
             style.addImage(REEF_ICON, reefIcon())
@@ -138,7 +157,9 @@ class FishingLayersController(
         watchCamera()
         apply()
         lastNswJson?.let { json -> runCatching { style.getSourceAs<GeoJsonSource>(NSW_SOURCE)?.setGeoJson(json) } }
+        lastSamplesJson?.let { json -> runCatching { style.getSourceAs<GeoJsonSource>(SAMPLES_SOURCE)?.setGeoJson(json) } }
         refreshNswReefs()
+        refreshSeabedSamples()
     }
 
     private fun areaLayers(): List<Layer> {
@@ -146,6 +167,18 @@ class FishingLayersController(
         val colour = Expression.match(k, Expression.literal(LIMITS_COLOUR),
             Expression.stop("closed", CLOSED_COLOUR), Expression.stop("anchoring", ANCHOR_COLOUR), Expression.stop("habitat", HABITAT_COLOUR))
         return listOf(
+            // Lowest: seagrass over the user's depth colours, then the samples on it.
+            RasterLayer(SEAGRASS, SEAGRASS_SOURCE).withProperties(
+                PropertyFactory.rasterOpacity(Seagrass.OPACITY),
+                PropertyFactory.visibility(Property.NONE)
+            ).apply { minZoom = Seagrass.MIN_ZOOM },
+            CircleLayer(SAMPLES, SAMPLES_SOURCE).withProperties(
+                PropertyFactory.circleColor(Expression.coalesce(Expression.get("col"), Expression.literal(SeabedSampleTiles.OTHER_COLOUR))),
+                PropertyFactory.circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(8, 3f), Expression.stop(13, 6f))),
+                PropertyFactory.circleStrokeColor(HALO),
+                PropertyFactory.circleStrokeWidth(0.8f),
+                PropertyFactory.visibility(Property.NONE)
+            ).apply { minZoom = SAMPLES_LOAD_ZOOM.toFloat() },
             FillLayer(NSW_FILL, NSW_SOURCE).withProperties(
                 PropertyFactory.fillColor(NSW_REEF_COLOUR),
                 PropertyFactory.fillOpacity(0.3f)
@@ -285,6 +318,8 @@ class FishingLayersController(
             listOf(SHARK_GEAR, SHARK_NETS).forEach { style.getLayer(it)?.setProperties(vis(sharkGear)) }
             listOf(CLOSURES_FILL, CLOSURES_LINE, CLOSURES_LABEL).forEach { style.getLayer(it)?.setProperties(vis(closures)) }
             listOf(NSW_FILL, NSW_LINE).forEach { style.getLayer(it)?.setProperties(vis(nswReefs)) }
+            style.getLayer(SEAGRASS)?.setProperties(vis(seagrass))
+            style.getLayer(SAMPLES)?.setProperties(vis(seabedSamples))
         }
     }
 
@@ -308,6 +343,10 @@ class FishingLayersController(
         if (sharkGear) nearest(SHARK_GEAR, SHARK_NETS)?.let { return FishingInfo.sharkGear(props(it)) }
         if (wrecks) nearest(WRECKS)?.let { return FishingInfo.wreck(props(it)) }
         if (reefs) nearest(REEF_POINTS)?.let { return FishingInfo.reef(props(it)) }
+        if (seabedSamples) nearest(SAMPLES)?.let { f ->
+            val p = f.geometry() as? org.maplibre.geojson.Point ?: return@let
+            return SeabedSampleTiles.card(SeabedSampleTiles.fromProperties(p.latitude(), p.longitude(), props(f)))
+        }
         return null
     }
 
@@ -378,7 +417,10 @@ class FishingLayersController(
         val map = mapHolder.map ?: return
         if (map === watched) return
         watched = map
-        map.addOnCameraIdleListener { refreshNswReefs() }
+        map.addOnCameraIdleListener {
+            refreshNswReefs()
+            refreshSeabedSamples()
+        }
     }
 
     /**
@@ -423,7 +465,9 @@ class FishingLayersController(
     /** The internet is back: tiles are fetched again straight away. */
     fun onConnectivityRestored() {
         reefLoader.online()
+        sampleLoader.online()
         refreshNswReefs()
+        refreshSeabedSamples()
     }
 
     /**
@@ -436,18 +480,112 @@ class FishingLayersController(
         return reefStore.clear()
     }
 
-    /** The app is closing: fetching stops and the worker ends. */
+    // Seabed samples: fetched for the chart on screen, kept for offline ------------------------------
+
+    private val sampleStore = SeabedSampleStore(File(context.applicationContext.filesDir, SeabedSampleStore.DIR)) { url -> download(url, "seabed samples") }
+    private val sampleLoader = SeabedSampleLoader(sampleStore)
+    private val sampleWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "seabed-samples").apply { isDaemon = true } }
+    private val sampleRequest = AtomicInteger()
+    private var lastSamplesJson: String? = null
+
+    /** Shows the samples for the chart on screen from zoom [SAMPLES_LOAD_ZOOM]: kept tiles at once, then the rest fetched. */
+    private fun refreshSeabedSamples() {
+        if (!seabedSamples || released) return
+        val map = mapHolder.map ?: return
+        if (map.cameraPosition.zoom < SAMPLES_LOAD_ZOOM) return
+        val bounds = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull() ?: return
+        val tiles = SeabedSampleTiles.tilesFor(bounds.latitudeSouth, bounds.longitudeWest, bounds.latitudeNorth, bounds.longitudeEast)
+            .take(SAMPLES_MAX_TILES)
+        if (tiles.isEmpty()) return
+        val request = sampleRequest.incrementAndGet()
+        runCatching {
+            sampleWorker.execute {
+                sampleLoader.load(
+                    tiles,
+                    current = { request == sampleRequest.get() && seabedSamples },
+                    show = { shown -> publishSamples(request, shown) },
+                    onError = { t, e -> DiagnosticLog.log(TAG, "seabed samples tile ${t.name} not fetched: ${e.javaClass.simpleName} ${e.message}") }
+                )
+            }
+        }
+    }
+
+    private fun publishSamples(request: Int, tiles: Map<String, List<SeabedSampleTiles.Sample>>) {
+        val names = tiles.keys.toSet()
+        val json = SeabedSampleTiles.featureCollection(tiles.values)
+        main.post {
+            if (request != sampleRequest.get() || released) return@post
+            lastSamplesJson = json
+            sampleLoader.shown = names
+            runCatching { mapHolder.style?.getSourceAs<GeoJsonSource>(SAMPLES_SOURCE)?.setGeoJson(json) }
+        }
+    }
+
+    /** Deletes the seabed samples kept on the phone (Settings → Storage) and returns the bytes freed. Off the main thread. */
+    fun clearSeabedSamples(): Long {
+        sampleRequest.incrementAndGet()
+        sampleLoader.forget()
+        return sampleStore.clear()
+    }
+
+    // Seagrass: a tap asks the service ----------------------------------------------------------------
+
+    private val seagrassRequest = AtomicInteger()
+    /** Its own thread, so a tap isn't kept waiting behind tiles being fetched. */
+    private val seagrassWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "seagrass").apply { isDaemon = true } }
+    @Volatile private var released = false
+
+    /**
+     * Asks the seagrass service what is under a tap at ([lat], [lng]), when the layer is shown
+     * there; false when it isn't (nothing is asked). Then on the main thread: [show] gets the
+     * bed's card, or the online-only or not-answering card; [orElse] runs when there is no bed
+     * there, or when offline and [preferOther] (another card can be shown instead). A newer tap
+     * drops an older answer.
+     */
+    fun askSeagrassAt(lat: Double, lng: Double, show: (MapInfo) -> Unit, orElse: () -> Unit, preferOther: Boolean = false): Boolean {
+        if (!seagrass || released) return false
+        val zoom = mapHolder.map?.cameraPosition?.zoom ?: return false
+        if (zoom < Seagrass.MIN_ZOOM || !Seagrass.covers(lat, lng)) return false
+        val request = seagrassRequest.incrementAndGet()
+        val url = Seagrass.featureInfoUrl(lat, lng, zoom)
+        fun answer(block: () -> Unit) = main.post { if (request == seagrassRequest.get() && seagrass && !released) block() }
+        return runCatching {
+            seagrassWorker.execute {
+                try {
+                    val patches = Seagrass.parseFeatureInfo(download(url, "seagrass", tapClient))
+                    answer { if (patches.isEmpty()) orElse() else show(Seagrass.card(patches)) }
+                } catch (e: Exception) {
+                    DiagnosticLog.log(TAG, "seagrass lookup failed: ${e.javaClass.simpleName} ${e.message}")
+                    val offline = NswReefLoader.isOffline(e)
+                    answer {
+                        when {
+                            offline && preferOther -> orElse()
+                            offline -> show(Seagrass.offlineCard())
+                            else -> show(Seagrass.notAnsweringCard())
+                        }
+                    }
+                }
+            }
+        }.isSuccess
+    }
+
+    /** The app is closing: fetching stops and the workers end. */
     fun release() {
+        released = true
         reefRequest.incrementAndGet()
+        sampleRequest.incrementAndGet()
+        seagrassRequest.incrementAndGet()
+        sampleWorker.shutdownNow()
+        seagrassWorker.shutdownNow()
         worker.shutdownNow()
         reader.shutdownNow()
         main.removeCallbacksAndMessages(null)
     }
 
-    private fun download(url: String): String =
-        client.newCall(Request.Builder().url(url).header("User-Agent", "SeaBathy (Android reef outlines)").build()).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("the reef service answered ${r.code}")
-            r.body?.string() ?: throw IOException("the reef service sent nothing")
+    private fun download(url: String, what: String = "reef outlines", http: OkHttpClient = client): String =
+        http.newCall(Request.Builder().url(url).header("User-Agent", "SeaBathy (Android $what)").build()).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("the $what service answered ${r.code}")
+            r.body?.string() ?: throw IOException("the $what service sent nothing")
         }
 
     companion object {
@@ -457,11 +595,17 @@ class FishingLayersController(
         private const val KEY_SHARK = "fishing_shark_gear"
         private const val KEY_CLOSURES = "fishing_closures"
         private const val KEY_NSW_REEFS = "fishing_nsw_reefs"
+        private const val KEY_SEAGRASS = "fishing_seagrass"
+        private const val KEY_SEABED_SAMPLES = "fishing_seabed_samples"
 
         private const val WRECKS_SOURCE = "fishing-wrecks-src"
         private const val SITES_SOURCE = "fishing-sites-src"
         private const val CLOSURES_SOURCE = "fishing-closures-src"
         private const val NSW_SOURCE = "fishing-nswreef-src"
+        private const val SEAGRASS_SOURCE = "seagrass-src"
+        private const val SAMPLES_SOURCE = "fishing-samples-src"
+        private const val SEAGRASS = "fishing-seagrass"
+        private const val SAMPLES = "fishing-samples"
         private const val WRECKS = "fishing-wrecks"
         private const val REEF_POINTS = "fishing-reefs"
         private const val REEF_AREA_FILL = "fishing-reef-area-fill"
@@ -482,6 +626,11 @@ class FishingLayersController(
         /** A tablet's screen at the zoom they load from, turned 45 degrees, needs up to about 64. */
         private const val NSW_MAX_TILES = 64
 
+        /** Seabed sample tiles (zoom 8, about 150 km a side) are fetched from this zoom in. */
+        private const val SAMPLES_LOAD_ZOOM = 8.0
+        /** A tablet's screen turned 45 degrees at zoom 8 covers up to about 16. */
+        private const val SAMPLES_MAX_TILES = 24
+
         const val CLOSED_COLOUR = "#EF4444"
         const val LIMITS_COLOUR = "#F97316"
         const val ANCHOR_COLOUR = "#A855F7"
@@ -498,6 +647,9 @@ class FishingLayersController(
             OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor).dns(au.opendepth.app.util.FallbackDns)
                 .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         }
+
+        /** For a tap's question (the same client and gate): a card is waiting, so it gives up sooner. */
+        private val tapClient by lazy { client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build() }
 
         /** A wreck: a square in rust with the chart's wreck sign (a hull with three masts) in white. */
         fun wreckIcon(): Bitmap = squareIcon(WRECK_COLOUR) { c, p, s ->
@@ -547,9 +699,27 @@ object FishingInfo {
     const val CLOSURES_DATE = "November 2026"
     const val CLOSURES_CREDIT = "Fishing closures (as of $CLOSURES_DATE): GBRMPA (CC BY 4.0); © State of Queensland (CC BY 4.0); WA DPIRD (CC BY 4.0)"
     const val NSW_REEF_CREDIT = "NSW seabed reef extent 2023: © State of NSW (DCCEEW), CC BY 4.0"
+    const val SEAGRASS_CREDIT = "Seagrass: Lucieer V, Walsh P, Monk J, Flukes E (2026), Seamap Australia National Benthic " +
+        "Habitat Layer (NBHL), IMAS, CC BY 4.0. Not for navigation"
+    const val SEABED_SAMPLES_CREDIT = "Seabed samples: Marine Sediments (MARS) database, © Commonwealth of Australia " +
+        "(Geoscience Australia), CC BY 4.0"
 
     /** Every layer's credit, for the tests that check each one has one. */
-    val ALL_CREDITS = listOf(WRECKS_CREDIT, REEFS_CREDIT, SHARK_CREDIT, CLOSURES_CREDIT, NSW_REEF_CREDIT)
+    val ALL_CREDITS = listOf(WRECKS_CREDIT, REEFS_CREDIT, SHARK_CREDIT, CLOSURES_CREDIT, NSW_REEF_CREDIT, SEAGRASS_CREDIT, SEABED_SAMPLES_CREDIT)
+
+    /** The credit of each layer switched on, in the order of the switches. */
+    fun creditsFor(
+        wrecks: Boolean, reefs: Boolean, sharkGear: Boolean, closures: Boolean, nswReefs: Boolean,
+        seagrass: Boolean = false, seabedSamples: Boolean = false
+    ): List<String> = listOfNotNull(
+        WRECKS_CREDIT.takeIf { wrecks },
+        REEFS_CREDIT.takeIf { reefs },
+        SHARK_CREDIT.takeIf { sharkGear },
+        CLOSURES_CREDIT.takeIf { closures },
+        NSW_REEF_CREDIT.takeIf { nswReefs },
+        SEAGRASS_CREDIT.takeIf { seagrass },
+        SEABED_SAMPLES_CREDIT.takeIf { seabedSamples }
+    )
 
     /** The warning on every wreck card, before what its record says of its position. */
     const val WRECK_HAZARD = "Hazard: the depth over it isn't known, and it may lie close to the surface."
