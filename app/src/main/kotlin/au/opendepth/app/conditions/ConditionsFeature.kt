@@ -821,6 +821,9 @@ class ConditionsFeature(
         val bitmap = lastBitmap
         if (shown && a != null && bitmap != null) showPicture(a, bitmap, lastPictureKey ?: "", lastRegion)
         if (shown) redraw() else clearMap()
+        // The wrecks' and reefs' layers go on the new style after this and are drawn a moment
+        // later: their readings are looked at again then, not left off until the map moves.
+        if (shown) marksChanged()
     }
 
     /** The map has stopped moving: the box, the newest data here, and the picture for what's on screen now. */
@@ -1072,6 +1075,8 @@ class ConditionsFeature(
                 PropertyFactory.textHaloWidth(1.3f),
                 PropertyFactory.textAnchor(Property.TEXT_ANCHOR_BOTTOM),
                 PropertyFactory.textOffset(arrayOf(0f, -1.1f)),
+                // One line: at the map's usual 10 ems it would break between a speed and its direction.
+                PropertyFactory.textMaxWidth(40f),
                 PropertyFactory.textAllowOverlap(false)
             ).apply { minZoom = MarkReadings.MIN_ZOOM.toFloat() }
             if (style.getLayer(ARROW_LAYER) != null) style.addLayerAbove(layer, ARROW_LAYER)
