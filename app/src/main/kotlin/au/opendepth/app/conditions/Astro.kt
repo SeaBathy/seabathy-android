@@ -46,13 +46,16 @@ object Astro {
     private const val DAY_MS = 86_400_000L
     private const val STEP_MS = 5 * 60_000L
 
-    /** The day starting at [startMillis] (local midnight) at [lat]/[lng]. */
-    fun day(startMillis: Long, lat: Double, lng: Double): Day {
-        val sunUp = crossings(startMillis, -0.833) { sunAltitude(it, lat, lng) }
-        val light = crossings(startMillis, -6.0) { sunAltitude(it, lat, lng) }
-        val moonUp = crossings(startMillis, 0.125) { moonAltitude(it, lat, lng) }
-        val majors = transits(startMillis, lat, lng)
-        val (illumination, waxing) = moonPhase(startMillis + DAY_MS / 2)
+    /**
+     * The day starting at [startMillis] (local midnight) at [lat]/[lng], [spanMillis] long:
+     * 24 hours, or 23 or 25 on a day the clocks change.
+     */
+    fun day(startMillis: Long, lat: Double, lng: Double, spanMillis: Long = DAY_MS): Day {
+        val sunUp = crossings(startMillis, spanMillis, -0.833) { sunAltitude(it, lat, lng) }
+        val light = crossings(startMillis, spanMillis, -6.0) { sunAltitude(it, lat, lng) }
+        val moonUp = crossings(startMillis, spanMillis, 0.125) { moonAltitude(it, lat, lng) }
+        val majors = transits(startMillis, spanMillis, lng)
+        val (illumination, waxing) = moonPhase(startMillis + spanMillis / 2)
         return Day(
             sunrise = sunUp.first, sunset = sunUp.second,
             firstLight = light.first, lastLight = light.second,
@@ -64,12 +67,12 @@ object Astro {
     }
 
     /** First rising and first setting through [threshold]° during the day. */
-    private fun crossings(start: Long, threshold: Double, altitude: (Long) -> Double): Pair<Long?, Long?> {
+    private fun crossings(start: Long, span: Long, threshold: Double, altitude: (Long) -> Double): Pair<Long?, Long?> {
         var rise: Long? = null
         var set: Long? = null
         var t = start
         var prev = altitude(t) - threshold
-        while (t < start + DAY_MS) {
+        while (t < start + span) {
             val next = t + STEP_MS
             val now = altitude(next) - threshold
             if (prev < 0 && now >= 0 && rise == null) rise = t + ((-prev / (now - prev)) * STEP_MS).toLong()
@@ -81,11 +84,11 @@ object Astro {
     }
 
     /** When the moon crosses the meridian, above and below, during the day. */
-    private fun transits(start: Long, lat: Double, lng: Double): List<Long> {
+    private fun transits(start: Long, span: Long, lng: Double): List<Long> {
         val out = mutableListOf<Long>()
         var t = start
         var prev = moonHourAngle(t, lng)
-        while (t < start + DAY_MS) {
+        while (t < start + span) {
             val next = t + STEP_MS
             val now = moonHourAngle(next, lng)
             // Overhead: the hour angle goes from negative to positive. Underfoot: it wraps from +180 to -180.

@@ -78,6 +78,9 @@ class TideDialog(
     /** Days the chart shows: 1, 3, 5 or 7. */
     private var chartDays = 1
 
+    /** Each day's sun and moon for the bite times, worked out once per place. */
+    private val biteDays = BiteTimes.Days()
+
     interface MainActions {
         fun changeLocation()
         fun refresh()
@@ -156,7 +159,7 @@ class TideDialog(
                 // With tides saved offline, a failed forecast update (no signal at sea) doesn't matter.
                 val savedAhead = (view.savedUntilMillis ?: 0L) > now
                 if (view.error != null && !savedAhead && forecast.station == null && forecast.gauge == null) body.addView(panels.caption("Couldn't update: ${view.error}"))
-                chartSection(body, forecast, offset, now, actions)
+                chartSection(body, forecast, offset, now, actions, bites = s.biteTimes)
             }
         }
 
@@ -258,7 +261,7 @@ class TideDialog(
 
     // Chart -----------------------------------------------------------------------
 
-    private fun chartSection(body: LinearLayout, forecast: TideForecast, offset: Double, now: Long, actions: MainActions) {
+    private fun chartSection(body: LinearLayout, forecast: TideForecast, offset: Double, now: Long, actions: MainActions, bites: Boolean) {
         val curve = forecast.curve
         val section = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(section, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -290,6 +293,15 @@ class TideDialog(
             }
             val zone = DisplayTime.zoneId
             val (start, end) = TideChartSpan.window(now, dayOffset, days, zone)
+            // Bite times over the chart and the days listed under it, starred by the tides shown.
+            val windows = if (!bites) emptyList() else {
+                val from = minOf(start, startOfDay(now, dayOffset))
+                val to = maxOf(end, startOfDay(now, dayOffset + days))
+                biteDays.windows(
+                    from, to, forecast.requestLat, forecast.requestLng, zone,
+                    curve.extremes(from - BiteTimes.REACH_MS, to + BiteTimes.REACH_MS)
+                )
+            }
             val label = text(if (days == 1) dayLabel(dayOffset, now) else TideChartSpan.rangeLabel(start, end, now, zone), 15f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setOnClickListener { pickDate(now, firstDay, lastDay) { picked -> dayOffset = picked; render() } }
@@ -321,6 +333,7 @@ class TideDialog(
                 spanMillis = end - start
                 this.days = days
                 nights = nights(forecast, start - DAY_MS, end + DAY_MS)
+                biteWindows = windows
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = context.dp(4)
             })
@@ -334,6 +347,9 @@ class TideDialog(
             if (days == 1) {
                 section.addView(panels.caption(sunAndMoon(forecast, startOfDay(now, dayOffset) + DAY_MS / 2), topPaddingDp = gapDp))
                 gapDp = 2
+                biteLine(windows, startOfDay(now, dayOffset), startOfDay(now, dayOffset + 1))?.let { (line, spoken) ->
+                    section.addView(panels.caption(line, topPaddingDp = gapDp).apply { contentDescription = spoken })
+                }
             }
             section.addView(panels.caption("Drag along the chart to see the tide at any time.", topPaddingDp = gapDp))
 
@@ -349,8 +365,10 @@ class TideDialog(
                 val items = extremes.filter { it.timeMillis >= dayStart && it.timeMillis < dayEnd }
                 if (items.isEmpty()) continue
                 val sun = if (days == 1) null else sunAndMoon(forecast, dayStart + DAY_MS / 2)
-                dayRow(section, DisplayTime.format("EEEE d MMM", dayStart), items, offset, now, sun)
+                val bite = if (days == 1) null else biteLine(windows, dayStart, dayEnd)
+                dayRow(section, DisplayTime.format("EEEE d MMM", dayStart), items, offset, now, sun, bite)
             }
+            if (windows.isNotEmpty()) section.addView(panels.caption(BiteTimes.CAPTION, topPaddingDp = 8))
         }
         render()
     }
@@ -379,6 +397,13 @@ class TideDialog(
             .orEmpty()
         val moon = SunMoon.phaseName(noon)
         return sun + (SunMoon.springOrNeap(noon)?.let { "$moon, $it" } ?: moon)
+    }
+
+    /** "Bite times: ★ 05:10–07:10 major (sunrise) · …" and its words for a screen reader, for one local day; null if none. */
+    private fun biteLine(windows: List<BiteTimes.Window>, dayStart: Long, dayEnd: Long): Pair<String, String>? {
+        val day = BiteTimes.ofDay(windows, dayStart, dayEnd).takeIf { it.isNotEmpty() } ?: return null
+        val clock = { t: Long -> DisplayTime.format("HH:mm", t) }
+        return "Bite times: ${BiteTimes.text(day, clock)}" to "Bite times: ${BiteTimes.spoken(day, clock)}"
     }
 
     /** Sunset-to-sunrise spans between [from] and [to], for shading the chart. */
@@ -715,6 +740,8 @@ class TideDialog(
         panels.addRow(body, correct, bottomMarginDp = 2)
         val chip = check("Show the tide on the chart", settings.showChip)
         panels.addRow(body, chip, bottomMarginDp = 2)
+        val bites = check("Bite times on the tide chart", settings.biteTimes)
+        panels.addRow(body, bites, bottomMarginDp = 2)
         panels.showPanel("Tide settings", body, onDismiss = {
             // Anything empty or out of reason (a slip of the finger) means auto / unchanged.
             val typedDatum = typedMetres(datumOffset, datumShown, settings.chartDatumBelowMslM)?.takeIf(::validChartDatum)
@@ -726,6 +753,7 @@ class TideDialog(
                     chartDatumBelowMslM = typedDatum ?: settings.chartDatumBelowMslM,
                     manualHeightM = typedMetres(manual, manualShown, settings.manualHeightM)?.takeIf(::validTideHeight) ?: settings.manualHeightM,
                     showChip = chip.isChecked,
+                    biteTimes = bites.isChecked,
                     correctDepths = correct.isChecked
                 )
             )
@@ -749,10 +777,27 @@ class TideDialog(
         })
     }
 
-    /** A day's highs and lows under its name, and [sun] (that day's sun and moon) under the name if given. */
-    private fun dayRow(body: LinearLayout, day: String, items: List<TideExtreme>, offset: Double, now: Long, sun: String? = null) {
-        body.addView(text(day, 13f, bold = true).apply { setPadding(context.dp(2), context.dp(6), 0, context.dp(if (sun == null) 4 else 0)) })
-        sun?.let { body.addView(text(it, 12f, muted = true).apply { setPadding(context.dp(2), 0, 0, context.dp(4)) }) }
+    /**
+     * A day's highs and lows under its name, and [sun] (that day's sun and moon) and [bite]
+     * (its bite times, and their words for a screen reader) under the name if given.
+     */
+    private fun dayRow(
+        body: LinearLayout,
+        day: String,
+        items: List<TideExtreme>,
+        offset: Double,
+        now: Long,
+        sun: String? = null,
+        bite: Pair<String, String>? = null
+    ) {
+        body.addView(text(day, 13f, bold = true).apply { setPadding(context.dp(2), context.dp(6), 0, context.dp(if (sun == null && bite == null) 4 else 0)) })
+        sun?.let { body.addView(text(it, 12f, muted = true).apply { setPadding(context.dp(2), 0, 0, context.dp(if (bite == null) 4 else 0)) }) }
+        bite?.let { (line, spoken) ->
+            body.addView(text(line, 12f, muted = true).apply {
+                setPadding(context.dp(2), 0, 0, context.dp(4))
+                contentDescription = spoken
+            })
+        }
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         items.take(4).forEachIndexed { i, e ->
             val cell = LinearLayout(context).apply {

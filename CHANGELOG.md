@@ -7,6 +7,11 @@
   isn't the phone's, the tide screen says which zone it is and sea conditions times carry it
   ("UTC+10"). Alerts still wait for the morning on the phone's clock. Times saved in files (GPX,
   tracks, photos) are unchanged.
+- **Bite times.** The tide screen and chart show the solunar bite times as windows, starred when
+  they meet sunrise, sunset or a turn of the tide. A major runs an hour either side of the moon
+  overhead or underfoot, a minor half an hour either side of moonrise or moonset; the stars follow
+  the tides the screen shows. Drag along the chart to see when one starts. Turn them off in Tides >
+  Settings > Bite times on the tide chart.
 
 ## 1.6.3 — 2026-12-17
 

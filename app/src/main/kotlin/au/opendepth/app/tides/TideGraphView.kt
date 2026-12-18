@@ -23,7 +23,8 @@ import kotlin.math.floor
 
 /**
  * The tide over a day and a half, or over 3, 5 or 7 days: a smooth curve with
- * high and low water marked, a "now" marker, day and hour labels. Heights in metres.
+ * high and low water marked, a "now" marker, day and hour labels, and bite times along
+ * the bottom. Heights in metres.
  */
 class TideGraphView(context: Context) : View(context) {
 
@@ -52,6 +53,10 @@ class TideGraphView(context: Context) : View(context) {
 
     /** Sunset-to-sunrise spans, shaded darker. */
     var nights: List<Pair<Long, Long>> = emptyList()
+        set(value) { field = value; invalidate() }
+
+    /** Bite times: a thin strip along the bottom (majors taller), a star over the starred ones. */
+    var biteWindows: List<BiteTimes.Window> = emptyList()
         set(value) { field = value; invalidate() }
 
     /** Where the finger is (or was last), shown with its time and height. */
@@ -203,6 +208,14 @@ class TideGraphView(context: Context) : View(context) {
             canvas.drawRect(x(maxOf(dusk, from)), top - d(6f), x(minOf(dawn, to)), bottom, nightPaint)
         }
 
+        // Bite times along the bottom of the plot, under the curve.
+        for (w in biteWindows) {
+            if (w.endMillis <= from || w.startMillis >= to) continue
+            val stripTop = bottom - d(if (w.major) 6f else 3f)
+            canvas.drawRect(x(maxOf(w.startMillis, from)), stripTop, x(minOf(w.endMillis, to)), bottom, bitePaint)
+            if (w.star && w.centreMillis in from..to) drawStar(canvas, x(w.centreMillis), stripTop - d(6f), d(4.5f))
+        }
+
         // Height lines every half metre (whole metres for big tides), labelled at the left.
         val step = heightFormat.tideChartStep(range)
         val perMetre = heightFormat.tideUnitsPerMetre()
@@ -304,8 +317,23 @@ class TideGraphView(context: Context) : View(context) {
             val h = curve.heightAt(t) ?: return@let
             val rate = curve.rateMPerHour(t) ?: 0.0
             val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
-            drawCursor(canvas, x(t), y(h + offsetM), top, bottom, "${cursorFormat.format(dateAt(t))}   ${heightFormat.tideHeight(h + offsetM)} $arrow")
+            val bite = BiteTimes.inside(biteWindows, t)?.let(BiteTimes::label)
+            drawCursor(canvas, x(t), y(h + offsetM), top, bottom, "${cursorFormat.format(dateAt(t))}   ${heightFormat.tideHeight(h + offsetM)} $arrow", bite)
         }
+    }
+
+    /** A small five-point star centred at [cx]/[cy], [r] to its points. */
+    private fun drawStar(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        val path = starPath.apply { reset() }
+        for (i in 0 until 10) {
+            val radius = if (i % 2 == 0) r else r * 0.45f
+            val angle = -Math.PI / 2 + i * Math.PI / 5
+            val px = cx + (radius * kotlin.math.cos(angle)).toFloat()
+            val py = cy + (radius * kotlin.math.sin(angle)).toFloat()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        canvas.drawPath(path, starPaint)
     }
 
     /**
@@ -333,16 +361,29 @@ class TideGraphView(context: Context) : View(context) {
         return shown
     }
 
-    private fun drawCursor(canvas: Canvas, x: Float, y: Float, top: Float, bottom: Float, label: String) {
+    /** The finger's line and dot, and its readout; [extra] ("major bite time") after it, or below when there's no room. */
+    private fun drawCursor(canvas: Canvas, x: Float, y: Float, top: Float, bottom: Float, label: String, extra: String? = null) {
         canvas.drawLine(x, top - d(4f), x, bottom, cursorLine)
         dotPaint.color = 0xFFFFFFFF.toInt()
         canvas.drawCircle(x, y, d(6f), dotPaint)
         canvas.drawCircle(x, y, d(6f), dotRing)
-        val w = bubbleText.measureText(label) + d(16f)
+        val oneLine = extra?.let { "$label · $it" } ?: label
+        val room = width - d(8f)
+        if (extra == null || bubbleText.measureText(oneLine) + d(16f) <= room) {
+            val w = bubbleText.measureText(oneLine) + d(16f)
+            val bx = (x - w / 2).coerceIn(d(4f), width - w - d(4f))
+            val rect = bubbleRect.apply { set(bx, d(4f), bx + w, d(28f)) }
+            canvas.drawRoundRect(rect, d(8f), d(8f), bubblePaint)
+            canvas.drawText(oneLine, rect.centerX(), rect.bottom - d(7f), bubbleText)
+            return
+        }
+        // Two lines, still above the plot.
+        val w = maxOf(bubbleText.measureText(label), bubbleSmall.measureText(extra)) + d(16f)
         val bx = (x - w / 2).coerceIn(d(4f), width - w - d(4f))
-        val rect = bubbleRect.apply { set(bx, d(4f), bx + w, d(28f)) }
+        val rect = bubbleRect.apply { set(bx, d(2f), bx + w, d(42f)) }
         canvas.drawRoundRect(rect, d(8f), d(8f), bubblePaint)
-        canvas.drawText(label, rect.centerX(), rect.bottom - d(7f), bubbleText)
+        canvas.drawText(label, rect.centerX(), rect.top + d(17f), bubbleText)
+        canvas.drawText(extra, rect.centerX(), rect.bottom - d(6f), bubbleSmall)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -381,6 +422,14 @@ class TideGraphView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
     private val cursorFormat = SimpleDateFormat("EEE HH:mm", Locale.US)
+    private val bubbleSmall = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = d(12f)
+        color = 0xFF0F1A27.toInt()
+        textAlign = Paint.Align.CENTER
+    }
+    private val bitePaint = Paint().apply { color = BITE_STRIP }
+    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BITE_STAR }
+    private val starPath = Path()
 
     private companion object {
         const val CARD = 0xFF0F1A27.toInt()
@@ -389,5 +438,8 @@ class TideGraphView(context: Context) : View(context) {
         const val LOW = 0xFF94A3B8.toInt()
         const val NOW = 0xFFFFB020.toInt()
         const val MUTED = 0xFF94A3B8.toInt()
+        /** Bite times: one pale moonlight colour, faint for the strip. */
+        const val BITE_STRIP = 0x59E2E8F0
+        const val BITE_STAR = 0xD9E2E8F0.toInt()
     }
 }

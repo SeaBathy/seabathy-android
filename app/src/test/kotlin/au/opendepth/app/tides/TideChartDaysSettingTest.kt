@@ -38,6 +38,22 @@ class TideChartDaysSettingTest {
         assertEquals(1, prefs.values["tide_chart_days"])
     }
 
+    @Test
+    fun `bite times are on until turned off, and the choice is kept`() {
+        assertEquals(true, TideSettings().biteTimes)
+        assertEquals(true, TideSettingsRepository(MapPrefs()).load().biteTimes)
+        val prefs = MapPrefs()
+        TideSettingsRepository(prefs).save(TideSettings(biteTimes = false, chartDays = 3))
+        assertEquals(false, prefs.values["tide_bite_times"])
+        val loaded = TideSettingsRepository(prefs).load()
+        assertEquals(false, loaded.biteTimes)
+        assertEquals(3, loaded.chartDays)
+        TideSettingsRepository(prefs).save(loaded.copy(biteTimes = true))
+        assertEquals(true, TideSettingsRepository(prefs).load().biteTimes)
+        // Written by something else as text: on, not a crash.
+        assertEquals(true, TideSettingsRepository(MapPrefs().apply { values["tide_bite_times"] = "no" }).load().biteTimes)
+    }
+
     /** Values in a map, typed as they were put. */
     private class MapPrefs : SharedPreferences {
         val values = mutableMapOf<String, Any?>()
