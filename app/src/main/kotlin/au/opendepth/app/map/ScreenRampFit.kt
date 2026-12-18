@@ -131,6 +131,22 @@ object ScreenRampFit {
     }
 
     /**
+     * What the open colours sheet ([sheet]) shows once the layer is refitted
+     * to [refitted]: the range while the sheet still fits it to the screen,
+     * the light while it is still Auto. A range set or a light picked in the
+     * sheet meanwhile (handed on to the layer a moment after a drag), and
+     * the rest of the sheet, stay as they are: following is not put back on.
+     */
+    fun toSheet(sheet: DepthRampSettings, refitted: DepthRampSettings): DepthRampSettings {
+        var out = sheet
+        if (sheet.fitToScreen && refitted.fitToScreen) {
+            out = out.copy(shallowMetres = refitted.shallowMetres, deepMetres = refitted.deepMetres)
+        }
+        if (sheet.lightAuto && refitted.lightAuto) out = out.copy(lightFrom = refitted.lightFrom)
+        return out
+    }
+
+    /**
      * Where a layer's colours were last fitted: the chart's view then, and
      * the colours they were given.
      */

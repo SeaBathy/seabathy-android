@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.min
 
 /**
  * Depth layers whose colours follow the chart on screen: "Colours fit: the
@@ -42,8 +43,25 @@ class ScreenRampFollower(
 
     private var failuresLogged = 0
 
+    /** The fit under way (its wait over), if any. */
+    private var running: Job? = null
+
+    /** Asked for while a fit was under way and let finish: how soon to fit again once it has. */
+    private var again: Long? = null
+
+    private var released = false
+
     /** Fits again shortly: the chart came to rest, a layer was shown, or its colours changed. */
     fun refresh(delayMs: Long = SETTLE_MS) {
+        if (released) return
+        // Following the boat the chart comes to rest every second or so: cancelled at each
+        // rest, a fit that has to read a big survey's depths would never finish. It is let
+        // finish, and another follows it.
+        if (running?.isActive == true && followingBoat()) {
+            again = again?.let { min(it, delayMs) } ?: delayMs
+            return
+        }
+        again = null
         pending?.cancel()
         if (followers().isEmpty()) {
             pending = null
@@ -51,7 +69,17 @@ class ScreenRampFollower(
         }
         pending = scope.launch {
             delay(delayMs)
-            run()
+            val me = coroutineContext[Job]
+            running = me
+            try {
+                run()
+            } finally {
+                if (running === me) running = null
+            }
+            val next = again ?: return@launch
+            again = null
+            if (pending === me) pending = null
+            refresh(next)
         }
     }
 
@@ -106,8 +134,11 @@ class ScreenRampFollower(
     }
 
     fun release() {
+        released = true
         pending?.cancel()
         pending = null
+        running = null
+        again = null
         lastFitted.clear()
         watched = null
     }

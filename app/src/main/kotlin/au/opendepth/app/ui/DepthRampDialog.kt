@@ -555,7 +555,12 @@ class DepthRampDialog(
             }
         )
         return { followed ->
-            if (open) apply(followed, syncSliders = true, syncInputs = true, publishIt = false)
+            // Only what the sheet still follows is taken from the refit (see ScreenRampFit.toSheet).
+            val shown = au.opendepth.app.map.ScreenRampFit.toSheet(ramp, followed)
+            if (open && shown != ramp) {
+                nothingOnScreen = false
+                apply(shown, syncSliders = true, syncInputs = true, publishIt = false)
+            }
         }
     }
 

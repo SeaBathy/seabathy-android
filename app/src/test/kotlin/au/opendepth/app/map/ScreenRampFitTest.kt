@@ -145,6 +145,23 @@ class ScreenRampFitTest {
     }
 
     @Test
+    fun `the open sheet shows a refit only for what it still follows`() {
+        val refitted = DepthRampSettings(shallowMetres = -2.0, deepMetres = -14.0, fitToScreen = true, lightAuto = true, lightFrom = 90)
+        // Still following both, with a new palette not handed on yet: the range and light are taken, the palette kept.
+        val following = DepthRampSettings(paletteId = "ocean", shallowMetres = 0.0, deepMetres = -40.0, fitToScreen = true, lightAuto = true)
+        val shown = ScreenRampFit.toSheet(following, refitted)
+        assertEquals("ocean", shown.paletteId)
+        assertEquals(-2.0, shown.shallowMetres, 0.0)
+        assertEquals(-14.0, shown.deepMetres, 0.0)
+        assertEquals(90, shown.lightDegrees)
+        assertTrue(shown.fitToScreen && shown.lightAuto)
+
+        // A slider just moved (so Fixed) and a light just picked: the refit, made before them, changes nothing.
+        val setByHand = following.copy(shallowMetres = -5.0, fitToScreen = false, lightAuto = false, lightFrom = 180)
+        assertEquals(setByHand, ScreenRampFit.toSheet(setByHand, refitted))
+    }
+
+    @Test
     fun `following the boat, the screen is fitted again only after a real move`() {
         val ramp = DepthRampSettings(fitToScreen = true)
         val last = ScreenRampFit.Seen(153.0, -28.2, 153.6, -27.6, 11.0, ramp)
