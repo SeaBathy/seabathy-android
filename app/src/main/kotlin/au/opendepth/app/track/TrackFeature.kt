@@ -251,7 +251,9 @@ class TrackFeature(
         if (on) liveTrail.reset() else liveSpeedTrail.reset()
         applySpeedColours()
         drawNow()
-        shownId?.let { redrawShown(it, fit = null) }
+        // A track still being worked out (just chosen to show) picks the new setting up itself:
+        // redrawing the one shown before would cancel it.
+        if (shownJob?.isActive != true) shownId?.let { redrawShown(it, fit = null) }
     }
 
     private fun drawThrottled() {
@@ -304,13 +306,18 @@ class TrackFeature(
      */
     private fun redrawShown(id: String, fit: Boolean?) {
         shownJob?.cancel()
-        val bySpeed = speedColours
         shownJob = scope.launch {
             val points = withContext(Dispatchers.IO) { store.points(id) }
             if (fit == null && shownId != id) return@launch
             if (points.size < 2) return@launch callbacks.toast("That track has no points")
-            // Thinned and written out once, here and off the main thread, not on every redraw.
-            val feature = withContext(Dispatchers.Default) { trail(points, "saved", bySpeed) }
+            // Thinned and written out once, here and off the main thread, not on every redraw;
+            // again if the colours were switched meanwhile.
+            var bySpeed: Boolean
+            var feature: String?
+            do {
+                bySpeed = speedColours
+                feature = withContext(Dispatchers.Default) { trail(points, "saved", bySpeed) }
+            } while (bySpeed != speedColours)
             if (fit == null && shownId != id) return@launch
             shownId = id
             shownFeature = feature

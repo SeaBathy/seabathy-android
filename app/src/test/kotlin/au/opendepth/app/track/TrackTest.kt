@@ -247,4 +247,28 @@ class TrackTest {
         val back = GpxImporter.parse(gpx.byteInputStream()).tracks.single().points
         assertEquals((first + second).map { it.breakBefore }, back.map { it.breakBefore })
     }
+
+    @Test
+    fun `recording on after a line cut off mid-write doesn't run into it`() {
+        val points = run(knots = 6.0, count = 5)
+        val written = points.joinToString("") { TrackCodec.line(it) }
+        // The phone died writing the first point after a resume: cut before its ",1".
+        val resumed = TrackPoint(points.last().timeMillis + 60_000L, north(900.0), lng0, breakBefore = true)
+        val cut = TrackCodec.line(resumed).substringBefore(",1\n")
+        for (damage in listOf(cut, cut.dropLast(3), "\u0000\u0000\u0000")) {
+            val file = java.io.File(temp.newFolder(), "t.csv")
+            file.writeText(written + damage)
+            val store = TrackStore(file.parentFile!!)
+            store.append("t", resumed)
+            val next = TrackPoint(resumed.timeMillis + 10_000L, north(930.0), lng0)
+            store.append("t", next)
+            // Without the cut line dropped the next point would join it: "…,148.9" + "1700…" read as one.
+            assertEquals(points + resumed + next, store.points("t"))
+        }
+        // A whole file is left as it is.
+        val file = java.io.File(temp.newFolder(), "w.csv")
+        file.writeText(written)
+        TrackStore(file.parentFile!!).append("w", resumed)
+        assertEquals(written + TrackCodec.line(resumed), file.readText())
+    }
 }

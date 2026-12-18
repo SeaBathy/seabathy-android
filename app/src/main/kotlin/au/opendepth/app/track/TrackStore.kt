@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
 import java.io.FileWriter
+import java.io.RandomAccessFile
 
 /**
  * Saved tracks on disk: each track's points in "<id>.csv" (appended to while
@@ -12,6 +13,8 @@ import java.io.FileWriter
 class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
 
     private var index: MutableList<TrackSummary>? = null
+    /** Tracks appended to since this store was made: their files end with a whole line. */
+    private val checked = mutableSetOf<String>()
 
     @Synchronized
     fun summaries(): List<TrackSummary> = loadIndex().sortedByDescending { it.startMillis }
@@ -26,7 +29,31 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
     @Synchronized
     fun append(id: String, point: TrackPoint) {
         dir.mkdirs()
-        FileWriter(pointsFile(id), true).use { it.write(TrackCodec.line(point)) }
+        val file = pointsFile(id)
+        // Recording carries on after a restart: a last line cut off part way (the phone died
+        // mid-write) is dropped first, as TrackCodec.parse skips it, so this point isn't run
+        // into it and read back wrong (a position off, or a pause's break lost).
+        if (checked.add(id)) dropCutLine(file)
+        FileWriter(file, true).use { it.write(TrackCodec.line(point)) }
+    }
+
+    private fun dropCutLine(file: File) {
+        runCatching {
+            RandomAccessFile(file, "rw").use { raf ->
+                val length = raf.length()
+                if (length == 0L) return@use
+                raf.seek(length - 1)
+                if (raf.read() == '\n'.code) return@use
+                // A line is well under this; a longer cut end leaves the file as it is.
+                val from = (length - CUT_SEARCH_BYTES).coerceAtLeast(0L)
+                val end = ByteArray((length - from).toInt())
+                raf.seek(from)
+                raf.readFully(end)
+                val newline = end.indexOfLast { it == '\n'.code.toByte() }
+                if (newline >= 0) raf.setLength(from + newline + 1)
+                else if (from == 0L) raf.setLength(0L)
+            }
+        }
     }
 
     /**
@@ -116,5 +143,6 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
 
     private companion object {
         const val INDEX = "index.json"
+        const val CUT_SEARCH_BYTES = 4_096L
     }
 }
