@@ -152,6 +152,15 @@
   part (mud brown, sand yellow, gravel grey); they load as you zoom in, are kept for offline, and a
   tap shows the class ("Gravelly sand"), the gravel, sand, mud and carbonate shares, depth, date and
   survey. Settings > Storage lists and clears the kept samples.
+- **Where currents meet**: lines where surface water gathers, from the Copernicus Marine model
+  (Settings > Sea conditions; off by default). Worked out on the phone by following the surface
+  water back 3 days through the model's daily currents (about 9 km): lime dashed lines where it has
+  been drawn together, where weed, foam and bait often gather, wider for the strongest. With the
+  current map or on every sea map; over a forecast map they are of the time bar's day and change
+  once a day, over the others today's. The card says "currents meet: model, <day>", the lines go
+  into the chartplotter export, and the model's currents (two small downloads a day, only while
+  this is on) are kept for offline. Without them saved, the forecast's own currents stand in from 2
+  days ahead. A guide only.
 
 ## 1.6.3 — 2026-12-17
 

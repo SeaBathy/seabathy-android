@@ -153,7 +153,7 @@ class ConditionsFeature(
                     preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
                 }
             },
-            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated, eddyForecast, windOutlook) },
+            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated, eddyForecast, windOutlook, currentsMeet = meetMode != MeetMode.OFF) },
             clock = System::currentTimeMillis,
             online = ::online,
             scope = scope,
@@ -234,6 +234,11 @@ class ConditionsFeature(
     private var windOutlook = preferences.getBoolean(KEY_WIND_OUTLOOK, false)
     /** The map's lines include eddy forecast paths: the model's credit is shown. */
     private var eddyPathsShown = false
+    /** Lines where the surface currents meet ([Convergence]), and those worked out lately. */
+    private var meetMode = MeetMode.of(preferences.getString(KEY_MEET, null))
+    private val meetLines = MeetLines()
+    /** The map's lines include ones from the ocean model's currents: its credit is shown. */
+    private var meetModelShown = false
     private var directionStyle = runCatching { DirectionStyle.valueOf(preferences.getString(KEY_STYLE, null)!!) }.getOrDefault(DirectionStyle.FLOW)
     private var boxShown = preferences.getBoolean(KEY_BOX, true)
     /** Sea temperature, current and wind over the marks on screen. */
@@ -1008,7 +1013,8 @@ class ConditionsFeature(
             // The satellite maps, each by who made it (Copernicus Marine, NOAA, NASA).
             addAll(SatelliteCredits.of(a.satellites))
             // The ocean model's sea level, while the eddy forecast's paths are on the map.
-            if (eddyPathsShown && SatelliteKind.MODEL_SEA_LEVEL in a.satellites) add(EDDY_FORECAST_CREDIT)
+            // And its currents, while lines worked out from them are (the same model: credited once).
+            if ((eddyPathsShown && SatelliteKind.MODEL_SEA_LEVEL in a.satellites) || meetModelShown) add(EDDY_FORECAST_CREDIT)
         }
         return if (sources.isEmpty()) emptyList() else listOf("Sea: " + sources.joinToString(", "))
     }
@@ -1045,6 +1051,7 @@ class ConditionsFeature(
         shownMarks = null
         lastPictureKey = null
         eddyPathsShown = false
+        meetModelShown = false
     }
 
     private fun pickArea(): ConditionsArea? {
@@ -1078,7 +1085,10 @@ class ConditionsFeature(
         val u = units()
         // The eddy forecast's "+3 d" and "+7 d" count from today (UTC): worked out again when the day turns.
         val forecastDay = if (eddyForecast) CopernicusTiles.dayOf(System.currentTimeMillis()) else 0L
-        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}:${over.name}"
+        // Where the currents meet: the bar's day over a forecast map, so the lines change once a day, not every hour.
+        val meetDay = meetLines.dayFor(meetMode, choice, time, System.currentTimeMillis())
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}:${over.name}" +
+            ":$meetMode:${meetLines.dayKey(meetDay)}"
         // The arrows and the readings at marks follow the time even over a satellite picture (forecast lines over it).
         val timeStep = time / PICTURE_STEP_MS
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle &&
@@ -1122,7 +1132,7 @@ class ConditionsFeature(
             // The lines don't change with the forecast time: worked out once per area and settings.
             val linesKey = OverLayer.linesKey(a.id, a.fetchedMillis, choice, over, contourKey)
             val contourJson = contourCache?.takeIf { it.first == linesKey }?.second ?: withContext(work) {
-                runCatching { contourGeoJson(a, choice, u) }.onFailure { DiagnosticLog.logError(TAG, "contours FAILED", it) }.getOrNull()
+                runCatching { contourGeoJson(a, choice, u, meetDay) }.onFailure { DiagnosticLog.logError(TAG, "contours FAILED", it) }.getOrNull()
             }?.also { contourCache = linesKey to it } ?: MapLayerIds.EMPTY_GEOJSON
             val newLines = contourJson !== shownContours
             showPicture(a, picture, key, region)
@@ -1135,8 +1145,10 @@ class ConditionsFeature(
                 mapHolder.style?.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(contourJson)
                 shownContours = contourJson
                 val paths = "\"kind\":\"path_" in contourJson
-                if (paths != eddyPathsShown) {
+                val meetModel = MeetLines.fromModel(contourJson)
+                if (paths != eddyPathsShown || meetModel != meetModelShown) {
                     eddyPathsShown = paths
+                    meetModelShown = meetModel
                     callbacks.creditsChanged()
                 }
             }
@@ -1679,6 +1691,9 @@ class ConditionsFeature(
                 }
             else -> ""
         }
+        // Where the currents meet, when drawn: of the bar's day over a forecast map, today's over the others.
+        val meetDay = meetLines.dayFor(meetMode, colour, time, System.currentTimeMillis())
+        val meetNote = meetLines.source(a, meetDay)?.let { " · currents meet: model, ${day(Convergence.noonOf(meetDay!!))}" }.orEmpty()
         title.text = when {
             // A forecast's lines over a satellite (or model) picture: both times, the picture's day and the bar's hour.
             usesForecast && satellite != null && linesName != null && time <= endShown + ForecastGrid.HOUR_MS ->
@@ -1686,7 +1701,7 @@ class ConditionsFeature(
             whenText.isEmpty() -> "$what — ${a.name}"
             satellite != null && !usesForecast -> "$what\n$whenText$linesNote"
             else -> "$what\n$whenText"
-        }
+        } + meetNote
         val frontKinds = if (frontsDay(a) != null) frontMode.kindsOver(colour).map { if (it == FrontLines.Kind.TEMP) SatelliteKind.SEA_TEMP else SatelliteKind.CHLOROPHYLL } else emptyList()
         showWarning(
             cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS },
@@ -2476,7 +2491,11 @@ class ConditionsFeature(
                 "each eddy on the sea level map through the Copernicus Marine ocean model's next 7 days (dashed paths, marked " +
                 "+3 d and +7 d): a guide only, as eddies can stall, split or merge. Chlorophyll comes from Copernicus " +
                 "Marine's daily map with the gaps clouds leave filled in, or NOAA's 5-day blend when that can't be had. " +
-                "No open service gives chlorophyll hour by hour: one map a day is the most there is."
+                "No open service gives chlorophyll hour by hour: one map a day is the most there is. Where currents meet, " +
+                "when on, follows the surface water back 3 days through the same ocean model's daily currents and draws " +
+                "lime dashed lines where it has been drawn together: of the time bar's day on forecast maps (changing once " +
+                "a day), today's on the others. Without the model's currents saved, the forecast's own currents stand in " +
+                "from 2 days ahead. A guide only."
         )
         part(
             "DIRECTION",
@@ -2896,6 +2915,27 @@ class ConditionsFeature(
                 refreshDialog()
             }
         })
+        panels.addRow(body, panels.row("Where currents meet", meetMode.label) {
+            val choices = MeetMode.entries
+            panels.showChoicePanel("Where currents meet", choices.map { it.label }, choices.indexOf(meetMode)) { i ->
+                if (choices[i] == meetMode) return@showChoicePanel
+                val wasOff = meetMode == MeetMode.OFF
+                meetMode = choices[i]
+                preferences.edit().putString(KEY_MEET, meetMode.name).apply()
+                if (wasOff) {
+                    val saved = (area ?: spotArea)?.satellites?.containsKey(SatelliteKind.MODEL_CURRENT_U) == true
+                    if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
+                    else if (!saved) callbacks.toast("Saved: the next update gets the ocean model's currents")
+                }
+                redraw()
+                refreshDialog()
+            }
+        })
+        body.addView(panels.caption(
+            "Lines the surface water has been drawn together along over the last 3 days: weed, foam and bait often gather there. " +
+                "Worked out on the phone from the Copernicus Marine ocean model's daily currents (about 9 km). A guide only.",
+            topPaddingDp = 0
+        ))
         panels.addRow(body, panels.row("Temperature at depth", "${NavFormat(units()).depth(belowDepthM.toDouble())} down") {
             val choices = BELOW_DEPTHS
             val format = NavFormat(units())
@@ -3110,8 +3150,11 @@ class ConditionsFeature(
         refreshDialog()
     }
 
-    /** The map's lines for [choice]: temperature lines, the band's edges, eddy outlines. Off the main thread. */
-    private fun contourGeoJson(a: ConditionsArea, choice: ColourChoice, u: NavUnits): String {
+    /**
+     * The map's lines for [choice]: temperature lines, the band's edges, eddy outlines, and where the
+     * currents meet on [meetDay] (null: not drawn). Off the main thread.
+     */
+    private fun contourGeoJson(a: ConditionsArea, choice: ColourChoice, u: NavUnits, meetDay: Long?): String {
         val unit = u.temperature
         val lines = mutableListOf<Pair<ContourLine, Pair<String, String>>>()
         var eddies = emptyList<EddyCentre>()
@@ -3166,7 +3209,8 @@ class ConditionsFeature(
             }
         }
         lines += FrontLines.mapLines(frontMode, choice, a.satellites, a.south, a.west, a.north, a.east, unit)
-        if (lines.isEmpty() && eddies.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
+        extra = extra + meetLines.features(a, meetDay) { shortDay(it) }
+        if (lines.isEmpty() && eddies.isEmpty() && extra.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
         val format = NavFormat(u)
         return Contours.geoJson(lines, eddies, extra) { e ->
             format.seaLevel(e.valueCm) + (eddySizes[e]?.let { " · " + Contours.eddySizeText(it, u.distance) } ?: "")
@@ -3244,6 +3288,19 @@ class ConditionsFeature(
                 PropertyFactory.lineDasharray(arrayOf(2.5f, 1.5f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             ).withFilter(Expression.all(isLine, kindIn(ContourKinds.CHL_FRONTS))))
+            // Where the currents meet: lime dashes on a dark edge, a colour no sea map, front or eddy uses; the strongest wider.
+            add(LineLayer(CONTOUR_MEET_CASING_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.color(0x990B1622.toInt())),
+                PropertyFactory.lineWidth(width(2.6f, Convergence.KIND_STRONG to 3.6f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.MEET))))
+            add(LineLayer(CONTOUR_MEET_LAYER, CONTOUR_SOURCE).withProperties(
+                PropertyFactory.lineColor(Expression.color(MEET_COLOUR)),
+                PropertyFactory.lineWidth(width(1.1f, Convergence.KIND_STRONG to 1.8f)),
+                PropertyFactory.lineDasharray(arrayOf(3f, 2f)),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.MEET))))
             val font = arrayOf(MapStyleFactory.labelFont(style))
             add(SymbolLayer(CONTOUR_LABEL_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
@@ -3587,6 +3644,10 @@ class ConditionsFeature(
         /** The ocean model behind the eddy forecast, credited as Copernicus Marine asks. */
         const val EDDY_FORECAST_CREDIT = "Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/moi-00016"
         private const val CHL_FRONT_LINE_LAYER = "conditions-fronts-chl"
+        private const val CONTOUR_MEET_CASING_LAYER = "conditions-meet-casing"
+        private const val CONTOUR_MEET_LAYER = "conditions-meet"
+        /** The lines where the currents meet: a lime no sea map's colours use. */
+        private const val MEET_COLOUR = 0xFFC6FF3D.toInt()
         /** The fronts' colour: a magenta no sea map's colours use. */
         private const val FRONT_COLOUR = 0xFFFF2BD0.toInt()
         /** Sea level lines drawn round eddies, cm from average. */
@@ -3602,6 +3663,7 @@ class ConditionsFeature(
         private const val OUTLOOK_NOTE = "Wind outlook: coarser, every 3 hours (rough guide)"
         private const val EDDY_FORECAST_ON = "Where eddies move, next 7 days"
         private const val KEY_FRONTS = "conditions_fronts"
+        private const val KEY_MEET = "conditions_meet"
 
         /** "0.25", "0.5", "1", "24.5": no trailing zeros. */
         private fun stepText(value: Double): String =

@@ -57,7 +57,9 @@ fun interface WeatherTimer {
  */
 data class WeatherSettings(
     val days: Int, val withSatellite: Boolean, val depthM: Int, val autoUpdate: Boolean, val eddyForecast: Boolean = false,
-    val windOutlook: Boolean = false
+    val windOutlook: Boolean = false,
+    /** The ocean model's daily currents are fetched too, once a day, for where the currents meet ([Convergence]). */
+    val currentsMeet: Boolean = false
 )
 
 /** What the engine is doing: shown in the box and the settings sheet. */
@@ -832,7 +834,10 @@ class WeatherEngine(
      */
     private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long): List<SatelliteKind> {
         // The ocean model's sea level only while the eddy forecast is on: off, the next fetch is skipped.
-        val all = SatelliteKind.observed + listOfNotNull(SatelliteKind.MODEL_SEA_LEVEL.takeIf { settings().eddyForecast })
+        // Its currents likewise only while the lines where the currents meet are on.
+        val s = settings()
+        val all = SatelliteKind.observed + listOfNotNull(SatelliteKind.MODEL_SEA_LEVEL.takeIf { s.eddyForecast }) +
+            (if (s.currentsMeet) listOf(SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V) else emptyList())
         if (!sameBlock || area.satellites.isEmpty()) return all
         val last = kv.get(KEY_SATELLITES_AT + area.id)?.toLongOrNull() ?: 0L
         val age = now - last

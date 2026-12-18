@@ -286,7 +286,7 @@ data class Flow(val speed: Double, val towardsDegrees: Double) {
 /**
  * A day's picture of the sea: from satellites, or for [TEMP_BELOW] the HYCOM ocean model.
  * [isModel]: not a map of its own but a model's forecast kept to work something out from
- * ([MODEL_SEA_LEVEL]); it isn't counted or credited with the satellite maps ([observed]).
+ * ([MODEL_SEA_LEVEL], [MODEL_CURRENT_U], [MODEL_CURRENT_V]); it isn't counted or credited with the satellite maps ([observed]).
  */
 enum class SatelliteKind(val label: String, val unit: String, val required: Boolean = false, val isModel: Boolean = false) {
     SEA_TEMP("Sea temperature", "°C", required = true),
@@ -301,7 +301,14 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
      * The Copernicus Marine ocean model's sea level, a day a grid from a couple of days back to a
      * week ahead ([CopernicusModel]), for the eddy forecast ([EddyForecast]). Stored in cm.
      */
-    MODEL_SEA_LEVEL("Sea level forecast (model)", "cm", isModel = true);
+    MODEL_SEA_LEVEL("Sea level forecast (model)", "cm", isModel = true),
+    /**
+     * The same model's daily mean surface current, east (U) and north (V) parts in m/s, a grid a
+     * day from three days back to a week ahead ([CopernicusModel.currents]), for where the
+     * currents meet ([Convergence]).
+     */
+    MODEL_CURRENT_U("Current east (model)", "m/s", isModel = true),
+    MODEL_CURRENT_V("Current north (model)", "m/s", isModel = true);
 
     companion object {
         /** The satellite maps (and temperature at depth): every kind but the models kept for working things out. */

@@ -170,6 +170,59 @@ class CopernicusTilesTest {
     }
 
     @Test
+    fun `the model's current grey shades give back the service's own values`() {
+        // Grey levels against the service's point values (GetFeatureInfo), Tasman Sea, December 2026.
+        val measured = listOf(12 to -1.701, 45 to -1.168, 66 to -0.785, 89 to -0.405, 99 to -0.225,
+            113 to 0.011, 128 to 0.259, 144 to 0.512, 160 to 0.739, 195 to 1.284, 220 to 1.574)
+        for ((grey, value) in measured) {
+            assertEquals("grey $grey", value, CopernicusModel.metresPerSecond((0xFF shl 24) or (grey * 0x010101)).toDouble(), 0.05)
+        }
+        // Clear (land) is none; the ends stay within the -2..+2 m/s asked for.
+        assertTrue(CopernicusModel.metresPerSecond(0).isNaN())
+        assertTrue(CopernicusModel.metresPerSecond((0xFF shl 24) or (255 * 0x010101)) <= 2f)
+        assertTrue(CopernicusModel.metresPerSecond(0xFF shl 24) >= -2f)
+    }
+
+    @Test
+    fun `the model's currents off Sydney are both parts, three days back to a week ahead`() {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        for (kind in listOf(SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V)) {
+            val part = if (kind == SatelliteKind.MODEL_CURRENT_U) "uo" else "vo"
+            val model = CopernicusModel.currents(kind, -35.8, 149.4, -32.2, 153.6, now, CopernicusModel.CURRENT_PAD, pause = {}) { url ->
+                asked += url
+                assertTrue(url, "cmems_mod_glo_phy-cur_anfc_0.083deg_P1D-m_202406/$part&" in url)
+                assertTrue(url, "STYLE=cmap%3Agray%2Crange%3A-2%2F2&" in url)
+                tile(if (part == "uo") 160 else 90)
+            }
+            assertEquals(kind, model.kind)
+            assertEquals(SatelliteGrid.COPERNICUS, model.source)
+            assertEquals(CopernicusModel.CURRENT_DAYS_BEFORE + CopernicusModel.CURRENT_DAYS_AHEAD + 1, model.days)
+            assertEquals(java.time.Instant.parse("2026-12-15T12:00:00Z").toEpochMilli(), model.dateMillis)
+            assertTrue(model.grid.south <= -36.8 && model.grid.north >= -31.3 && model.grid.west <= 148.4 && model.grid.east >= 154.5)
+            val v = model.sampleDay(10, -34.0, 151.5)
+            assertEquals(if (part == "uo") 0.739 else -0.405, v.toDouble(), 0.05)
+        }
+        // 11 days of at most 4 tiles each, for each part.
+        assertTrue("${asked.size} tiles", asked.size <= 2 * 11 * CopernicusModel.MAX_TILES_PER_DAY)
+        assertTrue(runCatching { CopernicusModel.currents(SatelliteKind.SEA_TEMP, -34.0, 151.0, -33.5, 151.5, now, 1.0, pause = {}) { tile(1) } }
+            .exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `the client asks the model for currents and leaves a swamped server alone`() {
+        var asked = 0
+        val client = ConditionsClient(pause = {}, clock = { now },
+            satelliteBytes = { asked++; throw java.net.SocketTimeoutException("slow") })
+        repeat(2) { runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_U, -34.0, 151.0, -33.5, 151.5) } }
+        runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_V, -34.0, 151.0, -33.5, 151.5) }
+        assertEquals(1, asked)
+        val ok = ConditionsClient(pause = {}, clock = { now }, satelliteBytes = { tile(113) })
+        val u = ok.satellite(SatelliteKind.MODEL_CURRENT_V, -34.0, 151.0, -33.5, 151.5)
+        assertEquals(SatelliteKind.MODEL_CURRENT_V, u.kind)
+        assertEquals(11, u.days)
+    }
+
+    @Test
     fun `water clarity reads the same through the shared reader`() {
         val picture = CopernicusClarity.picture(-28.1, 153.4, -27.9, 153.6, now, pause = {}) { tile(90, landBefore = 128) }
         val expected = (WaterClarity.SECCHI_FACTOR / (90 * CopernicusClarity.METRES_PER_LEVEL + CopernicusClarity.METRES_AT_ZERO)).toFloat()

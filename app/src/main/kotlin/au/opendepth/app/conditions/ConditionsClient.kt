@@ -321,6 +321,7 @@ class ConditionsClient(
         belowDepthM: Int = ConditionsArea.DEFAULT_BELOW_DEPTH_M
     ): SatelliteGrid {
         if (kind == SatelliteKind.MODEL_SEA_LEVEL) return modelSeaLevel(south, west, north, east)
+        if (kind == SatelliteKind.MODEL_CURRENT_U || kind == SatelliteKind.MODEL_CURRENT_V) return modelCurrent(kind, south, west, north, east)
         val gapFreeReader: ((Double, Double, Double, Double, Long, (Long) -> Unit, (String) -> ByteArray) -> SatelliteGrid)? = when (kind) {
             SatelliteKind.WATER_CLARITY -> CopernicusClarity::picture
             SatelliteKind.CHLOROPHYLL -> CopernicusChlorophyll::picture
@@ -362,6 +363,21 @@ class ConditionsClient(
         if ((downHosts[CopernicusModel.HOST] ?: 0L) > clock()) throw IOException("${SatelliteKind.MODEL_SEA_LEVEL.label}: its server is down just now")
         try {
             return CopernicusModel.forecast(south, west, north, east, clock(), SEA_LEVEL_PAD, pause, satelliteBytes)
+        } catch (e: IOException) {
+            if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
+            throw e
+        }
+    }
+
+    /**
+     * The Copernicus Marine ocean model's daily surface current, [kind]'s part (east or north), a
+     * grid a day from three days back to a week ahead, a degree wider than the area: for where the
+     * currents meet ([Convergence]). Its server down or swamped is left alone for a while, as above.
+     */
+    private fun modelCurrent(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double): SatelliteGrid {
+        if ((downHosts[CopernicusModel.HOST] ?: 0L) > clock()) throw IOException("${kind.label}: its server is down just now")
+        try {
+            return CopernicusModel.currents(kind, south, west, north, east, clock(), CopernicusModel.CURRENT_PAD, pause, satelliteBytes)
         } catch (e: IOException) {
             if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
             throw e
@@ -687,7 +703,7 @@ class ConditionsClient(
                     url(POLARWATCH, "noaacwSMAPsssDaily", "sss", 0.25, altitude = true),
                     url(NOAA, "noaacwSMOSsssDaily", "sss", 0.25, altitude = true)
                 )
-                SatelliteKind.TEMP_BELOW, SatelliteKind.MODEL_SEA_LEVEL -> emptyList()
+                SatelliteKind.TEMP_BELOW, SatelliteKind.MODEL_SEA_LEVEL, SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V -> emptyList()
                 // NASA's Aqua MODIS Kd490, 4 km, blended over [CLARITY_DAYS] days as clouds leave gaps in
                 // each. NOAA's S-NPP, used until 1.5.8, ended in November 2026, and no other satellite's
                 // Kd490 was served worldwide and up to date then. NASA's own 8-day picture when the

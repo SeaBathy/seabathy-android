@@ -78,7 +78,8 @@ object PlotterLines {
      * "kind" and "label") named for a plotter: temperature lines "21.5 °C",
      * the target band's edges "Band edge 21.5 °C", eddy outlines "Warm eddy
      * edge +20 cm", fronts "Temperature front 1.4 °C (major)", "Chlorophyll
-     * front (medium)", eddy forecast paths "Warm eddy path (forecast to 25 Dec)"; eddy middles
+     * front (medium)", eddy forecast paths "Warm eddy path (forecast to 25 Dec)", where the
+     * currents meet "Currents meet (model, 19 Dec)"; eddy middles
      * and the forecast's marked days ("Warm eddy +7 d") as points. [temperatureLabel] is "°C" or "°F".
      */
     fun seaLines(geoJson: String, temperatureLabel: String): Pair<List<SeaLine>, List<SeaPoint>> {
@@ -101,6 +102,10 @@ object PlotterLines {
                         "warm", "warm_light" -> "Warm eddy edge $label"
                         "cold", "cold_light" -> "Cold eddy edge $label"
                         in FRONT_GRADES -> frontName(kind, label, temperatureLabel)
+                        "meet1", "meet2" -> {
+                            val day = properties.get("day")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().trim()
+                            "Currents meet (model" + (if (day.isEmpty()) "" else ", $day") + ")"
+                        }
                         "path_warm", "path_warm_light", "path_cold", "path_cold_light" -> {
                             val until = properties.get("until")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().trim()
                             (if (kind.startsWith("path_warm")) "Warm" else "Cold") + " eddy path" + if (until.isEmpty()) "" else " (forecast to $until)"

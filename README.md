@@ -391,7 +391,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days; optionally the wind to 16 days, every 3 hours
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
 - Colour layers with moving flow lines, a time slider from 48 hours back with 1x/2x/4x play, and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
-- Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines with each eddy's size and a 7-day eddy forecast (Copernicus Marine ocean model), and sun, moon and solunar times
+- Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines with each eddy's size and a 7-day eddy forecast (Copernicus Marine ocean model), lines where the currents meet (worked out from the same model's daily currents), and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
 - Times in this phone's time zone, UTC or any zone you choose
 </details>

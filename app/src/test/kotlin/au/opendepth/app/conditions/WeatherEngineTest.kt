@@ -896,6 +896,55 @@ class WeatherEngineTest {
         assertEquals(1, net.forecasts)
     }
 
+    // Where the currents meet: the ocean model's daily currents -------------------------------
+
+    private fun currentAsks() = net.kindsAsked.count { it == SatelliteKind.MODEL_CURRENT_U || it == SatelliteKind.MODEL_CURRENT_V }
+
+    @Test
+    fun theModelCurrentsAreNotFetchedWhileTheLinesAreOff() {
+        settings = settings.copy(eddyForecast = true)
+        engine.setSpot(atSea)
+        sail(30)
+        assertEquals(0, currentAsks())
+        assertFalse(SatelliteKind.MODEL_CURRENT_U in engine.spotArea!!.satellites)
+    }
+
+    @Test
+    fun theModelCurrentsComeOnceADayBothPartsAndAreKeptAcrossForecastUpdates() {
+        settings = settings.copy(currentsMeet = true)
+        engine.setSpot(atSea)
+        assertEquals(2, currentAsks())
+        assertEquals(SatelliteKind.observed.size + 2, net.satellites)
+        assertEquals(0, modelAsks())
+        // A newer forecast hours later keeps them; no more asks within the day.
+        advance(7 * hour)
+        engine.setSpot(atSea)
+        sail(6)
+        assertEquals(2, currentAsks())
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_CURRENT_U])
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_CURRENT_V])
+        // The next day's round brings new ones.
+        advance(14 * hour)
+        engine.setSpot(atSea)
+        assertEquals(4, currentAsks())
+    }
+
+    @Test
+    fun linesTurnedOnLaterFetchTheCurrentsByThemselvesAndOffSkipsTheNextRound() {
+        engine.setSpot(atSea)
+        val before = net.satellites
+        settings = settings.copy(currentsMeet = true)
+        sail(2)
+        assertEquals(2, currentAsks())
+        assertEquals(before + 2, net.satellites)
+        assertEquals(1, net.forecasts)
+        settings = settings.copy(currentsMeet = false)
+        advance(21 * hour)
+        engine.setSpot(atSea)
+        sail(2)
+        assertEquals(2, currentAsks())
+    }
+
     // The wind outlook ------------------------------------------------------------------------
 
     /** At sea off the Gold Coast. */

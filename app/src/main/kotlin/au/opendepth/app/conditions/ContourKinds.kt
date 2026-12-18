@@ -23,6 +23,8 @@ object ContourKinds {
     val EDDY_PATHS = listOf("path_warm", "path_cold", "path_warm_light", "path_cold_light")
     /** The days marked along them: points labelled "+3 d" and "+7 d". */
     val EDDY_DAYS = listOf("eddy_day")
+    /** Where the currents meet ([Convergence]): dashed, the strongest wider. */
+    val MEET = listOf(Convergence.KIND_STRONG, Convergence.KIND_PLAIN)
 
     /** The kind of a [kind] front of [grade]. */
     fun front(kind: FrontLines.Kind, grade: FrontLines.Grade): String =
