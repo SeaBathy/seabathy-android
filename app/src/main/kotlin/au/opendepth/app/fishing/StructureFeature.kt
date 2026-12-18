@@ -45,8 +45,9 @@ import java.util.Locale
  * small, for pinnacles, ledges and holes ([StructureFinder]), marks them on
  * the chart and lists them best first, cut to a range of depths. A row goes
  * to its mark; SAVE keeps it as a waypoint. Once the list is closed, a tap on
- * a mark on the chart says what it is, with the same Save. Works offline, off
- * the main thread.
+ * a mark on the chart says what it is, with the same Save. Old channels and
+ * gullies ([ChannelFinder]) can be traced too, as violet lines under the
+ * marks (Off by default, set in the list). Works offline, off the main thread.
  */
 class StructureFeature(
     private val activity: AppCompatActivity,
@@ -67,13 +68,20 @@ class StructureFeature(
         /** Saves a waypoint, under a free name close to [name]; returns the name used, or null. */
         fun saveWaypoint(name: String, lat: Double, lng: Double, description: String): String?
         fun toast(message: String)
+        /** A length in the distance unit chosen: "1.4 km". */
+        fun distanceText(metres: Double): String =
+            if (metres < 1000) "${Math.round(metres)} m" else String.format(Locale.US, "%.1f km", metres / 1000)
     }
 
     private val palette = AppTheme.palette
     private val layer = ToolMarksLayer(mapHolder, "structure-marks")
+    /** The channel lines: installed first, so the numbered dots stay on top of them. */
+    private val channelLayer = ToolMarksLayer(mapHolder, "channel-lines")
+    private val prefs by lazy { activity.getSharedPreferences(au.opendepth.app.MainActivity.PREFERENCES_NAME, android.content.Context.MODE_PRIVATE) }
 
     private var marks: List<StructureFinder.Mark> = emptyList()
     private var cellMetres = 0.0
+    private var channelCell = 0.0
     private var whole = false
     private var layerName = ""
     /** What the marks were found in: the layer and the part of the chart, so the same search isn't run twice. */
@@ -83,8 +91,48 @@ class StructureFeature(
     private var job: Job? = null
     private var panel: Dialog? = null
 
-    /** Puts the marks back on a new style: from the activity's style-installed hook. */
-    fun install() = layer.install()
+    /** The channels traced, and the depths they were traced from (averaged, under 1 MB) to trace again at another detail. */
+    private var channels: List<ChannelFinder.Line> = emptyList()
+    private var channelGrid: ChannelFinder.Prepared? = null
+    private var channelJob: Job? = null
+    /** The layer searched and the part of the chart, to trace again or clear when the layer goes. */
+    private var searched: OverlayLayer? = null
+    private var searchedArea: GeoBounds? = null
+    private var channelCaption: TextView? = null
+
+    /** Puts the lines and marks back on a new style: from the activity's style-installed hook. */
+    fun install() {
+        channelLayer.install()
+        layer.install()
+    }
+
+    /** How many channel lines are traced: null for none. */
+    private var channelDetail: ChannelFinder.Detail?
+        get() = when (prefs.getString(PREF_CHANNELS, null)) {
+            "fewer" -> ChannelFinder.Detail.FEWER
+            "more" -> ChannelFinder.Detail.MORE
+            else -> null
+        }
+        set(value) {
+            prefs.edit().putString(PREF_CHANNELS, when (value) {
+                ChannelFinder.Detail.FEWER -> "fewer"
+                ChannelFinder.Detail.MORE -> "more"
+                else -> "off"
+            }).apply()
+        }
+
+    /** A layer was removed: the marks and lines found in it go with it. */
+    fun layerRemoved(layerId: String) {
+        if (searched?.id == layerId) clear()
+    }
+
+    /** Memory is short: the depths kept for tracing again are let go (read again when needed). */
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            if (channelJob?.isActive != true) channelGrid = null
+        }
+    }
 
     /** "Clear structure" over the chart while marks show and the list is closed, so they go without a new search. */
     private var clearChip: TextView? = null
@@ -130,7 +178,7 @@ class StructureFeature(
     /** Shows the Clear button while there are marks and the list isn't open. */
     private fun updateChip() {
         val chip = clearChip ?: return
-        val wanted = marks.isNotEmpty() && panel == null
+        val wanted = (marks.isNotEmpty() || channels.isNotEmpty()) && panel == null
         if (wanted && chip.visibility != View.VISIBLE) {
             chip.visibility = View.VISIBLE
             placeChip()
@@ -145,6 +193,15 @@ class StructureFeature(
         val unit = callbacks.depthUnit()
         val range = StructureFinder.bands(unit).getOrNull(band) ?: return emptyList()
         return marks.filter { range.holds(it) }.map { Triple(it, StructureFinder.name(it, unit), StructureFinder.describe(it, unit)) }
+    }
+
+    /** The channel lines on the chart now, for the plotter export: name, description and (lat, lng) points. */
+    fun shownChannels(): List<Triple<String, String, List<Pair<Double, Double>>>> {
+        if (channelLayer.isEmpty) return emptyList()
+        val unit = callbacks.depthUnit()
+        return channels.withIndex().map { (index, line) ->
+            Triple(ChannelFinder.name(index + 1, line, unit), channelText(line, unit), line.points)
+        }
     }
 
     /** Looks for structure in [overlay]'s depths. */
@@ -179,19 +236,30 @@ class StructureFeature(
             return
         }
         job?.cancel()
+        channelJob?.cancel()
         callbacks.toast("Looking for structure in ${overlay.name}…")
         val tileZoom = callbacks.tileZoom(overlay.id)
+        val detail = channelDetail
+        var traced: Pair<ChannelFinder.Prepared?, ChannelFinder.Result?> = null to null
         job = scope.launch {
             val result = try {
                 withContext(Dispatchers.Default) {
                     val grid = withContext(Dispatchers.IO) { ScreenDepths.grid(source, area, view.zoom, tileZoom) { !isActive } }
                         ?: return@withContext null
                     val (cx, cy) = ScreenDepths.cellMetres(grid)
-                    StructureFinder.find(
+                    val found = StructureFinder.find(
                         grid.values, grid.cols, grid.rows, cx, cy, grid.placement,
                         within = { lat, lng -> area.contains(lat, lng) },
                         cancelled = { !isActive }
                     )
+                    // The channels from the same depths, averaged down and kept to trace again at another detail.
+                    val prepared = ChannelFinder.prepare(grid.values, grid.cols, grid.rows, cx, cy, grid.placement)
+                    traced = prepared to if (prepared != null && detail != null) {
+                        ChannelFinder.find(prepared, detail, within = { lat, lng -> area.contains(lat, lng) }, cancelled = { !isActive })
+                    } else {
+                        null
+                    }
+                    found
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -203,14 +271,21 @@ class StructureFeature(
                 callbacks.toast("Couldn't read the depths of ${overlay.name} just now: try again")
                 return@launch
             }
-            DiagnosticLog.log(TAG, "structure: ${result.marks.size} marks on a ${result.cellMetres.toInt()} m grid of ${result.cellsWorked} cells")
+            DiagnosticLog.log(TAG, "structure: ${result.marks.size} marks on a ${result.cellMetres.toInt()} m grid of ${result.cellsWorked} cells" +
+                (traced.second?.let { ", ${it.lines.size} channel lines on a ${it.cellMetres.toInt()} m grid" } ?: ""))
             marks = result.marks
             cellMetres = result.cellMetres
             whole = small
             layerName = overlay.name
             searchKey = key
+            searched = overlay
+            searchedArea = area
+            channelGrid = traced.first
+            channels = traced.second?.lines ?: emptyList()
+            channelCell = traced.second?.cellMetres ?: 0.0
             band = 0
             saved.clear()
+            drawChannels()
             drawMarks()
             showList()
         }
@@ -221,21 +296,49 @@ class StructureFeature(
      * several), shows what the mark is and returns true; false leaves the tap to the rest of the map.
      */
     fun showMarkAt(lat: Double, lng: Double): Boolean {
-        if (marks.isEmpty() || layer.isEmpty) return false
+        if ((marks.isEmpty() || layer.isEmpty) && (channels.isEmpty() || channelLayer.isEmpty)) return false
         val map = mapHolder.map ?: return false
         val at = runCatching { map.projection.toScreenLocation(LatLng(lat, lng)) }.getOrNull() ?: return false
         val r = activity.dp(HIT_RADIUS_DP).toFloat()
-        val index = layer.indicesIn(RectF(at.x - r, at.y - r, at.x + r, at.y + r))
+        val box = RectF(at.x - r, at.y - r, at.x + r, at.y + r)
+        val index = if (marks.isEmpty() || layer.isEmpty) null else layer.indicesIn(box)
             .filter { it in marks.indices }
             .minByOrNull { i ->
                 runCatching {
                     val p = map.projection.toScreenLocation(LatLng(marks[i].lat, marks[i].lng))
                     (p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y)
                 }.getOrDefault(Float.MAX_VALUE)
-            } ?: return false
-        showMark(index)
+            }
+        if (index != null) {
+            showMark(index)
+            return true
+        }
+        // Then the channel lines under the marks.
+        if (channels.isEmpty() || channelLayer.isEmpty) return false
+        val line = channelLayer.lineIndicesIn(box).filter { it in channels.indices }.minOrNull() ?: return false
+        showChannel(line)
         return true
     }
+
+    /** One channel line's card: its depths, length and whether it ends in a hole. */
+    private fun showChannel(index: Int) {
+        val line = channels.getOrNull(index) ?: return
+        val unit = callbacks.depthUnit()
+        InfoCard(activity).apply {
+            badge = "Structure"
+            badgeColour = Color.parseColor(CHANNEL_COLOUR)
+            title = "Old channel or gully"
+            paragraphs += channelText(line, unit)
+            ChannelFinder.holeText(line, unit)?.let { paragraphs += it }
+            fine = "An automatic guess from the chart depths, not a survey: check it on your sounder."
+            actions += InfoCard.Action("Close")
+            actions += InfoCard.Action("All marks") { showList() }
+        }.show()
+    }
+
+    /** "12 m deepening to 25 m, 1.4 km". */
+    private fun channelText(line: ChannelFinder.Line, unit: DepthUnit) =
+        "${ChannelFinder.depths(line, unit)}, ${callbacks.distanceText(line.lengthM)}"
 
     /** One mark's card: what it is and where, with Save as a waypoint and the whole list. */
     private fun showMark(index: Int) {
@@ -275,11 +378,17 @@ class StructureFeature(
         return name
     }
 
-    /** Takes the marks off the chart. */
+    /** Takes the marks and channel lines off the chart. */
     fun clear() {
         job?.cancel()
+        channelJob?.cancel()
         layer.clear()
+        channelLayer.clear()
         marks = emptyList()
+        channels = emptyList()
+        channelGrid = null
+        searched = null
+        searchedArea = null
         searchKey = null
         saved.clear()
         updateChip()
@@ -311,6 +420,21 @@ class StructureFeature(
             }
         }
         panels.addRow(body, bandRow)
+        val details = listOf<ChannelFinder.Detail?>(null, ChannelFinder.Detail.FEWER, ChannelFinder.Detail.MORE)
+        val detailNames = listOf("Off", "Fewer", "More")
+        lateinit var channelRow: TextView
+        channelRow = panels.row(CHANNELS_TITLE, detailNames[details.indexOf(channelDetail).coerceAtLeast(0)]) {
+            panels.showChoicePanel(CHANNELS_TITLE, detailNames, details.indexOf(channelDetail).coerceAtLeast(0)) { i ->
+                channelDetail = details[i]
+                channelRow.text = "$CHANNELS_TITLE\n${detailNames[i]}"
+                traceChannels()
+            }
+        }
+        panels.addRow(body, channelRow)
+        val caption = panels.caption("", topPaddingDp = 0)
+        channelCaption = caption
+        showChannelCaption()
+        body.addView(caption)
         body.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         fillList(list, unit)
         // A plain button, like the drift planner's "Clear the drift": the app shows "Clear" in red.
@@ -328,7 +452,10 @@ class StructureFeature(
         lateinit var shown: Dialog
         // A dialog says it was dismissed a moment later: by then a new list may have replaced it.
         shown = panels.showPanel("Structure", body, overMap = true, onDismiss = {
-            if (panel === shown) panel = null
+            if (panel === shown) {
+                panel = null
+                channelCaption = null
+            }
             updateChip()
         })
         panel = shown
@@ -419,6 +546,80 @@ class StructureFeature(
         updateChip()
     }
 
+    /** Puts the channel lines on the chart, wider for the main channels. */
+    private fun drawChannels() {
+        val features = channels.withIndex().map { (index, line) ->
+            val width = when {
+                line.order >= 3 -> 3.2
+                line.order == 2 -> 2.4
+                else -> 1.6
+            }
+            ToolMarksLayer.line(line.points, CHANNEL_COLOUR, width = width, index = index)
+        }
+        if (features.isEmpty()) channelLayer.clear() else channelLayer.show(GeoJson.featureCollection(features))
+        updateChip()
+    }
+
+    /** The caption under the channels row: what the lines are, or nothing while they're off. */
+    private fun showChannelCaption() {
+        val caption = channelCaption ?: return
+        val detail = channelDetail
+        caption.visibility = if (detail == null) View.GONE else View.VISIBLE
+        if (detail == null) return
+        caption.text = when {
+            channelJob?.isActive == true -> "Tracing old channels and gullies…"
+            channelGrid == null && channels.isEmpty() -> "Find structure again to trace old channels and gullies."
+            else -> {
+                val grid = if (channelCell >= 1000) String.format(Locale.US, "%.1f km", channelCell / 1000) else "${Math.round(channelCell)} m"
+                "Lines: where the seabed's shape suggests old river channels and gullies. An automatic guess from the chart depths. " +
+                    (if (channels.isEmpty()) "None found here" else "${channels.size} found") + " on a $grid grid."
+            }
+        }
+    }
+
+    /** Traces the channels again at the detail now chosen, from the depths kept (or the layer read again). */
+    private fun traceChannels() {
+        channelJob?.cancel()
+        val detail = channelDetail
+        if (detail == null) {
+            channels = emptyList()
+            drawChannels()
+            showChannelCaption()
+            return
+        }
+        val area = searchedArea ?: return
+        val grid = channelGrid
+        if (grid == null) {
+            // Let go of under a memory squeeze: the search again, which keeps them anew.
+            val overlay = searched ?: return
+            searchKey = null
+            find(overlay)
+            return
+        }
+        channelJob = scope.launch {
+            val result = try {
+                withContext(Dispatchers.Default) {
+                    ChannelFinder.find(grid, detail, within = { lat, lng -> area.contains(lat, lng) }, cancelled = { !isActive })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DiagnosticLog.logError(TAG, "channel tracing FAILED", error)
+                null
+            }
+            channelJob = null
+            if (result != null) {
+                channels = result.lines
+                channelCell = result.cellMetres
+                drawChannels()
+            } else {
+                callbacks.toast("Couldn't trace the channels just now: try again")
+            }
+            showChannelCaption()
+        }
+        showChannelCaption()
+    }
+
     private fun colourOf(kind: StructureFinder.Kind) = when (kind) {
         StructureFinder.Kind.PINNACLE -> "#FBBF24"
         StructureFinder.Kind.LEDGE -> "#F472B6"
@@ -436,5 +637,10 @@ class StructureFeature(
 
         /** About how wide the Clear button is, before it has been laid out. */
         const val CHIP_WIDTH_DP = 140
+
+        /** Off, fewer or more channel lines (off by default). */
+        const val PREF_CHANNELS = "structure_channels"
+        const val CHANNELS_TITLE = "Old channels and gullies"
+        const val CHANNEL_COLOUR = "#A78BFA"
     }
 }

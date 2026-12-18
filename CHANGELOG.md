@@ -139,6 +139,12 @@
   saved map tiles above zoom 12, no sea conditions"). Nothing leaves the phone while it is on (the
   download and alert checks wait too); it ends when turned off, or by itself after 12 hours, and is
   never part of a backup.
+- **Old channels and gullies**: the structure finder can trace them from your depth layer (Off by
+  default), with their depths and length, and send them to the chartplotter. In the Structure list,
+  Old channels and gullies: Off, Fewer or More draws them as violet lines under the numbered marks,
+  wider where channels join; tap one for its depths ("12 m deepening to 25 m, 1.4 km") and whether
+  it ends in a hole. An automatic guess from the chart depths, worked out on the phone; Clear
+  structure, or removing the layer, takes them away.
 
 ## 1.6.3 — 2026-12-17
 

@@ -58,7 +58,8 @@ class FishingTools(
         override fun stopFollowing() = callbacks.stopFollowing()
         override fun saveWaypoint(name: String, lat: Double, lng: Double, description: String) = save(name, lat, lng, description)
         override fun toast(message: String) = callbacks.toast(message)
-    })
+        override fun distanceText(metres: Double) = au.opendepth.app.nav.NavFormat(callbacks.units()).distance(metres / METRES_PER_NM)
+    }).also { feature -> overlays.addRemovedListener { feature.layerRemoved(it) } }
 
     val drift = DriftFeature(activity, panels, mapHolder, scope, object : DriftFeature.Callbacks {
         override fun units() = callbacks.units()
@@ -77,6 +78,7 @@ class FishingTools(
         // What is on the chart: a group hidden there stays out of the plotter file too.
         override fun waypoints(): List<Waypoint> = callbacks.shownWaypoints(waypoints.all).toList()
         override fun structureMarks() = structure.shownMarks()
+        override fun structureChannels() = structure.shownChannels()
         override fun depthLayer(view: au.opendepth.app.model.GeoBounds) = overlays.stackTopFirst.firstNotNullOfOrNull { layer ->
             if (!layer.visible) return@firstNotNullOfOrNull null
             val source = overlays.depthSourceFor(layer.id) ?: return@firstNotNullOfOrNull null
@@ -106,6 +108,9 @@ class FishingTools(
 
     fun release() = drift.release()
 
+    /** Memory is short: from the activity's onTrimMemory. */
+    fun trimMemory(level: Int) = structure.trimMemory(level)
+
     /** Saves a fishing waypoint under [name], or the first free "name 2", "name 3"... Returns the name used. */
     private fun save(name: String, lat: Double, lng: Double, description: String): String? {
         var candidate = name
@@ -120,5 +125,6 @@ class FishingTools(
 
     private companion object {
         const val TAG = "FishingTools"
+        const val METRES_PER_NM = 1852.0
     }
 }

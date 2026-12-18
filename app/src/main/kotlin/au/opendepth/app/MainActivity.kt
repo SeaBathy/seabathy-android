@@ -2760,6 +2760,7 @@ class MainActivity : AppCompatActivity() {
         super.onTrimMemory(level)
         au.opendepth.app.geotiff.DepthGridRenderer.releasePool()
         overlays.trimMemory(level)
+        if (::fishingTools.isInitialized) fishingTools.trimMemory(level)
         ResourceTracker.snapshot(this, "onTrimMemory level=$level", overlays.serverLayerCount)
     }
 

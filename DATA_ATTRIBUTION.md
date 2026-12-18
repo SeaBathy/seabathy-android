@@ -207,6 +207,13 @@ The structure finder, drift planner, chartplotter export and catch log download 
   Benthic Terrain Modeler (bathymetric position index at two scales, and slope; Walbridge, S., Slocum, N.,
   Pobuda, M. and Wright, D. J. (2018), Unified Geomorphological Analysis Workflows with Benthic Terrain
   Modeler, Geosciences 8(3), 94). Its marks are an automatic guess from those depths, and say so.
+- Its old channel and gully lines are traced on the phone from the same depths: dips filled by
+  priority-flood (Barnes, R., Lehman, C. and Mulla, D. (2014), Priority-flood: An optimal
+  depression-filling and watershed-labeling algorithm for digital elevation models, Computers &
+  Geosciences 62, 117-127) and water run to the steepest lower cell (D8; O'Callaghan, J. F. and
+  Mark, D. M. (1984), The extraction of drainage networks from digital elevation data, Computer
+  Vision, Graphics, and Image Processing 28(3), 323-344). The lines carry the credit of the depth
+  layer they were traced from, and are an automatic guess.
 - The drift planner uses the phone's GPS, and for its forecast estimate the sea conditions already saved
   (credited above).
 - The chartplotter export writes what is on screen (waypoints, structure marks, contours traced from the

@@ -19,7 +19,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
  * A fishing tool's marks on the chart (the structure finder's, the drift
  * planner's): lines, dots and short labels from one GeoJSON source, just
  * under the waypoints. Features carry "colour" and "label"; lines may carry
- * "dashed". What was last shown is put back after a style rebuild
+ * "dashed" and "width" (2.2 when not given). What was last shown is put back after a style rebuild
  * ([install], from the activity's style-installed hook). Style errors are
  * caught here so they can't break the rest of the map.
  */
@@ -44,15 +44,16 @@ class ToolMarksLayer(private val mapHolder: MapHolder, private val id: String) {
             val isLine = Expression.eq(Expression.geometryType(), Expression.literal("LineString"))
             val isPoint = Expression.eq(Expression.geometryType(), Expression.literal("Point"))
             val dashed = Expression.toBool(Expression.coalesce(Expression.get("dashed"), Expression.literal(false)))
+            val width = Expression.toNumber(Expression.coalesce(Expression.get("width"), Expression.literal(LINE_WIDTH)))
             add(style, LineLayer(lineId, sourceId).withProperties(
                 PropertyFactory.lineColor(Expression.toColor(Expression.get("colour"))),
-                PropertyFactory.lineWidth(2.2f),
+                PropertyFactory.lineWidth(width),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             ).withFilter(Expression.all(isLine, Expression.not(dashed))))
             add(style, LineLayer(dashId, sourceId).withProperties(
                 PropertyFactory.lineColor(Expression.toColor(Expression.get("colour"))),
-                PropertyFactory.lineWidth(2.2f),
+                PropertyFactory.lineWidth(width),
                 PropertyFactory.lineDasharray(arrayOf(2f, 1.5f))
             ).withFilter(Expression.all(isLine, dashed)))
             add(style, CircleLayer(dotId, sourceId).withProperties(
@@ -95,6 +96,17 @@ class ToolMarksLayer(private val mapHolder: MapHolder, private val id: String) {
         }.onFailure { Log.w(TAG, "tool marks hit test FAILED ($id)", it) }.getOrDefault(emptyList())
     }
 
+    /** The "i" numbers of the lines drawn inside [box], a part of the screen. */
+    fun lineIndicesIn(box: RectF): List<Int> {
+        if (isEmpty) return emptyList()
+        val map = mapHolder.map ?: return emptyList()
+        return runCatching {
+            map.queryRenderedFeatures(box, lineId, dashId).mapNotNull { feature ->
+                if (feature.hasProperty("i")) feature.getNumberProperty("i")?.toInt() else null
+            }.distinct()
+        }.onFailure { Log.w(TAG, "tool lines hit test FAILED ($id)", it) }.getOrDefault(emptyList())
+    }
+
     /** Under the waypoints, which stay on top; above everything else. */
     private fun add(style: Style, layer: Layer) {
         if (style.getLayer(layer.id) != null) return
@@ -104,6 +116,9 @@ class ToolMarksLayer(private val mapHolder: MapHolder, private val id: String) {
     companion object {
         private const val TAG = "SeaBathyToolMarks"
 
+        /** A line's width when its feature gives none. */
+        private const val LINE_WIDTH = 2.2f
+
         /** A point feature for [show]; [index] (the mark's place in its list) is what [indicesIn] finds. */
         fun point(lat: Double, lng: Double, colour: String, label: String, index: Int? = null): String {
             val number = if (index != null) ""","i":$index""" else ""
@@ -111,10 +126,16 @@ class ToolMarksLayer(private val mapHolder: MapHolder, private val id: String) {
                 """"properties":{"colour":"$colour","label":"${au.opendepth.app.map.GeoJson.jsonEscape(label)}"$number}}"""
         }
 
-        /** A line feature through (lat, lng) points, for [show]. */
-        fun line(points: List<Pair<Double, Double>>, colour: String, dashed: Boolean = false): String =
-            """{"type":"Feature","geometry":{"type":"LineString","coordinates":[""" +
+        /**
+         * A line feature through (lat, lng) points, for [show]: [width] in dp when not the usual,
+         * and [index] (the line's place in its list) for [lineIndicesIn].
+         */
+        fun line(points: List<Pair<Double, Double>>, colour: String, dashed: Boolean = false, width: Double? = null, index: Int? = null): String {
+            val extra = (if (width != null) String.format(java.util.Locale.US, ",\"width\":%.1f", width) else "") +
+                (if (index != null) ",\"i\":$index" else "")
+            return """{"type":"Feature","geometry":{"type":"LineString","coordinates":[""" +
                 points.joinToString(",") { (lat, lng) -> "[$lng,$lat]" } +
-                """]},"properties":{"colour":"$colour","dashed":$dashed}}"""
+                """]},"properties":{"colour":"$colour","dashed":$dashed$extra}}"""
+        }
     }
 }

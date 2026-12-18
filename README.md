@@ -346,6 +346,8 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Relief lit from any of eight directions, or Auto from the deep water on screen; colours that fit
   the depths on screen as you move, or a one-off fit to what is on screen
 - Colour by slope instead of depth, so ledges and drop-offs stand out
+- Find structure on a depth layer: pinnacles, ledges and holes marked and listed, and old river
+  channels and gullies traced as lines (Off, Fewer or More), all sent to a chartplotter with the export
 - Contour lines with depth labels, spaced to suit the depths on screen or as you choose, down to
   every 0.5 m (0.5 fathom, 1 foot) for fine surveys
 - Make a chart from a depth layer to your own settings (Contours → Make a chart…): coloured water

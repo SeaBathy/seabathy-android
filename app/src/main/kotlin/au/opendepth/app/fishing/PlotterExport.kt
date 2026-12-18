@@ -35,7 +35,8 @@ import java.util.Locale
 /**
  * "Export for a chartplotter" (Settings, Waypoints and backup): what is on
  * the chart as a GPX file to copy to a plotter's SD card. Waypoints and the
- * structure finder's marks go in as waypoints; depth contours at depths of
+ * structure finder's marks go in as waypoints, its old channel lines as
+ * tracks; depth contours at depths of
  * the user's choosing (from the depth layer on top), the sea conditions'
  * temperature lines, fronts, band edges and temperature breaks when they're shown,
  * and no-take zone edges when the zones are on, go in as named tracks. Only
@@ -54,6 +55,8 @@ class PlotterExport(
         fun waypoints(): List<Waypoint>
         /** The structure finder's marks on the chart: each with its name and description. */
         fun structureMarks(): List<Triple<StructureFinder.Mark, String, String>>
+        /** The structure finder's old channel lines on the chart: name, description and (lat, lng) points. */
+        fun structureChannels(): List<Triple<String, String, List<Pair<Double, Double>>>> = emptyList()
         /** The topmost depth layer shown with depths within [view]: its name, depths and the finest zoom its tiles are drawn at. */
         fun depthLayer(view: GeoBounds): Triple<String, DepthSource, Int>?
         /** Sea conditions on show (read only), or null when they're hidden. */
@@ -74,6 +77,7 @@ class PlotterExport(
 
     private var withWaypoints = true
     private var withMarks = true
+    private var withChannels = true
     private var withContours = true
     private var withSea = true
     private var withBreaks = true
@@ -111,6 +115,10 @@ class PlotterExport(
         val marks = callbacks.structureMarks().filter { box.contains(it.first.lat, it.first.lng) }
         if (marks.isNotEmpty()) {
             panels.addRow(body, switchRow("Structure marks", count(marks.size, "mark") + " from Find structure", withMarks, true) { withMarks = it })
+        }
+        val channels = callbacks.structureChannels().filter { (_, _, points) -> points.any { (lat, lng) -> box.contains(lat, lng) } }
+        if (channels.isNotEmpty()) {
+            panels.addRow(body, switchRow("Old channels and gullies", count(channels.size, "line") + " from Find structure", withChannels, true) { withChannels = it })
         }
 
         val depthLayer = callbacks.depthLayer(box)
@@ -162,7 +170,7 @@ class PlotterExport(
         lateinit var dialog: android.app.Dialog
         dialog = panels.showPanel("Export for a chartplotter", body, actionLabel = "Export", onAction = {
             dialog.dismiss()
-            export(view, waypoints, marks, depthLayer, sea)
+            export(view, waypoints, marks, channels, depthLayer, sea)
         }, onDismiss = {
             suggestJob?.cancel()
             // Closed without exporting: the screen's depths (a few MB for a survey) aren't kept.
@@ -175,6 +183,7 @@ class PlotterExport(
         view: ScreenDepths.View,
         waypoints: List<Waypoint>,
         marks: List<Triple<StructureFinder.Mark, String, String>>,
+        channels: List<Triple<String, String, List<Pair<Double, Double>>>>,
         depthLayer: Triple<String, DepthSource, Int>?,
         sea: SeaShown?
     ) {
@@ -194,6 +203,16 @@ class PlotterExport(
                     val lines = ArrayList<PlotterGpx.Line>()
                     if (withWaypoints) waypoints.forEach { points += PlotterGpx.Point(it.name, it.lat, it.lng, it.desc) }
                     if (withMarks) marks.forEach { (mark, name, description) -> points += PlotterGpx.Point(name, mark.lat, mark.lng, "$description. Automatic guess from chart depths.") }
+                    if (withChannels) channels.forEach { (name, description, line) ->
+                        val lngLat = DoubleArray(line.size * 2)
+                        line.forEachIndexed { k, (lat, lng) ->
+                            lngLat[2 * k] = lng
+                            lngLat[2 * k + 1] = lat
+                        }
+                        PlotterGpx.clip(lngLat, box.west, box.south, box.east, box.north).forEach {
+                            lines += PlotterGpx.Line(name, it, "$description. Automatic guess from chart depths.", GROUP_CHANNELS)
+                        }
+                    }
                     if (depthLayer != null && depths.isNotEmpty()) {
                         val (layerName, source, tileZoom) = depthLayer
                         val part = ScreenDepths.partOf(box, source.bounds)
@@ -247,7 +266,7 @@ class PlotterExport(
                     PlotterGpx.build(
                         points, lines,
                         PlotterGpx.Limits(toleranceM = (widthM / TOLERANCE_PER_WIDTH).coerceAtLeast(1.0)),
-                        description = "From SeaBathy. Not for navigation: structure marks are an automatic guess from chart depths; zones are a guide only."
+                        description = "From SeaBathy. Not for navigation: structure marks and channel lines are an automatic guess from chart depths; zones are a guide only."
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -361,5 +380,6 @@ class PlotterExport(
         const val GROUP_SEA = "sea"
         const val GROUP_BREAKS = "breaks"
         const val GROUP_ZONES = "zones"
+        const val GROUP_CHANNELS = "channels"
     }
 }

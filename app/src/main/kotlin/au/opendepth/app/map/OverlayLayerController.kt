@@ -142,6 +142,13 @@ class OverlayLayerController(
     private var restoreSaved: List<OverlayLayer>? = null
     private var restoreAddedEarly: List<OverlayLayer> = emptyList()
 
+    /** Told a layer's id once it has been removed (tools that worked on it let go of what they found). Main thread. */
+    private val removedListeners = mutableListOf<(String) -> Unit>()
+
+    fun addRemovedListener(listener: (String) -> Unit) {
+        removedListeners += listener
+    }
+
     /** The newest [attachOrRestore] caller's callback, run when the restore finishes. */
     private var pendingRestoreCompletion: (() -> Unit)? = null
 
@@ -1132,6 +1139,7 @@ class OverlayLayerController(
 
         persist()
         onStackChanged()
+        removedListeners.forEach { it(id) }
         // Queued behind this layer's close and file deletion, so the counts reflect them.
         val serverLayers = serverLayerCount
         RELEASE_EXECUTOR.execute { ResourceTracker.snapshot(context, "layer remove ${layer.kind}", serverLayers) }
