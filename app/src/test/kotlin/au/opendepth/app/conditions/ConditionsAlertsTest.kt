@@ -223,6 +223,30 @@ class ConditionsAlertsTest {
         assertFalse(ConditionsAlerts.news(prefs, listOf(bay to listOf(sat)), start, zone).single().hasNews)
     }
 
+    @Test
+    fun theSameStretchIsNotNewsAfterTheZoneForTimesChanges() {
+        val prefs = MemoryPrefs()
+        val reef = AlertPlace("a", "Reef", lat, lng, 10.0)
+        // Saturday 21 Nov in Sydney, 06:00 to 10:00: Friday 20 Nov 19:00 to 23:00 in UTC.
+        val satFrom = start + 5 * 24 * hour + 6 * hour
+        val sat = GoodWindow(start + 5 * 24 * hour, satFrom, satFrom + 4 * hour, 9.0, 0.6)
+        val sun = GoodWindow(start + 6 * 24 * hour, start + 6 * 24 * hour + 7 * hour, start + 6 * 24 * hour + 12 * hour, 9.0, 0.6)
+        ConditionsAlerts.remember(prefs, listOf(reef to listOf(sat, sun)), zone)
+        // Times now shown in UTC: the same Saturday stretch is found on Friday's UTC day.
+        val utc = TimeZone.getTimeZone("UTC")
+        val friUtc = Instant.parse("2026-11-20T00:00:00Z").toEpochMilli()
+        val sameInUtc = GoodWindow(friUtc, sat.from, sat.to, 9.0, 0.6)
+        val sunInUtc = GoodWindow(Instant.parse("2026-11-21T00:00:00Z").toEpochMilli(), sun.from, sun.to, 9.0, 0.6)
+        assertFalse(ConditionsAlerts.news(prefs, listOf(reef to listOf(sameInUtc, sunInUtc)), start, utc).single().hasNews)
+        // A day that really went bad is still said.
+        val news = ConditionsAlerts.news(prefs, listOf(reef to listOf(sameInUtc)), start, utc).single()
+        assertTrue(news.newDays.isEmpty())
+        assertEquals(listOf(sun.from), news.goneDays)
+        // And remembered in UTC, nothing is news back on Sydney time.
+        ConditionsAlerts.remember(prefs, listOf(reef to listOf(sameInUtc, sunInUtc)), utc)
+        assertFalse(ConditionsAlerts.news(prefs, listOf(reef to listOf(sat, sun)), start, zone).single().hasNews)
+    }
+
     /** In-memory [SharedPreferences]. */
     private class MemoryPrefs : SharedPreferences {
         val map = LinkedHashMap<String, Any?>()

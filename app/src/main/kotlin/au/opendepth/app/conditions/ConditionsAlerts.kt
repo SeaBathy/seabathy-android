@@ -394,13 +394,24 @@ object ConditionsAlerts {
 
     private fun dayKey(millis: Long, zone: TimeZone) = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone }.format(Date(millis))
 
-    /** What the user was last told: place id → day → [from, to]. */
-    private fun seen(prefs: SharedPreferences): Map<String, Map<String, List<Long>>> =
-        prefs.getString(KEY_SEEN, null)?.let { runCatching { gson.fromJson<Map<String, Map<String, List<Long>>>>(it, seenType) }.getOrNull() }.orEmpty()
+    /**
+     * What the user was last told: place id → day → [from, to], each stretch under the day it
+     * starts on in [zone]. Ones told while days were in another zone (the zone for times shown
+     * was changed, or the phone's moved) are the same stretches: not new, or gone, just because
+     * their dates read differently now.
+     */
+    private fun seen(prefs: SharedPreferences, zone: TimeZone): Map<String, Map<String, List<Long>>> =
+        prefs.getString(KEY_SEEN, null)?.let { json ->
+            runCatching {
+                gson.fromJson<Map<String, Map<String, List<Long>>>>(json, seenType).mapValues { (_, days) ->
+                    days.entries.associate { (day, window) -> (window.firstOrNull()?.let { dayKey(it, zone) } ?: day) to window }
+                }
+            }.getOrNull()
+        }.orEmpty()
 
     /** What's new at each place since the user was last told. */
     fun news(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, now: Long, zone: TimeZone = DisplayTime.timeZone): List<PlaceNews> {
-        val told = seen(prefs)
+        val told = seen(prefs, zone)
         val today = dayKey(now, zone)
         return results.map { (place, good) -> compare(place, good, told[place.id].orEmpty(), today, now, zone) }
     }
@@ -425,7 +436,7 @@ object ConditionsAlerts {
      * good days aren't reported again as new next time.
      */
     fun remember(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, zone: TimeZone = DisplayTime.timeZone) {
-        val map = seen(prefs) + results.associate { (place, good) -> place.id to good.associate { dayKey(it.day, zone) to listOf(it.from, it.to) } }
+        val map = seen(prefs, zone) + results.associate { (place, good) -> place.id to good.associate { dayKey(it.day, zone) to listOf(it.from, it.to) } }
         prefs.edit().putString(KEY_SEEN, gson.toJson(map)).apply()
     }
 
