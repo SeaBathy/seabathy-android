@@ -63,4 +63,46 @@ class DepthRampSettingsTest {
             0.0
         )
     }
+
+    @Test
+    fun `the usual light is the north-west, however it is written`() {
+        assertEquals(315, DepthRampSettings().lightDegrees)
+        assertEquals(315, DepthRampSettings(lightFrom = 315).lightDegrees)
+        assertEquals(360, DepthRampSettings(lightFrom = 360).lightDegrees)
+        assertEquals(90, DepthRampSettings(lightFrom = 90).lightDegrees)
+        // Out of range (a damaged save): the usual.
+        assertEquals(315, DepthRampSettings(lightFrom = 400).lightDegrees)
+        assertEquals(315, DepthRampSettings(lightFrom = -45).lightDegrees)
+    }
+
+    @Test
+    fun `colours that only differ in following the screen are drawn alike`() {
+        val ramp = DepthRampSettings(shallowMetres = -2.0, deepMetres = -40.0)
+        assertTrue(ramp.drawsLike(ramp.copy(fitToScreen = true)))
+        assertTrue(ramp.drawsLike(ramp.copy(lightAuto = true)))
+        assertTrue(ramp.drawsLike(ramp.copy(lightFrom = 315)))
+        assertTrue(ramp.drawsLike(ramp.copy(shallowMetres = -40.0, deepMetres = -2.0)))
+        assertFalse(ramp.drawsLike(ramp.copy(lightFrom = 90)))
+        assertFalse(ramp.drawsLike(ramp.copy(deepMetres = -41.0)))
+        assertFalse(ramp.drawsLike(ramp.copy(paletteId = "ocean")))
+        // But they are told apart where it matters (saved, and in the tile address).
+        assertFalse(ramp == ramp.copy(fitToScreen = true))
+        assertTrue(ramp.copy(fitToScreen = true).followsScreen)
+        assertTrue(ramp.copy(lightAuto = true).followsScreen)
+        assertFalse(ramp.followsScreen)
+    }
+
+    @Test
+    fun `light directions have plain names`() {
+        assertEquals("North-west", DepthRampSettings.lightName(0))
+        assertEquals("North-west", DepthRampSettings.lightName(315))
+        assertEquals("North", DepthRampSettings.lightName(360))
+        assertEquals("South-east", DepthRampSettings.lightName(135))
+        assertEquals(8, DepthRampSettings.LIGHT_CHOICES.size)
+        assertTrue(DepthRampSettings.lightFromBelow(180))
+        assertTrue(DepthRampSettings.lightFromBelow(135))
+        assertTrue(DepthRampSettings.lightFromBelow(225))
+        assertFalse(DepthRampSettings.lightFromBelow(270))
+        assertFalse(DepthRampSettings.lightFromBelow(315))
+    }
 }

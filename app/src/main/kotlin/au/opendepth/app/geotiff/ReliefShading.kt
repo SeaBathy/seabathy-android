@@ -1,7 +1,9 @@
 package au.opendepth.app.geotiff
 
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -15,9 +17,14 @@ import kotlin.math.sqrt
 object ReliefShading {
 
     // Sun from the north-west, 45 degrees up — the cartographic convention.
+    // Kept as written for that light, so it shades exactly as it always has.
     private const val LIGHT_X = -0.5
     private const val LIGHT_Y = 0.5
     private const val LIGHT_Z = 0.70710678
+
+    /** The light's usual direction and height, in degrees. */
+    const val USUAL_FROM_DEGREES = 315.0
+    const val USUAL_ALTITUDE_DEGREES = 45.0
 
     private const val AMBIENT = 0.45
     private const val DIRECT = 0.75
@@ -30,9 +37,27 @@ object ReliefShading {
      * A brightness multiplier per cell (around 1.0; darker on slopes facing
      * away from the light), or null when [strength] is zero. [cellX]/[cellY]
      * are the cell sizes in metres; [values] are metres, NaN for no data.
+     * The light comes from the compass bearing [lightFromDegrees] (clockwise
+     * from north), [altitudeDegrees] above the horizon.
      */
-    fun shade(values: FloatArray, cols: Int, rows: Int, cellX: Double, cellY: Double, strength: Double): FloatArray? {
+    fun shade(
+        values: FloatArray,
+        cols: Int,
+        rows: Int,
+        cellX: Double,
+        cellY: Double,
+        strength: Double,
+        lightFromDegrees: Double = USUAL_FROM_DEGREES,
+        altitudeDegrees: Double = USUAL_ALTITUDE_DEGREES
+    ): FloatArray? {
         if (strength <= 0.0 || cols < 2 || rows < 2 || cellX <= 0.0 || cellY <= 0.0) return null
+        val usual = lightFromDegrees == USUAL_FROM_DEGREES && altitudeDegrees == USUAL_ALTITUDE_DEGREES
+        val azimuth = Math.toRadians(lightFromDegrees)
+        val altitude = Math.toRadians(altitudeDegrees)
+        // East, north and up: towards the light.
+        val lightX = if (usual) LIGHT_X else sin(azimuth) * cos(altitude)
+        val lightY = if (usual) LIGHT_Y else cos(azimuth) * cos(altitude)
+        val lightZ = if (usual) LIGHT_Z else sin(altitude)
         val z = strength * EXAGGERATION_PER_STRENGTH
         val out = FloatArray(cols * rows) { 1f }
         for (r in 0 until rows) {
@@ -49,7 +74,7 @@ object ReliefShading {
                 val south = values[down + c].orElse(v)
                 val dzdx = (right - left) / (2 * cellX) * z
                 val dzdy = (north - south) / (2 * cellY) * z
-                val lambert = (-dzdx * LIGHT_X - dzdy * LIGHT_Y + LIGHT_Z) / sqrt(dzdx * dzdx + dzdy * dzdy + 1.0)
+                val lambert = (-dzdx * lightX - dzdy * lightY + lightZ) / sqrt(dzdx * dzdx + dzdy * dzdy + 1.0)
                 out[here + c] = min(MAX_BRIGHTNESS, AMBIENT + DIRECT * max(0.0, lambert)).toFloat()
             }
         }

@@ -124,6 +124,34 @@ class SavedLayerDefaultsTest {
     }
 
     @Test
+    fun `a layer saved before the light could be turned is lit as before and doesn't follow the screen`() {
+        val ramp = read(saved).single().ramp!!
+
+        assertEquals(DepthRampSettings.DEFAULT_LIGHT_DEGREES, ramp.lightDegrees)
+        assertEquals(315, ramp.lightDegrees)
+        assertFalse(ramp.lightAuto)
+        assertFalse(ramp.fitToScreen)
+        assertFalse(ramp.followsScreen)
+    }
+
+    @Test
+    fun `the light and colours that follow the screen are saved with the layer`() {
+        val layer = read(saved).single().let {
+            it.copy(ramp = it.ramp!!.copy(lightFrom = 90, lightAuto = true, fitToScreen = true))
+        }
+        val json = gson.toJson(listOf(layer))
+        val back = read(json).single()
+
+        assertEquals(layer, back)
+        assertEquals(90, back.ramp!!.lightDegrees)
+        assertTrue(back.ramp!!.lightAuto)
+        assertTrue(back.ramp!!.fitToScreen)
+        // Only what is set is saved, not what is worked out from it.
+        assertFalse(json.contains("lightDegrees"))
+        assertFalse(json.contains("followsScreen"))
+    }
+
+    @Test
     fun `a layer with no ramp at all still has none`() {
         val layer = read("""[{"id":"layer_2","kind":"XYZ","name":"Tiles","source":"https://example.org/{z}/{x}/{y}.png"}]""").single()
 

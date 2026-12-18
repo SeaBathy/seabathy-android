@@ -299,14 +299,15 @@ object DepthGridRenderer {
         return position.coerceIn(0.0, 1.0)
     }
 
-    /** Relief shading for [grid] at the ramp's strength (null when off), at the grid's own resolution. */
+    /** Relief shading for [grid] at the ramp's strength and light (null when off), at the grid's own resolution. */
     fun shadeFor(grid: DepthGrid, settings: DepthRampSettings): FloatArray? = ReliefShading.shade(
         values = grid.values,
         cols = grid.cols,
         rows = grid.rows,
         cellX = cellWidthMetres(grid),
         cellY = cellHeightMetres(grid),
-        strength = settings.hillshadeExaggeration
+        strength = settings.hillshadeExaggeration,
+        lightFromDegrees = settings.lightDegrees.toDouble()
     )
 
     /** The seabed's slope at each cell of [grid], in degrees, when the ramp colours by slope; else null. */

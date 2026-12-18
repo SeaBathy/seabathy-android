@@ -41,6 +41,11 @@ class DepthRampDialog(
     private val palette = AppTheme.palette
     private val handler = Handler(Looper.getMainLooper())
 
+    /**
+     * Shows the sheet. Returns what shows colours changed while it is open
+     * by something other than the sheet (fitted to the screen as the chart
+     * moves); they are not handed back to [onRampChanged].
+     */
     fun show(
         layerName: String,
         dataShallowestMetres: Double,
@@ -49,11 +54,18 @@ class DepthRampDialog(
         hillshadeAvailable: Boolean = false,
         /** How the layer's depths are spread, when known: for Fit, and for saying how much a range shows. */
         histogram: au.opendepth.app.geotiff.DepthHistogram? = null,
+        /**
+         * Works out the range that fits the layer's depths on screen now
+         * and hands it on (null when none are), for "Fit to the depths on
+         * screen"; that preset is left out without it.
+         */
+        fitToScreenNow: ((reply: (Pair<Double, Double>?) -> Unit) -> Unit)? = null,
         /** Runs however the sheet is closed. */
         onClosed: () -> Unit = {},
         onRampChanged: (DepthRampSettings) -> Unit
-    ) {
+    ): (DepthRampSettings) -> Unit {
         var ramp = initial.normalised()
+        var open = true
 
         // Allow a little headroom beyond the data so the user can deliberately
         // clip the ramp as well as widen it.
@@ -99,6 +111,17 @@ class DepthRampDialog(
 
         body.addView(panels.sectionHeader("DEPTH RANGE"))
 
+        // Rows made before apply() is: what a tap on them does is set once it is.
+        var pickFit: () -> Unit = {}
+        val fitRow = panels.row(COLOURS_FIT, FIT_LABELS[0]) { pickFit() }
+        panels.addRow(body, fitRow)
+        val fitNote = panels.caption("", topPaddingDp = 0)
+        body.addView(fitNote)
+        // A range set by hand turned following the screen off: the note says so.
+        var fixedByEdit = false
+        // Set when "Fit to the depths on screen" found none of the layer there.
+        var nothingOnScreen = false
+
         val shallowValue = valueLabel()
         val shallowSlider = depthSlider()
         val deepValue = valueLabel()
@@ -134,6 +157,9 @@ class DepthRampDialog(
         var hillshadeValue: TextView? = null
         var hillshadeSlider: SeekBar? = null
         var hillshadeInput: EditText? = null
+        var lightRow: TextView? = null
+        var lightNote: TextView? = null
+        var pickLight: () -> Unit = {}
         if (hillshadeAvailable) {
             body.addView(panels.sectionHeader("HILLSHADE"))
             body.addView(
@@ -152,6 +178,9 @@ class DepthRampDialog(
             val input = numberInput("Exaggeration")
             hillshadeInput = input
             panels.addRow(body, input)
+
+            lightRow = panels.row(LIGHT_FROM, lightLabel(ramp)) { pickLight() }.also { panels.addRow(body, it) }
+            lightNote = panels.caption(LIGHT_BELOW_NOTE, topPaddingDp = 0).also { body.addView(it) }
         }
 
         lateinit var colourByRow: TextView
@@ -186,10 +215,25 @@ class DepthRampDialog(
             next: DepthRampSettings,
             syncSliders: Boolean,
             syncInputs: Boolean,
-            coalesce: Boolean = false
+            coalesce: Boolean = false,
+            /** False for colours changed from outside (fitted to the screen): shown, not handed back. */
+            publishIt: Boolean = true
         ) {
             ramp = next.normalised()
             updating = true
+
+            fitRow.text = "$COLOURS_FIT\n${FIT_LABELS[if (ramp.fitToScreen) 1 else 0]}"
+            fitNote.text = when {
+                nothingOnScreen -> "None of this layer is on screen, so there is nothing to fit the colours to."
+                ramp.fitToScreen -> "The range is fitted to the depths on screen each time the chart comes to rest. " +
+                    "Moving a slider, typing a depth or picking a preset sets it back to Fixed."
+                fixedByEdit -> "Colours fit is back to Fixed: this range stays as you move."
+                else -> ""
+            }
+            fitNote.visibility = if (fitNote.text.isEmpty()) View.GONE else View.VISIBLE
+            lightRow?.text = "$LIGHT_FROM\n${lightLabel(ramp)}"
+            lightNote?.visibility =
+                if (ramp.lightAuto || DepthRampSettings.lightFromBelow(ramp.lightDegrees)) View.VISIBLE else View.GONE
 
             legend.setImageBitmap(
                 DepthGridRenderer.renderLegend(ramp, LEGEND_WIDTH_PX, LEGEND_HEIGHT_PX)
@@ -253,7 +297,52 @@ class DepthRampDialog(
             hillshadeValue?.text = formatExaggeration(ramp.hillshadeExaggeration)
 
             updating = false
-            publish(ramp, coalesce)
+            if (publishIt) publish(ramp, coalesce)
+        }
+
+        /**
+         * [next], a range set by hand (a slider, a typed depth, a preset):
+         * the colours stop following the screen, and the note says so. A
+         * slider or field left as it was ([always] false) changes nothing.
+         */
+        fun rangeSet(next: DepthRampSettings, always: Boolean = false): DepthRampSettings {
+            nothingOnScreen = false
+            if (!ramp.fitToScreen) return next
+            if (!always && next.shallowMetres == ramp.shallowMetres && next.deepMetres == ramp.deepMetres) return next
+            fixedByEdit = true
+            return next.copy(fitToScreen = false)
+        }
+
+        pickFit = {
+            panels.showChoicePanel(
+                title = COLOURS_FIT,
+                labels = FIT_LABELS,
+                selectedIndex = if (ramp.fitToScreen) 1 else 0
+            ) { index ->
+                fixedByEdit = false
+                nothingOnScreen = false
+                apply(ramp.copy(fitToScreen = index == 1), syncSliders = false, syncInputs = false)
+            }
+        }
+
+        pickLight = {
+            val labels = DepthRampSettings.LIGHT_CHOICES.map { it.second } + LIGHT_AUTO
+            val selected = if (ramp.lightAuto) {
+                labels.lastIndex
+            } else {
+                DepthRampSettings.LIGHT_CHOICES.indexOfFirst { choice ->
+                    (if (choice.first == 0) DepthRampSettings.DEFAULT_LIGHT_DEGREES else choice.first) == ramp.lightDegrees
+                }
+            }
+            panels.showChoicePanel(title = LIGHT_FROM, labels = labels, selectedIndex = selected) { index ->
+                val next = if (index == labels.lastIndex) {
+                    // Auto starts from the light in use; the deep water on screen turns it.
+                    ramp.copy(lightAuto = true)
+                } else {
+                    ramp.copy(lightFrom = DepthRampSettings.LIGHT_CHOICES[index].first, lightAuto = false)
+                }
+                apply(next, syncSliders = false, syncInputs = false)
+            }
         }
 
         colourByRow = panels.row(COLOUR_BY, COLOUR_BY_LABELS[if (ramp.colourBySlope) 1 else 0]) {
@@ -311,21 +400,47 @@ class DepthRampDialog(
         panels.addRow(body, outsideRow)
 
         body.addView(panels.sectionHeader("PRESETS"))
-        PRESETS.forEach { preset ->
+        PRESETS.forEachIndexed { index, preset ->
             panels.addRow(
                 body,
                 presetButton(preset.label) {
                     val next = preset.build(dataShallowestMetres, dataDeepestMetres, histogram)
                     apply(
-                        ramp.copy(
-                            shallowMetres = next.first,
-                            deepMetres = next.second
+                        rangeSet(
+                            ramp.copy(
+                                shallowMetres = next.first,
+                                deepMetres = next.second
+                            ),
+                            always = true
                         ),
                         syncSliders = true,
                         syncInputs = true
                     )
                 }
             )
+            // Once, for the part on screen now; "Colours fit" keeps fitting it as the chart moves.
+            if (index == 0 && fitToScreenNow != null) {
+                panels.addRow(
+                    body,
+                    presetButton(FIT_SCREEN_PRESET) {
+                        fitToScreenNow { fitted ->
+                            when {
+                                // Closed while the depths were read: nothing to change.
+                                !open -> Unit
+                                fitted == null -> {
+                                    nothingOnScreen = true
+                                    apply(ramp, syncSliders = false, syncInputs = false, publishIt = false)
+                                }
+                                else -> apply(
+                                    rangeSet(ramp.copy(shallowMetres = fitted.first, deepMetres = fitted.second), always = true),
+                                    syncSliders = true,
+                                    syncInputs = true
+                                )
+                            }
+                        }
+                    }
+                )
+            }
         }
 
         shallowSlider.setOnSeekBarChangeListener(
@@ -334,7 +449,7 @@ class DepthRampDialog(
                 // The ends never meet or cross: an empty band hid the whole layer.
                 val shallow = max(fromProgress(progress, lowerBound, upperBound), ramp.deepMetres + MIN_BAND_METRES)
                 apply(
-                    ramp.copy(shallowMetres = shallow),
+                    rangeSet(ramp.copy(shallowMetres = shallow)),
                     syncSliders = shallow != fromProgress(progress, lowerBound, upperBound),
                     syncInputs = true,
                     coalesce = dragging
@@ -347,7 +462,7 @@ class DepthRampDialog(
                 if (updating) return@sliderListener
                 val deep = min(fromProgress(progress, lowerBound, upperBound), ramp.shallowMetres - MIN_BAND_METRES)
                 apply(
-                    ramp.copy(deepMetres = deep),
+                    rangeSet(ramp.copy(deepMetres = deep)),
                     syncSliders = deep != fromProgress(progress, lowerBound, upperBound),
                     syncInputs = true,
                     coalesce = dragging
@@ -359,7 +474,7 @@ class DepthRampDialog(
             if (!hasFocus && !updating) {
                 parseDepth(shallowInput.text.toString())?.let { entered ->
                     apply(
-                        ramp.copy(shallowMetres = entered),
+                        rangeSet(ramp.copy(shallowMetres = entered)),
                         syncSliders = true,
                         syncInputs = true
                     )
@@ -370,7 +485,7 @@ class DepthRampDialog(
             if (!hasFocus && !updating) {
                 parseDepth(deepInput.text.toString())?.let { entered ->
                     apply(
-                        ramp.copy(deepMetres = entered),
+                        rangeSet(ramp.copy(deepMetres = entered)),
                         syncSliders = true,
                         syncInputs = true
                     )
@@ -385,13 +500,13 @@ class DepthRampDialog(
         shallowInput.doAfterTextChanged { text ->
             if (updating || !shallowInput.hasFocus()) return@doAfterTextChanged
             text?.toString()?.let(::parseDepth)?.let { entered ->
-                apply(ramp.copy(shallowMetres = entered), syncSliders = true, syncInputs = false, coalesce = true)
+                apply(rangeSet(ramp.copy(shallowMetres = entered)), syncSliders = true, syncInputs = false, coalesce = true)
             }
         }
         deepInput.doAfterTextChanged { text ->
             if (updating || !deepInput.hasFocus()) return@doAfterTextChanged
             text?.toString()?.let(::parseDepth)?.let { entered ->
-                apply(ramp.copy(deepMetres = entered), syncSliders = true, syncInputs = false, coalesce = true)
+                apply(rangeSet(ramp.copy(deepMetres = entered)), syncSliders = true, syncInputs = false, coalesce = true)
             }
         }
 
@@ -430,7 +545,18 @@ class DepthRampDialog(
         }
 
         apply(ramp, syncSliders = true, syncInputs = true)
-        panels.showPanel("Depth colours", body, overMap = true, onDismiss = onClosed)
+        panels.showPanel(
+            "Depth colours",
+            body,
+            overMap = true,
+            onDismiss = {
+                open = false
+                onClosed()
+            }
+        )
+        return { followed ->
+            if (open) apply(followed, syncSliders = true, syncInputs = true, publishIt = false)
+        }
     }
 
     // Controls --------------------------------------------------------------
@@ -543,6 +669,14 @@ class DepthRampDialog(
     private fun parseDepth(text: String): Double? =
         text.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 
+    /** Where the light comes from, as the "Light from" row says it. */
+    private fun lightLabel(ramp: DepthRampSettings): String {
+        if (ramp.lightAuto) return "$LIGHT_AUTO (now ${DepthRampSettings.lightName(ramp.lightDegrees)})"
+        return DepthRampSettings.LIGHT_CHOICES.firstOrNull { choice ->
+            (if (choice.first == 0) DepthRampSettings.DEFAULT_LIGHT_DEGREES else choice.first) == ramp.lightDegrees
+        }?.second ?: DepthRampSettings.lightName(ramp.lightDegrees)
+    }
+
     private fun outsideLabel(show: Boolean) =
         if (show) "Shown in the end colours" else "Hidden — only the range is drawn"
 
@@ -582,6 +716,12 @@ class DepthRampDialog(
         const val COLOUR_BY = "Colour by"
         const val RED_FROM = "Red from"
         val COLOUR_BY_LABELS = listOf("Depth", "Slope (ledges and drop-offs)")
+        const val COLOURS_FIT = "Colours fit"
+        val FIT_LABELS = listOf("Fixed: the range set here", "The depths on screen: they change as you move")
+        const val FIT_SCREEN_PRESET = "Fit to the depths on screen"
+        const val LIGHT_FROM = "Light from"
+        const val LIGHT_AUTO = "Auto: from the deep water on screen"
+        const val LIGHT_BELOW_NOTE = "Light from the bottom of the screen can make ridges look like hollows."
 
         val PRESETS = listOf(
             RangePreset("Fit to this layer's depths") { shallowest, deepest, histogram ->

@@ -208,7 +208,7 @@ class GdalTileSource private constructor(
         ramp: DepthRampSettings,
         shallowMetres: Double = ShallowWater.markMetres
     ): ByteArray? {
-        if (!colourCacheBypassed) readCached(cache, z, x, y)?.let { return it }
+        if (colourCacheUsable) readCached(cache, z, x, y)?.let { return it }
         if (closed) return null
 
         val size = colourTileSize
@@ -230,9 +230,9 @@ class GdalTileSource private constructor(
             coveredCells = values.count { !it.isNaN() }
         )
         val t1 = System.nanoTime()
-        // Shading depends only on the depths and its strength, so a colour
-        // change reuses it and just repaints.
-        val shadeKey = "$valueKey/shade/${ramp.hillshadeExaggeration}"
+        // Shading depends only on the depths, its strength and where its
+        // light comes from, so a colour change reuses it and just repaints.
+        val shadeKey = shadeKey(valueKey, ramp)
         val shade = synchronized(valueCache) { valueCache[shadeKey] }
             ?: DepthGridRenderer.shadeFor(grid, ramp)?.also { cachePut(shadeKey, it) }
         // Slopes depend only on the depths, so a change of the angle drawn red reuses them too.
@@ -269,7 +269,7 @@ class GdalTileSource private constructor(
             // the cache must only ever hold tiles in the current colours.
             // Likewise for a render that started before the tile size changed,
             // or before the shallow-water mark did.
-            if (!closed && !colourCacheBypassed && size == colourTileSize &&
+            if (!closed && colourCacheUsable && size == colourTileSize &&
                 (cacheRamp == null || cacheRamp == ramp) && shallowMetres == cacheShallowMetres
             ) {
                 writeCached(cache, z, x, y, png)
@@ -646,6 +646,25 @@ class GdalTileSource private constructor(
     @Volatile
     private var colourCacheBypassed = false
 
+    /** Set by [setColourCaching]: [cache] is neither read nor written while the colours follow the screen. */
+    @Volatile
+    private var colourCachingOff = false
+
+    private val colourCacheUsable: Boolean get() = !colourCacheBypassed && !colourCachingOff
+
+    /**
+     * Turns the colour tile cache on disk off (while the layer's colours
+     * or light follow the screen, and change every few pans: emptying and
+     * filling it each time would wear the storage, and on a big survey
+     * take longer than drawing) or back on. Depths and shading are still
+     * kept in memory and in [valuesCache], so a change of colours only
+     * repaints. Turn it back on only straight after [clearCache], as
+     * what it holds is from before it was turned off.
+     */
+    fun setColourCaching(on: Boolean) {
+        synchronized(cacheLock) { colourCachingOff = !on }
+    }
+
     /**
      * Cache hits stay off [lock] so they never wait behind a slow GDAL read;
      * a read that loses the race with [close] just counts as a miss.
@@ -656,7 +675,7 @@ class GdalTileSource private constructor(
      * drawn before don't queue behind slow new ones.
      */
     fun cachedTile(z: Int, x: Int, y: Int): ByteArray? =
-        if (colourCacheBypassed) null else readCached(cache, z, x, y)
+        if (!colourCacheUsable) null else readCached(cache, z, x, y)
 
     private fun readCached(store: GdalTileCache, z: Int, x: Int, y: Int): ByteArray? {
         if (closed) return null
@@ -918,6 +937,14 @@ class GdalTileSource private constructor(
 
         /** The deepest mark offered is 20 m; this keeps a stray larger one inside an Int. */
         private const val MAX_SHALLOW_KEY_CM = 2_000
+
+        /**
+         * Where a tile's relief shading is kept in memory: its depths
+         * ([valueKey]), the shading's strength and the direction its light
+         * comes from, so a change of either is never drawn with the old.
+         */
+        fun shadeKey(valueKey: String, ramp: DepthRampSettings): String =
+            "$valueKey/shade/${ramp.hillshadeExaggeration}/${ramp.lightDegrees}"
 
         /** What a values cache holds: its encoding and tile size (not the colours). */
         fun valuesCacheKey(tilePixels: Int): Int = TileValueCodec.VERSION * 10_000 + tilePixels

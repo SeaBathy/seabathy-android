@@ -343,6 +343,18 @@ class DepthContourLayers(
         }
     }
 
+    /**
+     * The depths last gathered from [id]'s tiles for its lines, when they
+     * are the tiles under [part] at [mapZoom] (as [tileGrid] picks them),
+     * else null: other tools reading the screen's depths use them rather
+     * than reading the tiles again.
+     */
+    fun depthsGathered(id: String, part: GeoBounds, mapZoom: Double, maxTileZoom: Int, size: Int): DepthContours.Grid? {
+        val grid = tileGrids[id] ?: return null
+        val tiles = DepthContours.tilesUnder(part, (mapZoom.roundToInt() + 1).coerceIn(0, max(0, maxTileZoom)))
+        return grid.takeIf { it.key == DepthContours.tilesKey(tiles, size) }
+    }
+
     private fun viewOf(map: MapLibreMap): View? {
         val bounds = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull() ?: return null
         val position = map.cameraPosition

@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var waypointSheet: NewWaypointSheet
     private lateinit var waypointEditDialog: WaypointEditDialog
     private lateinit var depthRampDialog: DepthRampDialog
+    private lateinit var rampFollower: au.opendepth.app.map.ScreenRampFollower
     private lateinit var contourLinesDialog: au.opendepth.app.ui.ContourLinesDialog
     private lateinit var chartMakerDialog: au.opendepth.app.ui.ChartMakerDialog
     private lateinit var settingsPanel: SettingsPanel
@@ -488,6 +489,8 @@ class MainActivity : AppCompatActivity() {
 
         waypointOverlay = WaypointOverlayController(this, mapHolder, waypointStore.all) { waypointGroups.hidden }
         depthQuery = DepthQueryController(mapHolder, overlays)
+        // Depth colours and relief light that follow the chart on screen.
+        rampFollower = au.opendepth.app.map.ScreenRampFollower(mapHolder, overlays, scope) { gpsController.mode == GpsController.Mode.FOLLOW }
         gpsController = GpsController(
             this,
             mapHolder,
@@ -933,6 +936,7 @@ class MainActivity : AppCompatActivity() {
                 graticule.refresh()
                 // Contour lines are for the part of the chart on screen: worked out again once it rests.
                 overlays.refreshContours()
+                rampFollower.refresh()
                 hud.showCoordinates(target.latitude, target.longitude)
                 scaleBar.update(position)
                 if (tool != ToolMode.MEASURE) {
@@ -966,6 +970,7 @@ class MainActivity : AppCompatActivity() {
 
     /** A layer was shown or hidden: its credit comes or goes, and the depth under the crosshair may change. */
     private fun onOverlayVisibilityChanged() {
+        rampFollower.refresh()
         navFeature.onLayersChanged()
         styleCoordinator.refreshAttribution()
         mapHolder.map?.cameraPosition?.target?.let { target ->
@@ -2275,17 +2280,24 @@ class MainActivity : AppCompatActivity() {
                     done()
                     return@launch
                 }
-                depthRampDialog.show(
+                val showFollowed = depthRampDialog.show(
                     layerName = opened.name,
                     dataShallowestMetres = source.shallowestMetres,
                     dataDeepestMetres = source.deepestMetres,
-                    initial = opened.ramp ?: OverlayLayerController.autoFitRamp(source),
+                    // As on the layer now: colours fitted to the screen since the list was read included.
+                    initial = overlays.stackTopFirst.firstOrNull { it.id == opened.id }?.ramp
+                        ?: opened.ramp ?: OverlayLayerController.autoFitRamp(source),
                     // Every depth layer is shaded now, not only GDAL-backed ones.
                     hillshadeAvailable = true,
                     histogram = histogram,
+                    fitToScreenNow = { reply -> rampFollower.fitOnce(opened.id, reply) },
                     // A hidden layer's file was opened for this: closed again once the colours are chosen.
-                    onClosed = done
-                ) { ramp -> overlays.setRamp(opened.id, ramp) }
+                    onClosed = {
+                        rampFollower.unwatch(opened.id)
+                        done()
+                    }
+                ) { ramp -> rampFollower.applyFromSheet(opened.id, ramp) }
+                rampFollower.watch(opened.id, showFollowed)
             }
         }
     }
@@ -2706,6 +2718,8 @@ class MainActivity : AppCompatActivity() {
         resourceSnapshotJob?.cancel()
         resourceSnapshotJob = null
         ResourceTracker.snapshot(this, "background", overlays.serverLayerCount)
+        // Colours fitted to the screen are saved on leaving, not at every refit.
+        overlays.saveFollowedRamps()
         views.mapView.onStop()
         backup.onStop()
         super.onStop()
@@ -2735,6 +2749,7 @@ class MainActivity : AppCompatActivity() {
         gpsController.stop()
         depthQueryJob?.cancel()
         scope.cancel()
+        rampFollower.release()
         overlays.release()
         mapHolder.clear()
         views.mapView.onDestroy()

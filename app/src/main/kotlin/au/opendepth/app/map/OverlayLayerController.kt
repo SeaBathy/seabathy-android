@@ -925,41 +925,85 @@ class OverlayLayerController(
         }
     }
 
-    /** Applies a new palette or depth range without re-reading the file. */
-    fun setRamp(id: String, ramp: DepthRampSettings) {
+    /**
+     * Applies a new palette or depth range without re-reading the file.
+     * [persistNow] is false for colours refitted to the screen as the chart
+     * moves ([ScreenRampFollower]): saved with the next change, or by
+     * [saveFollowedRamps] on leaving the app, not every few seconds.
+     */
+    fun setRamp(id: String, ramp: DepthRampSettings, persistNow: Boolean = true) {
+        val before = layers.firstOrNull { it.id == id }?.ramp
         val layer = updateLayer(id) { it.copy(ramp = ramp.normalised()) } ?: return
+        val saveRamp = {
+            if (persistNow) persist() else followedRampsUnsaved = true
+        }
         val depthSource = depthSources[id]
         if (depthSource == null) {
             // A hidden layer whose file is closed: the colours are saved, and drawn when it is shown.
             if (id in asleep) {
                 if (layer.gdalOnDemand) emptySavedColourTiles(layer)
-                persist()
+                saveRamp()
                 onStackChanged()
             }
             return
         }
+        val effectiveRamp = layer.ramp ?: ramp
+        // Only following the screen turned on or off: nothing on the map looks any different.
+        val drawnAlike = before != null && before.drawsLike(effectiveRamp)
 
         if (layer.gdalOnDemand) {
+            val gdal = depthSource as? GdalTileSource
+            // Colours that follow the screen change every few pans: their tiles are not
+            // kept on disk (emptying and refilling a big survey's cache each time would
+            // wear the storage), only drawn. Off at once, before a tile in them is drawn.
+            if (effectiveRamp.followsScreen) gdal?.setColourCaching(false)
+            if (drawnAlike && effectiveRamp.followsScreen) {
+                tileServer?.updateGdalRamp(id, effectiveRamp)
+                saveRamp()
+                onStackChanged()
+                return
+            }
             // Tiles drawn with the old colours are in this cache and in MapLibre's: the
             // first is emptied, and the layer is re-added with a new tile URL to skip the
             // second. Emptying a big survey's cache takes a while, so it runs off the
             // main thread, and only the last of a burst of changes (a slider drag)
             // re-adds the layer.
-            val effectiveRamp = layer.ramp ?: ramp
             recolourJobs.remove(id)?.cancel()
             recolourJobs[id] = scope.launch {
-                withContext(Dispatchers.IO) { (depthSource as? GdalTileSource)?.clearCache(effectiveRamp) }
+                if (!effectiveRamp.followsScreen) {
+                    withContext(Dispatchers.IO) { gdal?.clearCache(effectiveRamp) }
+                    // Kept again from now on, unless the colours went back to following the screen meanwhile.
+                    if (layers.firstOrNull { it.id == id }?.ramp?.followsScreen != true) gdal?.setColourCaching(true)
+                }
                 tileServer?.updateGdalRamp(id, effectiveRamp)
                 layers.firstOrNull { it.id == id }?.let { attach(it, mapHolder.generation) }
             }
-            persist()
+            saveRamp()
             onStackChanged()
             return
         }
 
-        redrawInMemory(layer, depthSource, layer.ramp ?: ramp)
-        persist()
+        if (!drawnAlike) redrawInMemory(layer, depthSource, effectiveRamp)
+        saveRamp()
         onStackChanged()
+    }
+
+    /** Set when colours refitted to the screen were not saved yet; see [saveFollowedRamps]. */
+    private var followedRampsUnsaved = false
+
+    /** Saves colours refitted to the screen since the last save: the app is being left. */
+    fun saveFollowedRamps() {
+        if (followedRampsUnsaved) persist()
+    }
+
+    /**
+     * The depths last gathered from [id]'s tiles for its contour lines,
+     * when they are those under [part] of the chart at [mapZoom]: the
+     * screen's depths without reading them again. Null otherwise.
+     */
+    fun contourDepthsFor(id: String, part: GeoBounds, mapZoom: Double): au.opendepth.app.map.DepthContours.Grid? {
+        val source = depthSources[id] as? GdalTileSource ?: return null
+        return contours.depthsGathered(id, part, mapZoom, depthTileZoom(id), source.colourTileSize)
     }
 
     /**
@@ -1370,7 +1414,9 @@ class OverlayLayerController(
      * persists once it completes, which captures any change held back here.
      */
     private fun persist() {
-        if (restored) repository.save(unloaded + layers)
+        if (!restored) return
+        repository.save(unloaded + layers)
+        followedRampsUnsaved = false
     }
 
     /**
@@ -1872,6 +1918,9 @@ class OverlayLayerController(
         val bounds = layerBounds[layer.id] ?: source.bounds
         val server = ensureTileServer()
         val ramp = layer.ramp ?: autoFitRamp(source)
+        // Colours that follow the screen are never kept on disk (see setRamp), and what
+        // is there is from before they did (a source opened since starts with it on).
+        if (ramp.followsScreen) source.setColourCaching(false)
         server.putGdal(layer.id, source, ramp)
 
         // Ramp-versioned so a later setRamp's re-attach forces MapLibre to
@@ -2122,10 +2171,11 @@ class OverlayLayerController(
             Triple(renderTargets[id], shades[id], slopes[id])
         }
         val target = kept.first?.takeIf { it.matches(grid) } ?: DepthGridRenderer.newTarget(grid)
-        // Shading only changes with its strength (or a new grid): a colour
-        // change reuses it, which roughly halves a recolour of a big survey.
-        val shade = kept.second?.takeIf { it.grid === grid && it.strength == ramp.hillshadeExaggeration }
-            ?: ShadeCache(grid, ramp.hillshadeExaggeration, DepthGridRenderer.shadeFor(grid, ramp))
+        // Shading only changes with its strength and light (or a new grid): a
+        // colour change reuses it, which roughly halves a recolour of a big survey.
+        val shade = kept.second?.takeIf {
+            it.grid === grid && it.strength == ramp.hillshadeExaggeration && it.light == ramp.lightDegrees
+        } ?: ShadeCache(grid, ramp.hillshadeExaggeration, ramp.lightDegrees, DepthGridRenderer.shadeFor(grid, ramp))
         // Slopes only change with the grid: kept while the layer is coloured by
         // slope (so a change of the angle drawn red is quick), let go when it isn't.
         val slope = if (!ramp.colourBySlope) {
@@ -2155,14 +2205,15 @@ class OverlayLayerController(
         bitmap
     }
 
-    private class ShadeCache(val grid: DepthGrid, val strength: Double, val shade: FloatArray?)
+    /** A layer's relief shading: of [grid], at [strength], lit from [light] degrees. */
+    private class ShadeCache(val grid: DepthGrid, val strength: Double, val light: Int, val shade: FloatArray?)
 
     private class SlopeCache(val grid: DepthGrid, val slopes: FloatArray)
 
     /** What a layer's reused picture shows: [source] drawn in [ramp], with the shallow-water mark at [mark]. */
     private class DrawnPicture(val source: DepthSource, val ramp: DepthRampSettings, val mark: Double, val bitmap: Bitmap) {
         fun shows(source: DepthSource, ramp: DepthRampSettings, mark: Double): Boolean =
-            this.source === source && this.ramp == ramp && this.mark == mark
+            this.source === source && this.ramp.drawsLike(ramp) && this.mark == mark
     }
 
     /** Guarded by [renderLock]; a picture in it is only read holding its layer's [drawLockFor]. */

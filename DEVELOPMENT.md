@@ -91,6 +91,15 @@ Each import is routed by size and format:
   server, hands them to MapLibre like any other raster source, so a survey of many
   gigabytes is never decoded in full.
 
+A colour change empties the layer's colour tile cache on disk (`GdalTileSource.clearCache`)
+and re-adds the layer with a new tile URL. While a layer's colours or relief light follow the
+screen ("Colours fit: the depths on screen", "Light from: Auto"; see `ScreenRampFollower`),
+`GdalTileSource.setColourCaching(false)` keeps the colour tile cache on disk off instead, so a
+refit every few pans neither empties nor refills it; depths and shading stay cached in memory
+and in the values cache, so a refit only repaints. Turning both off empties the cache and turns
+it back on. The relief shading in memory is keyed by its strength and light direction
+(`GdalTileSource.shadeKey`).
+
 ### Native GDAL
 
 `app/libs/gdal-3.7.0.aar` is GDAL 3.7.0 built with

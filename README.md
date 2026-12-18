@@ -327,6 +327,8 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 <summary><b>Depth</b></summary>
 
 - Seven palettes, your own depth range, reverse direction and relief-shading strength, all live
+- Relief lit from any of eight directions, or Auto from the deep water on screen; colours that fit
+  the depths on screen as you move, or a one-off fit to what is on screen
 - Colour by slope instead of depth, so ledges and drop-offs stand out
 - Contour lines with depth labels, spaced to suit the depths on screen or as you choose, down to
   every 0.5 m (0.5 fathom, 1 foot) for fine surveys

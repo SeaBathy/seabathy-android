@@ -79,6 +79,15 @@
   and Pacific depths. Drawn from the lists in the app, so it works offline. The line under a drawn
   box still says exactly what that box gets. Online map layers has **Where ships have surveyed
   (GMRT)**, GMRT's multibeam coverage worldwide.
+- **Relief light from any direction, or Auto** (from the deep water on screen), and **colours that
+  fit the depths on screen** as you move. In a depth layer's Colours, Hillshade > Light from picks
+  north-west (as before) or any of seven other compass points, or Auto, which lights the slopes from
+  the deep side of what is on screen and turns only when the seabed does. Depth range > Colours
+  fit > The depths on screen stretches the colours over the depths in view each time the chart
+  comes to rest (only when an end would move more than 15% of the range, and while following the
+  boat only after a real move); moving a slider, typing a depth or picking a preset sets it back to
+  Fixed. Presets has a one-off Fit to the depths on screen. Worked out on the phone from the depths
+  already drawn; the 3D view keeps its own Light tab.
 
 ## 1.6.3 — 2026-12-17
 
