@@ -23,7 +23,9 @@ data class XyzTilePreset(
     /** False for a layer that is shown online only and never saved for offline use. */
     val offline: Boolean = true,
     /** An overlay with gaps (a coastal strip, say): offered as a layer, not as a basemap. */
-    val overlayOnly: Boolean = false
+    val overlayOnly: Boolean = false,
+    /** Where it has pictures, in a few words ("Australian coast"): shown with the built-in downloads. */
+    val coverage: String = ""
 ) {
     enum class Category { SATELLITE, TOPOGRAPHIC, STREET, NAUTICAL }
 }
@@ -52,6 +54,25 @@ object XyzTilePresets {
     const val DEA_TIDAL_CREDIT = "DEA Tidal Composites © Commonwealth of Australia (Geoscience Australia), CC BY 4.0, " +
         "doi:10.26186/150381; contains modified Copernicus Sentinel data"
 
+    /**
+     * AIMS's Sentinel-2 composites (NESP MaC 3.17, CC BY 4.0): 10 m, 2015-2024, northern Australia
+     * and the Great Barrier Reef. Tiles from eAtlas's map cache (GeoWebCache WMTS); its
+     * EPSG:900913 rows count from the top, as an XYZ map's do.
+     */
+    private fun aimsS2(layer: String) =
+        "https://maps.eatlas.org.au/maps/gwc/service/wmts/rest/nesp-mac-3:$layer/raster/EPSG:900913/" +
+            "EPSG:900913:{z}/{y}/{x}?format=image/jpeg"
+
+    /** The credit each AIMS record asks for ("a requirement of the license"), copied as written. */
+    const val AIMS_CLEAR_CREDIT = "Contains modified Copernicus Sentinel data [2015-2024] processed by AIMS " +
+        "(https://doi.org/10.26274/HD2Z-KM55)"
+    const val AIMS_LOW_TIDE_CREDIT = "Contains modified Copernicus Sentinel data [2015-2024] processed by AIMS " +
+        "(Hammerton and Lawrey, 2024)"
+
+    private const val NORTH_AUSTRALIA = "Northern Australia and the GBR"
+    private const val AUSTRALIAN_COAST = "Australian coast"
+    private const val WORLD = "World"
+
     /** The wording the Copernicus Marine licence asks for, with the product's DOI. */
     const val COPERNICUS_SDB_CREDIT = "Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/mds-00364"
 
@@ -63,7 +84,8 @@ object XyzTilePresets {
             urlTemplate = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
             attribution = MapCredits.EOX_CLOUDLESS,
             category = XyzTilePreset.Category.SATELLITE,
-            maxZoom = 15
+            maxZoom = 15,
+            coverage = WORLD
         ),
         XyzTilePreset(
             id = "gibs_true_colour_n20",
@@ -72,7 +94,8 @@ object XyzTilePresets {
             urlTemplate = gibsTrueColour("VIIRS_NOAA20_CorrectedReflectance_TrueColor"),
             attribution = GIBS_CREDIT,
             category = XyzTilePreset.Category.SATELLITE,
-            maxZoom = 9
+            maxZoom = 9,
+            coverage = WORLD
         ),
         XyzTilePreset(
             id = "gibs_true_colour_n21",
@@ -81,7 +104,8 @@ object XyzTilePresets {
             urlTemplate = gibsTrueColour("VIIRS_NOAA21_CorrectedReflectance_TrueColor"),
             attribution = GIBS_CREDIT,
             category = XyzTilePreset.Category.SATELLITE,
-            maxZoom = 9
+            maxZoom = 9,
+            coverage = WORLD
         ),
         XyzTilePreset(
             id = "dea_tidal_low",
@@ -92,7 +116,8 @@ object XyzTilePresets {
             attribution = DEA_TIDAL_CREDIT,
             category = XyzTilePreset.Category.SATELLITE,
             maxZoom = 15,
-            overlayOnly = true
+            overlayOnly = true,
+            coverage = AUSTRALIAN_COAST
         ),
         XyzTilePreset(
             id = "dea_tidal_high",
@@ -102,7 +127,32 @@ object XyzTilePresets {
             attribution = DEA_TIDAL_CREDIT,
             category = XyzTilePreset.Category.SATELLITE,
             maxZoom = 15,
-            overlayOnly = true
+            overlayOnly = true,
+            coverage = AUSTRALIAN_COAST
+        ),
+        XyzTilePreset(
+            id = "aims_s2_clear",
+            label = "Reefs and shallows, clear water (AIMS)",
+            description = "Sentinel-2 at 10 m, processed to see into clear water: reefs, sand and channels. " +
+                "Northern Australia and the Great Barrier Reef. Can be saved offline",
+            urlTemplate = aimsS2("AU_NESP-MaC-3-17_AIMS_S2-comp_p15-trueColour_v2"),
+            attribution = AIMS_CLEAR_CREDIT,
+            category = XyzTilePreset.Category.SATELLITE,
+            maxZoom = 14,
+            overlayOnly = true,
+            coverage = NORTH_AUSTRALIA
+        ),
+        XyzTilePreset(
+            id = "aims_s2_lowtide",
+            label = "Reefs and flats at low tide (AIMS)",
+            description = "Sentinel-2 at 10 m, from pictures taken at low tide: reef flats, banks and drying sand. " +
+                "Northern Australia and the Great Barrier Reef. Can be saved offline",
+            urlTemplate = aimsS2("AU_NESP-MaC-3-17_AIMS_S2-comp_low-tide_p30-trueColour"),
+            attribution = AIMS_LOW_TIDE_CREDIT,
+            category = XyzTilePreset.Category.SATELLITE,
+            maxZoom = 14,
+            overlayOnly = true,
+            coverage = NORTH_AUSTRALIA
         ),
         XyzTilePreset(
             id = "cmems_sdb_coastal",
@@ -126,7 +176,8 @@ object XyzTilePresets {
                 "USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
             attribution = "USGS The National Map",
             category = XyzTilePreset.Category.SATELLITE,
-            maxZoom = 16
+            maxZoom = 16,
+            coverage = "USA"
         ),
         XyzTilePreset(
             id = "openstreetmap",

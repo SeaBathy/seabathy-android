@@ -2,6 +2,7 @@ package au.opendepth.app.download
 
 import au.opendepth.app.model.DataSource
 import au.opendepth.app.model.GeoBounds
+import au.opendepth.app.settings.XyzTilePresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -152,6 +153,28 @@ class OfflineDetailTest {
         assertTrue(OfflineDetail.fits(30_000L, OfflineDetail.EOX_MAX_TILES))
         assertFalse(OfflineDetail.fits(30_001L, OfflineDetail.EOX_MAX_TILES))
         assertTrue(OfflineDetail.countLine(30_001L, OfflineDetail.EOX_MAX_TILES).contains("too many"))
+    }
+
+    @Test
+    fun aimsPicturesAreSavedInSmallAreasToTheirRealDetail() {
+        listOf("aims_s2_clear", "aims_s2_lowtide").forEach { id ->
+            val url = XyzTilePresets.byId(id)!!.urlTemplate
+            assertEquals(id, 14, OfflineDetail.topZoom(url))
+            assertEquals(id, 30_000L, OfflineDetail.maxTiles(url))
+        }
+        assertEquals(30_000L, OfflineDetail.EATLAS_MAX_TILES)
+        // Any eAtlas link, such as one somebody added themselves, is treated the same.
+        val ownLink = "https://maps.eatlas.org.au/maps/gwc/service/wmts/rest/some-layer/raster/EPSG:900913/EPSG:900913:{z}/{y}/{x}?format=image/png"
+        assertEquals(14, OfflineDetail.topZoom(ownLink))
+        assertEquals(OfflineDetail.EATLAS_MAX_TILES, OfflineDetail.maxTiles(ownLink))
+        assertEquals(OfflineDetail.MAX_TILES, OfflineDetail.maxTiles("https://maps.eatlas.org.au.example.com/{z}/{x}/{y}.jpg"))
+    }
+
+    @Test
+    fun deaPicturesAreUnchanged() {
+        val low = XyzTilePresets.byId("dea_tidal_low")!!.urlTemplate
+        assertEquals(15, OfflineDetail.topZoom(low))
+        assertEquals(OfflineDetail.MAX_TILES, OfflineDetail.maxTiles(low))
     }
 
     @Test

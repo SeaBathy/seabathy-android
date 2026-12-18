@@ -127,15 +127,20 @@ The line under the box names the country and region and what it will get; GMRT f
 **Settings** → **Online and offline maps** → **Offline maps** → **Download** on a map, then
 draw the area on the chart and set the detail with − and +. It says how many tiles that is,
 and you see the size before anything is downloaded. The download runs in the background, survives patchy
-signal, and the finished pack appears under your layers. The built-in source is
-Sentinel-2 cloudless satellite imagery.
+signal, and the finished pack appears under your layers. **BUILT-IN** lists the satellite
+maps that come with the app (Sentinel-2 cloudless, AIMS clear water and low tide, DEA low and
+high tide, USGS), each with where it covers, to download without adding it as a layer first.
+Saved satellite shows on land and under the depth colours.
 </details>
 
 <details>
 <summary><b>Sharper satellite pictures</b></summary>
 
 The built-in satellite map is free Sentinel-2 imagery, about 10 m per pixel: good for reefs,
-sand and channels, but soft up close. For more detail you can add any online satellite map
+sand and channels, but soft up close. In northern Australia and on the Great Barrier Reef, add
+**Reefs and shallows, clear water (AIMS)** under **Online map layers**: the same 10 m pictures,
+processed by AIMS to see into clear water, so reefs, sand and channels show deeper down
+(**Reefs and flats at low tide (AIMS)** shows the flats and banks). Both can be saved offline. For more detail you can add any online satellite map
 that gives an XYZ tile link (a web address with `{z}`, `{x}` and `{y}` in it) under
 **Settings → Online and offline maps → Online map layers → Your own tile link**. Some providers have sub-metre imagery of most
 coastlines. Those services are run by their owners under their own terms, which usually limit
@@ -306,7 +311,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 
 - Offline MBTiles, raster and vector, and GeoTIFF depth rasters and imagery
 - Public online map layers to add in a tap, plus your own XYZ tile link
-- Satellite imagery, blendable over the depths to show reef, rock and coral
+- Satellite imagery, blendable over the depths to show reef, rock and coral; AIMS pictures tuned for clear water in northern Australia and the GBR
 - One layer stack with visibility, opacity, order and delete; tap a layer to go to it; a hidden layer gives its memory back
 - Basemaps: dark, street map, your own, or none
 </details>
@@ -365,7 +370,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 <summary><b>Also</b></summary>
 
 - Free seabed depths anywhere (GMRT), and high-detail depths built on the phone for Australia (IMAS, AusSeabed), the USA (NOAA), Canada (CHS), Europe (EMODnet), New Zealand (LINZ) and the Pacific islands (Digital Earth Pacific); NASA's daily true colour picture; a latitude and longitude grid
-- Offline map downloads of an area you draw, with a tile count, a size estimate, background progress and retries
+- Offline map downloads of an area you draw, from the built-in satellite maps or your own link, with a tile count, a size estimate, background progress and retries
 - Waypoints with icons, colours, notes, groups, search and sorting by name, nearest or newest, grouped into numbered circles when zoomed out; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
 - A scale bar, a course arrow on the boat, and a storage screen showing what the app keeps
 - Licences and credits screen in Settings
@@ -387,8 +392,8 @@ address and the area or position asked about (tides and sea conditions can follo
 position on their own when set to). Surveys, waypoints, catches and tracks stay on your phone. The
 debug log is only shared if you share it.
 
-**Offline downloads:** the built-in offline source is Sentinel-2 cloudless, whose licence
-allows it. You can also download from any other map or link; that's your choice and your
+**Offline downloads:** the built-in offline sources are satellite maps whose licences
+allow it (Sentinel-2 cloudless in small areas, AIMS, DEA and USGS). You can also download from any other map or link; that's your choice and your
 responsibility under that provider's terms. Nothing is hosted or redistributed by this
 project.
 

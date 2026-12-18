@@ -191,6 +191,12 @@ class TileFetchClient {
                         logFailure("no tile here: url=${redactUrl(url)} status=${response.code}")
                         FetchOutcome.NoTile
                     }
+                    // A WMTS map past the edge of its pictures (AIMS's, say) answers this way.
+                    response.code == 400 &&
+                        isTileOutOfRange(response.code, runCatching { response.peekBody(OUT_OF_RANGE_PEEK_BYTES).string() }.getOrDefault("")) -> {
+                        logFailure("no tile here (out of the map's range): url=${redactUrl(url)} status=${response.code}")
+                        FetchOutcome.NoTile
+                    }
                     response.code in RETRYABLE_HTTP_CODES -> {
                         logFailure("retryable http status: url=${redactUrl(url)} status=${response.code}")
                         FetchOutcome.Retryable()
@@ -259,6 +265,14 @@ class TileFetchClient {
         private val RETRYABLE_HTTP_CODES = setOf(500, 502, 504)
         /** "No tile here": the download leaves these blank without counting them as failed or asking again. */
         private val NO_TILE_HTTP_CODES = setOf(404, 410)
+        /** Enough of a reply to read a WMTS exception's code. */
+        private const val OUT_OF_RANGE_PEEK_BYTES = 2048L
+
+        /**
+         * A WMTS server's "TileOutOfRange" (HTTP 400, OGC WMTS 1.0): the tile is past the edge of the
+         * map's pictures, which is "no tile here", not a failed download.
+         */
+        internal fun isTileOutOfRange(code: Int, body: String): Boolean = code == 400 && "TileOutOfRange" in body
         /** How often a long pause checks whether the download was cancelled. */
         private const val CANCEL_CHECK_MS = 200L
         /** Far beyond any real 256px raster tile. */

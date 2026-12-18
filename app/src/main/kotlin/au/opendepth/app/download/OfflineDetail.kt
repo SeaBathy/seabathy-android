@@ -41,6 +41,8 @@ object OfflineDetail {
      */
     fun topZoom(urlTemplate: String): Int = when {
         urlTemplate == DataSource.DEFAULT_PRESET.urlTemplate -> SENTINEL2_TOP_ZOOM
+        // AIMS's Sentinel-2 composites, 10 m like EOX's.
+        isHost(hostOf(urlTemplate), EATLAS_HOST) -> SENTINEL2_TOP_ZOOM
         else -> XyzTilePresets.ALL.firstOrNull { it.urlTemplate == urlTemplate }?.maxZoom?.coerceAtMost(UNKNOWN_TOP_ZOOM)
             ?: UNKNOWN_TOP_ZOOM
     }
@@ -97,11 +99,31 @@ object OfflineDetail {
      */
     const val EOX_MAX_TILES = 30_000L
 
+    /**
+     * eAtlas (AIMS's map server) is a research server with no stated limits on use: its
+     * pictures are saved in areas no bigger than EOX's, at the same gentle pace.
+     */
+    const val EATLAS_MAX_TILES = 30_000L
+
+    private const val EOX_HOST = "maps.eox.at"
+    private const val EATLAS_HOST = "maps.eatlas.org.au"
+
     /** The most tiles one saved area of the map at [urlTemplate] may hold. */
     fun maxTiles(urlTemplate: String): Long {
-        val host = runCatching { java.net.URI(urlTemplate.replace("{", "").replace("}", "")).host }.getOrNull()?.lowercase()
-        return if (host != null && (host == "maps.eox.at" || host.endsWith(".maps.eox.at"))) EOX_MAX_TILES else MAX_TILES
+        val host = hostOf(urlTemplate)
+        return when {
+            isHost(host, EOX_HOST) -> EOX_MAX_TILES
+            isHost(host, EATLAS_HOST) -> EATLAS_MAX_TILES
+            else -> MAX_TILES
+        }
     }
+
+    /** The server a tile link asks, lower case, or null when it isn't a link. */
+    private fun hostOf(urlTemplate: String): String? =
+        runCatching { java.net.URI(urlTemplate.replace("{", "").replace("}", "")).host }.getOrNull()?.lowercase()
+
+    /** Whether [host] is [domain] or one of its own servers (not a look-alike such as "maps.eox.at.example.com"). */
+    private fun isHost(host: String?, domain: String): Boolean = host != null && (host == domain || host.endsWith(".$domain"))
 
     /** Whether a download of [tiles] tiles is allowed, at most [max]. */
     fun fits(tiles: Long, max: Long = MAX_TILES): Boolean = tiles in 1..max

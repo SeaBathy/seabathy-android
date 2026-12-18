@@ -9,10 +9,14 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import au.opendepth.app.download.BuiltInDownloads
 import au.opendepth.app.model.DataSource
 import au.opendepth.app.model.MapCredits
 
-/** The "Offline maps" screen: add or remove tile sources, and download an area drawn on the chart from one. */
+/**
+ * The "Offline maps" screen: download an area drawn on the chart from a built-in satellite map or
+ * a tile source of your own, and add or remove those sources.
+ */
 class DataSourceDialog(
     private val context: Context,
     private val panels: PanelDialogs
@@ -33,8 +37,21 @@ class DataSourceDialog(
         fun rebuild() {
             body.removeAllViews()
 
+            body.addView(panels.sectionHeader("BUILT-IN"))
+            body.addView(
+                panels.caption("Satellite pictures. Saved ones show on land and under the depth colours.", topPaddingDp = 0)
+            )
+            BuiltInDownloads.builtInDownloadable().forEach { preset ->
+                body.addView(
+                    sourceRow(BuiltInDownloads.sourceFor(preset), BuiltInDownloads.coverage(preset), callbacks, ::rebuild) {
+                        dialog.dismiss()
+                    },
+                    rowParams()
+                )
+            }
+
             body.addView(panels.sectionHeader("MAP SOURCES"))
-            val sources = callbacks.sources()
+            val sources = BuiltInDownloads.yourSources(callbacks.sources())
             if (sources.isEmpty()) {
                 body.addView(
                     panels.caption("None yet: add one below.", topPaddingDp = 0)
@@ -42,7 +59,7 @@ class DataSourceDialog(
             } else {
                 sources.forEach { source ->
                     body.addView(
-                        sourceRow(source, callbacks, ::rebuild) { dialog.dismiss() },
+                        sourceRow(source, source.urlTemplate, callbacks, ::rebuild) { dialog.dismiss() },
                         rowParams()
                     )
                 }
@@ -101,8 +118,10 @@ class DataSourceDialog(
         dialog = panels.showPanel("Offline maps", body)
     }
 
+    /** One map to download from: its name, [detail] (its link, or where a built-in one covers) and credit. */
     private fun sourceRow(
         source: DataSource,
+        detail: String,
         callbacks: Callbacks,
         rebuild: () -> Unit,
         dismiss: () -> Unit
@@ -120,7 +139,7 @@ class DataSourceDialog(
         )
         addView(
             TextView(context).apply {
-                text = source.urlTemplate
+                text = detail
                 textSize = 10f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.MIDDLE

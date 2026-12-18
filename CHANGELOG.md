@@ -63,6 +63,14 @@
   The values are read from the sea conditions, tides and depths already on the phone: nothing is
   downloaded. Settings > Boat and navigation > Catch log lists them by species and turns the button
   and the chart symbols on or off.
+- **Satellite pictures tuned for clear water** (AIMS) for northern Australia and the GBR, and
+  built-in pictures can be saved straight from Offline maps. Online map layers has two new ones:
+  **Reefs and shallows, clear water (AIMS)**, Sentinel-2 at 10 m processed to see into the water,
+  and **Reefs and flats at low tide (AIMS)**. Offline maps now lists the built-in satellite maps
+  (Sentinel-2, both AIMS, DEA low and high tide, USGS) with where each covers and a Download that
+  goes straight to the area picker, with no need to add them as a layer first. Saved pictures show
+  on land and under the depth colours. A download that runs past the edge of a map's pictures no
+  longer counts those tiles as failed.
 
 ## 1.6.3 — 2026-12-17
 
