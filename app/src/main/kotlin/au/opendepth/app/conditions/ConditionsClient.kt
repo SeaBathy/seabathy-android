@@ -22,8 +22,10 @@ import kotlin.math.max
  *   one exists, as these servers do go down or slow to a crawl: daily satellite sea
  *   temperature (NASA JPL MUR, about 1 km, cloud-free; then NOAA Coral Reef Watch
  *   CoralTemp and NOAA Geo-polar Blended, about 5 km),
- *   chlorophyll and water clarity (5-day blends from about 4 km pictures, so clouds
- *   leave few gaps), sea level anomaly from altimetry and salinity (both about 25 km).
+ *   chlorophyll (5-day blends from about 4 km pictures, so clouds leave few gaps) and
+ *   water clarity, the backups for both to Copernicus Marine's gap-free daily pictures
+ *   ([CopernicusChlorophyll], [CopernicusClarity]), sea level anomaly from altimetry and
+ *   salinity (both about 25 km).
  * - HYCOM: sea temperature below the surface, from its ocean model (about 9 km).
  * - When Open-Meteo can't be had: [BackupForecast] (NOAA GFS wind and WaveWatch III waves).
  *
@@ -290,15 +292,20 @@ class ConditionsClient(
         belowDepthM: Int = ConditionsArea.DEFAULT_BELOW_DEPTH_M
     ): SatelliteGrid {
         if (kind == SatelliteKind.MODEL_SEA_LEVEL) return modelSeaLevel(south, west, north, east)
-        if (kind == SatelliteKind.WATER_CLARITY && (downHosts[CopernicusClarity.HOST] ?: 0L) <= clock()) {
+        val gapFreeReader: ((Double, Double, Double, Double, Long, (Long) -> Unit, (String) -> ByteArray) -> SatelliteGrid)? = when (kind) {
+            SatelliteKind.WATER_CLARITY -> CopernicusClarity::picture
+            SatelliteKind.CHLOROPHYLL -> CopernicusChlorophyll::picture
+            else -> null
+        }
+        if (gapFreeReader != null && (downHosts[CopernicusTiles.HOST] ?: 0L) <= clock()) {
             // Copernicus Marine's gap-free picture first: every bit of sea every day, cloud or not.
             try {
-                val gapFree = CopernicusClarity.picture(south, west, north, east, clock(), pause, satelliteBytes)
+                val gapFree = gapFreeReader(south, west, north, east, clock(), pause, satelliteBytes)
                 if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
             } catch (e: IOException) {
-                if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusClarity.HOST] = clock() + HOST_DOWN_MS
+                if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusTiles.HOST] = clock() + HOST_DOWN_MS
             } catch (e: Exception) {
-                // A picture it couldn't read: NASA's, below.
+                // A picture it couldn't read: NOAA's or NASA's, below.
             }
         }
         val (found, foundAt) = latestSatellite(kind, south, west, north, east, belowDepthM)

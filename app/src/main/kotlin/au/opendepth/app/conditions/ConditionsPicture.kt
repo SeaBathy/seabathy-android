@@ -21,7 +21,7 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
     SEA_TEMP_BREAKS("Temperature breaks (satellite)", false),
     SEA_TEMP_FORECAST("Sea temperature (forecast)", true),
     TEMP_BELOW("Temperature at depth (model)", false),
-    CHLOROPHYLL("Chlorophyll (satellite, 5-day blend)", false),
+    CHLOROPHYLL("Chlorophyll (satellite)", false),
     SEA_LEVEL("Sea level and eddies (satellite)", false),
     SALINITY("Salinity (satellite)", false),
     /** Rough visibility from the satellite's Kd490, in metres. */

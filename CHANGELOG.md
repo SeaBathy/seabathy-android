@@ -104,6 +104,10 @@
   a thin dashed path with dots at +3 d and +7 d, also in the chartplotter export. Off by default;
   when on, the model's sea level (about 40 small map tiles) comes once a day with the satellite maps
   and is saved for offline use. A guide only: eddies can stall, split or merge.
+- **Chlorophyll without cloud gaps**: a daily gap-filled map from Copernicus Marine (the same
+  service as water clarity), so the chlorophyll map and its front lines have no cloud holes; the
+  card says "Satellite map for <day> (gaps filled)". NOAA's 5-day blend is the backup, and its card
+  and credits are as before. No open service has chlorophyll by the hour.
 
 ## 1.6.3 — 2026-12-17
 

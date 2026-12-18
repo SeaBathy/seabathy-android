@@ -185,6 +185,53 @@ object CopernicusTiles {
     /** The start of the UTC day [millis] falls in. */
     fun dayOf(millis: Long): Long = Math.floorDiv(millis, DAY_MS) * DAY_MS
 
+    /** One day's picture: the start of its UTC [day], and its [values] on [grid]. */
+    class DayPicture(val day: Long, val grid: GeoGrid, val values: FloatArray)
+
+    /**
+     * The newest day of a daily [layer] over the area, a cell ([stepDeg]) wider each side: the
+     * points every [stepDeg] (at most [side] a side), each from its pixel through [decode], NaN
+     * for land and no data. Looks back from yesterday (UTC) up to [daysBack] days, on the area's
+     * first tile. [what] names it in the errors.
+     *
+     * Each picture is a whole day's mean, so today's is never out yet and isn't asked for. Only a
+     * refusal ([ConditionsClient.ServiceRefusedException], the service's 400) means the day isn't
+     * out: anything else (a server down or busy, no connection, a broken answer) would be the same
+     * for every day, or would pass over a day that is out, so it fails the picture at once. A
+     * server busy for a moment is asked again after a pause ([fetchPatiently]).
+     */
+    fun newest(
+        layer: String, style: String, south: Double, west: Double, north: Double, east: Double, now: Long,
+        daysBack: Int, stepDeg: Double, side: Int, maxZoom: Int, maxTiles: Int, what: String,
+        decode: (Int) -> Float, fetch: (String) -> ByteArray, pause: (Long) -> Unit
+    ): DayPicture {
+        val s = (south - stepDeg).coerceAtLeast(-85.0)
+        val n = (north + stepDeg).coerceAtMost(85.0)
+        val w = (west - stepDeg).coerceAtLeast(-180.0)
+        val e = (east + stepDeg).coerceAtMost(180.0)
+        val span = Span.over(s, w, n, e, maxZoom, maxTiles)
+        val today = dayOf(now)
+        var day = -1L
+        var first: Png? = null
+        var refusal: IOException? = null
+        for (back in 1..daysBack) {
+            val d = today - back * DAY_MS
+            try {
+                first = Png.decode(fetchPatiently(tileUrl(layer, style, span.z, span.x0, span.y0, d), fetch, pause))
+                day = d
+                break
+            } catch (e: ConditionsClient.ServiceRefusedException) {
+                refusal = e
+            }
+        }
+        if (first == null) throw refusal ?: IOException("Copernicus has no $what for the last $daysBack days")
+        val tiles = fetchTiles(layer, style, span, day, fetch, pause, mapOf(key(span.x0, span.y0) to first))
+        val grid = gridOver(s, w, n, e, stepDeg, side)
+        val values = FloatArray(grid.size) { Float.NaN }
+        if (!sample(tiles, span.z, grid, decode, values)) throw ConditionsClient.NoDataException("Copernicus has no $what here (land)")
+        return DayPicture(day, grid, values)
+    }
+
     /**
      * A PNG as ARGB pixels: 8-bit grey, grey and alpha, RGB, RGBA or palette, not interlaced.
      * One it can't read is an [IOException], whatever is wrong with it.

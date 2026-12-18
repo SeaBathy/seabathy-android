@@ -500,7 +500,9 @@ UTC,m,degrees_north,degrees_east,mg m^-3
                 asked += url
                 chlorophyll(url, if ("noaacwN20" in url) "2026-11-20" else "2026-12-07")
             },
-            clock = { java.time.Instant.parse("2026-12-10T00:00:00Z").toEpochMilli() }
+            clock = { java.time.Instant.parse("2026-12-10T00:00:00Z").toEpochMilli() },
+            // Copernicus Marine's gap-free picture can't be had: NOAA's satellites, in turn.
+            satelliteBytes = { throw java.io.IOException("Copernicus down") }
         )
         val first = client.satellite(SatelliteKind.CHLOROPHYLL, -20.0, 149.0, -19.9, 149.1)
         assertEquals(java.time.Instant.parse("2026-12-07T12:00:00Z").toEpochMilli(), first.dateMillis)
@@ -524,7 +526,8 @@ UTC,m,degrees_north,degrees_east,mg m^-3
                     else -> throw ConditionsClient.ServiceBusyException("503")
                 }
             },
-            clock = { java.time.Instant.parse("2026-12-20T00:00:00Z").toEpochMilli() }
+            clock = { java.time.Instant.parse("2026-12-20T00:00:00Z").toEpochMilli() },
+            satelliteBytes = { throw java.io.IOException("Copernicus down") }
         )
         repeat(2) {
             val picture = client.satellite(SatelliteKind.CHLOROPHYLL, -20.0, 149.0, -19.9, 149.1)

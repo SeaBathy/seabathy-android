@@ -894,17 +894,8 @@ class ConditionsFeature(
             // The backup forecast, or its wind standing in for the main one's.
             if (f != null && a.isBackup) add("NOAA GFS and WaveWatch III (PacIOOS)")
             else if (f != null && a.windFromBackup) add("NOAA GFS (PacIOOS)")
-            // Water clarity is Copernicus Marine's, or NASA's when that can't be had: both are
-            // credited for a picture saved before the app noted which.
-            val clarity = a.satellites[SatelliteKind.WATER_CLARITY]
-            val clarityNasa = clarity?.maybeNasa == true
-            if (a.satellites.keys.any { !it.isModel && it != SatelliteKind.TEMP_BELOW && it != SatelliteKind.WATER_CLARITY } || clarityNasa) add("NOAA CoastWatch")
-            if (SatelliteKind.SEA_TEMP in a.satellites) add("NASA JPL MUR")
-            if (clarity?.maybeCopernicus == true) add("Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279")
-            if (clarityNasa || SatelliteKind.CHLOROPHYLL in a.satellites) add("NASA Ocean Biology (Aqua MODIS)")
-            if (SatelliteKind.SEA_LEVEL in a.satellites || SatelliteKind.CHLOROPHYLL in a.satellites) add("contains modified Copernicus Sentinel data")
-            if (SatelliteKind.SEA_LEVEL in a.satellites) add("AVISO+")
-            if (SatelliteKind.TEMP_BELOW in a.satellites) add("HYCOM")
+            // The satellite maps, each by who made it (Copernicus Marine, NOAA, NASA).
+            addAll(SatelliteCredits.of(a.satellites))
             // The ocean model's sea level, while the eddy forecast's paths are on the map.
             if (eddyPathsShown && SatelliteKind.MODEL_SEA_LEVEL in a.satellites) add(EDDY_FORECAST_CREDIT)
         }
@@ -1551,7 +1542,7 @@ class ConditionsFeature(
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
-                    SatelliteKind.CHLOROPHYLL -> "Satellite map of the 5 days to ${day(satellite.dateMillis)}"
+                    SatelliteKind.CHLOROPHYLL -> SatelliteCredits.chlorophyllCardLine(satellite, day(satellite.dateMillis))
                     SatelliteKind.WATER_CLARITY -> "Satellite estimate, up to ${day(satellite.dateMillis)}"
                     else -> "Satellite map for ${day(satellite.dateMillis)}"
                 }
@@ -2264,7 +2255,9 @@ class ConditionsFeature(
                 "the sharpest change, graded major, medium or minor by how much the water differs across it (labelled on " +
                 "majors), so they are of the satellite's day and don't follow the slider. The eddy forecast, when on, follows " +
                 "each eddy on the sea level map through the Copernicus Marine ocean model's next 7 days (dashed paths, marked " +
-                "+3 d and +7 d): a guide only, as eddies can stall, split or merge."
+                "+3 d and +7 d): a guide only, as eddies can stall, split or merge. Chlorophyll comes from Copernicus " +
+                "Marine's daily map with the gaps clouds leave filled in, or NOAA's 5-day blend when that can't be had. " +
+                "No open service gives chlorophyll hour by hour: one map a day is the most there is."
         )
         part(
             "DIRECTION",

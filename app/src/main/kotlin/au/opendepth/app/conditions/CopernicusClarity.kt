@@ -1,7 +1,5 @@
 package au.opendepth.app.conditions
 
-import java.io.IOException
-
 /**
  * Water clarity from the E.U. Copernicus Marine Service's gap-free daily ocean colour
  * (OCEANCOLOUR_GLO_BGC_L4_NRT_009_102, about 4 km): several satellites merged, with the
@@ -57,43 +55,14 @@ object CopernicusClarity {
         south: Double, west: Double, north: Double, east: Double, now: Long,
         pause: (Long) -> Unit = { Thread.sleep(it) }, fetch: (String) -> ByteArray
     ): SatelliteGrid {
-        val s = (south - STEP_DEG).coerceAtLeast(-85.0)
-        val n = (north + STEP_DEG).coerceAtMost(85.0)
-        val w = (west - STEP_DEG).coerceAtLeast(-180.0)
-        val e = (east + STEP_DEG).coerceAtMost(180.0)
-        val span = CopernicusTiles.Span.over(s, w, n, e, MAX_ZOOM, MAX_TILES)
-
-        // The newest day there is: a day not out yet is refused. Each picture is a whole day's
-        // mean, so today's (UTC) is never out yet and isn't asked for. Only a refusal means the
-        // day isn't out: anything else (a server down or busy, no connection, a broken answer)
-        // would be the same for every day, or would pass over a day that is out. A server busy
-        // for a moment is asked again after a pause, so a passing error doesn't lose the day to NASA's.
-        val today = now / DAY_MS * DAY_MS
-        var day = -1L
-        var first: CopernicusTiles.Png? = null
-        var refusal: IOException? = null
-        for (back in 1..DAYS_BACK) {
-            val d = today - back * DAY_MS
-            val url = CopernicusTiles.tileUrl(LAYER, STYLE, span.z, span.x0, span.y0, d)
-            try {
-                first = CopernicusTiles.Png.decode(CopernicusTiles.fetchPatiently(url, fetch, pause))
-                day = d
-                break
-            } catch (e: ConditionsClient.ServiceRefusedException) {
-                refusal = e
-            }
-        }
-        if (first == null) throw refusal ?: IOException("Copernicus has no water clarity for the last $DAYS_BACK days")
-
-        val tiles = CopernicusTiles.fetchTiles(LAYER, STYLE, span, day, fetch, pause, mapOf(CopernicusTiles.key(span.x0, span.y0) to first))
-        val grid = CopernicusTiles.gridOver(s, w, n, e, STEP_DEG, SIDE)
-        val values = FloatArray(grid.size) { Float.NaN }
-        val any = CopernicusTiles.sample(tiles, span.z, grid, { argb ->
-            val m = metres(argb)
-            if (m > 0f) (WaterClarity.SECCHI_FACTOR / m).toFloat() else Float.NaN
-        }, values)
-        if (!any) throw ConditionsClient.NoDataException("Copernicus has no water clarity here (land)")
+        val picture = CopernicusTiles.newest(
+            LAYER, STYLE, south, west, north, east, now, DAYS_BACK, STEP_DEG, SIDE, MAX_ZOOM, MAX_TILES, "water clarity",
+            { argb ->
+                val m = metres(argb)
+                if (m > 0f) (WaterClarity.SECCHI_FACTOR / m).toFloat() else Float.NaN
+            }, fetch, pause
+        )
         // Each day's picture is the mean of that day.
-        return SatelliteGrid(SatelliteKind.WATER_CLARITY, grid, day + DAY_MS / 2, values, SatelliteGrid.COPERNICUS)
+        return SatelliteGrid(SatelliteKind.WATER_CLARITY, picture.grid, picture.day + DAY_MS / 2, picture.values, SatelliteGrid.COPERNICUS)
     }
 }
