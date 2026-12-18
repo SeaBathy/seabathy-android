@@ -204,8 +204,14 @@ arrival, off-course and shallow-water alarms. Set your draft and margin in **Boa
 <summary><b>Waypoints</b></summary>
 
 Tap the waypoint button, move the map so the crosshair is on the spot, and tap the map. Give it a
-name, icon, colour and notes, and change any of them later. Tap a waypoint on the chart to see or edit it, and search them all
+name, icon, colour, notes and group, and change any of them later. Tap a waypoint on the chart to see or edit it, and search them all
 from the Layers drawer.
+
+**Groups and order:** above the list, **Group** shows all waypoints, one group or those in none,
+and hides a group on the chart, renames it or removes it (the waypoints stay). **Sort** lists them
+as added, by name, nearest first with the distance and bearing to each, or newest first. Zoomed
+out, close waypoints show as one numbered circle: tap it to zoom in (Settings → Map display →
+Group close waypoints when zoomed out).
 
 **Photos:** open a waypoint and tap **Take a photo**: it's saved with the time, tide, wind, waves,
 swell, current, sea temperature, sun and moon there. Forgot to drop a mark? **Waypoint from a
@@ -277,6 +283,7 @@ with a key in your speed unit.
 
 **Settings** → **Import GPX, KML or KMZ** reads waypoints and routes from a chartplotter, Google
 Earth, SeaBathy Desktop or another app. **Export waypoints and route** shares yours as a GPX file.
+A waypoint's group goes with it (as its GPX type), and a KML folder's name becomes the group.
 </details>
 
 <details>
@@ -352,7 +359,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 
 - Free seabed depths anywhere (GMRT), and high-detail depths built on the phone for Australia (IMAS, AusSeabed), the USA (NOAA), Canada (CHS), Europe (EMODnet), New Zealand (LINZ) and the Pacific islands (Digital Earth Pacific); NASA's daily true colour picture; a latitude and longitude grid
 - Offline map downloads of an area you draw, with a tile count, a size estimate, background progress and retries
-- Waypoints with icons, colours, notes and search; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
+- Waypoints with icons, colours, notes, groups, search and sorting by name, nearest or newest, grouped into numbered circles when zoomed out; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
 - A scale bar, a course arrow on the boat, and a storage screen showing what the app keeps
 - Licences and credits screen in Settings
 </details>

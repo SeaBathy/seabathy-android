@@ -35,6 +35,28 @@ class KmlImporterTest {
     }
 
     @Test
+    fun aPointInANamedFolderGoesInThatGroup() {
+        val folders = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>My places</name>
+  <Placemark><name>Loose</name><Point><coordinates>151.30,-33.85</coordinates></Point></Placemark>
+  <Folder><name> Reefs </name>
+    <Placemark><name>Outer</name><Point><coordinates>151.35,-33.86</coordinates></Point></Placemark>
+    <Folder><name>Ramps</name>
+      <Placemark><name>Ramp</name><Point><coordinates>151.28,-33.84</coordinates></Point></Placemark>
+    </Folder>
+    <Folder>
+      <Placemark><name>Unnamed folder</name><Point><coordinates>151.31,-33.87</coordinates></Point></Placemark>
+    </Folder>
+  </Folder>
+</Document></kml>"""
+        val groups = KmlImporter.parseAny(folders.toByteArray()).waypoints.associate { it.name to it.group }
+        assertEquals(null, groups["Loose"])
+        assertEquals("Reefs", groups["Outer"])
+        assertEquals("Ramps", groups["Ramp"])
+        assertEquals("Reefs", groups["Unnamed folder"])
+    }
+
+    @Test
     fun readsKmz() {
         val zip = ByteArrayOutputStream().also { out ->
             ZipOutputStream(out).use { z ->

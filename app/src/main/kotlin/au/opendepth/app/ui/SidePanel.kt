@@ -9,6 +9,9 @@ class SidePanel(private val views: MainViews) {
     val isOpen: Boolean
         get() = views.panelScrim.visibility == View.VISIBLE
 
+    /** Runs as the panel opens, e.g. to measure the waypoint list from where the boat is now. */
+    var onOpened: () -> Unit = {}
+
     fun bind(onClosed: () -> Unit = {}) {
         views.btnMenu.setOnClickListener { open() }
         views.btnPanelClose.setOnClickListener {
@@ -22,6 +25,7 @@ class SidePanel(private val views: MainViews) {
     }
 
     fun open() {
+        onOpened()
         views.panelScrim.visibility = View.VISIBLE
         views.panelScrim.alpha = 0f
         views.sidePanel.animate()

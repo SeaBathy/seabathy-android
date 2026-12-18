@@ -46,6 +46,17 @@
   speed): the live and saved lines run blue under 2 kn, green to 6, yellow to 12, orange to 20 and
   red above, from the speed over at least 30 s, with a key in your speed unit. A saved track stays
   dashed; one without times keeps the plain colour.
+- **Waypoint groups** (list filter, hide a group on the chart, rename), **nearby waypoints grouped
+  when zoomed out** (tap to zoom in), and **sort by nearest** (distance and bearing) **or newest**.
+  Give a waypoint a group with the Group row when you make or edit it (a new one starts in the
+  group the last one went in). Above the waypoint list, **Group** lists all, one group or those in
+  none, and a group can be hidden on the chart (and in 3D and the plotter file), renamed or removed
+  (its waypoints stay). **Sort** orders the list as added (as before), by name (WPT 2 before WPT
+  10), nearest first with the distance and bearing on each row (from the boat, else the phone's
+  last position, else the chart centre), or newest first. Zoomed out to 11 or less, close waypoints
+  show as one numbered circle; tap it to zoom in. Turn that off in Settings > Map display > Group
+  close waypoints when zoomed out. GPX keeps the group as each waypoint's type, and a KML folder's
+  name becomes the group on import.
 
 ## 1.6.3 — 2026-12-17
 

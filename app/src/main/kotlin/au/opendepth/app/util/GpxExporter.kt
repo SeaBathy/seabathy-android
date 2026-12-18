@@ -1,5 +1,6 @@
 package au.opendepth.app.util
 
+import au.opendepth.app.data.WaypointGroups
 import au.opendepth.app.model.RoutePoint
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.track.TrackMath
@@ -11,7 +12,7 @@ import java.time.Instant
  * Builds a GPX 1.1 document from the in-app waypoint and route state.
  *
  * All user supplied text is XML-escaped, and waypoint names use the GPX 1.1
- * `<name>` element.
+ * `<name>` element. A waypoint's group is its `<type>` (GPX 1.1's classification).
  */
 object GpxExporter {
 
@@ -28,6 +29,7 @@ object GpxExporter {
             waypoint.desc
                 ?.takeIf { it.isNotBlank() }
                 ?.let { gpx.append("<desc>${XmlEscape.text(it)}</desc>") }
+            WaypointGroups.clean(waypoint.group)?.let { gpx.append("<type>${XmlEscape.text(it)}</type>") }
             gpx.append("</wpt>")
             gpx.append('\n')
         }

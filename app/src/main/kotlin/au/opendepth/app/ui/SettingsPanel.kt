@@ -42,6 +42,9 @@ class SettingsPanel(
         val onRasterQualityChanged: (au.opendepth.app.settings.RasterQuality) -> Unit,
         val showWaypointNames: () -> Boolean,
         val onShowWaypointNamesChanged: (Boolean) -> Unit,
+        /** Close waypoints drawn as one numbered circle when zoomed out. */
+        val showWaypointClusters: () -> Boolean = { true },
+        val onShowWaypointClustersChanged: (Boolean) -> Unit = {},
         val dataSources: DataSourceDialog.Callbacks,
         val onNavigationSettings: () -> Unit,
         val onRoutes: () -> Unit,
@@ -109,6 +112,8 @@ class SettingsPanel(
             rows[ROW_XYZ]?.text = "Online map layers\n" + onlineLayersDetail()
             rows[ROW_WAYPOINT_NAMES]?.text = "Show waypoint names on map\n" +
                 if (callbacks.showWaypointNames()) "On" else "Off"
+            rows[ROW_WAYPOINT_CLUSTERS]?.text = "Group close waypoints when zoomed out\n" +
+                if (callbacks.showWaypointClusters()) "On" else "Off"
             rows[ROW_GRID]?.text = "Latitude and longitude grid\n" +
                 if (callbacks.showGrid()) "On" else "Off"
             rows[ROW_SCALE_BAR]?.text = "Scale bar\n" +
@@ -224,6 +229,20 @@ class SettingsPanel(
                     selectedIndex = if (callbacks.showWaypointNames()) 1 else 0
                 ) { index ->
                     callbacks.onShowWaypointNamesChanged(index == 1)
+                    refresh()
+                }
+            }.also { panels.addRow(body, it) }
+
+            rows[ROW_WAYPOINT_CLUSTERS] = panels.row(
+                "Group close waypoints when zoomed out",
+                if (callbacks.showWaypointClusters()) "On" else "Off"
+            ) {
+                panels.showChoicePanel(
+                    title = "Group close waypoints when zoomed out",
+                    labels = listOf("Off", "On: a numbered circle, tap it to zoom in"),
+                    selectedIndex = if (callbacks.showWaypointClusters()) 1 else 0
+                ) { index ->
+                    callbacks.onShowWaypointClustersChanged(index == 1)
                     refresh()
                 }
             }.also { panels.addRow(body, it) }
@@ -695,6 +714,7 @@ class SettingsPanel(
         const val ROW_DEPTH_SIZE = "depthSize"
         const val ROW_XYZ = "xyz"
         const val ROW_WAYPOINT_NAMES = "waypointNames"
+        const val ROW_WAYPOINT_CLUSTERS = "waypointClusters"
         const val ROW_GRID = "grid"
         const val ROW_SCALE_BAR = "scaleBar"
         const val ROW_POSITION_FORMAT = "positionFormat"

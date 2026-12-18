@@ -13,8 +13,9 @@ import javax.xml.parsers.DocumentBuilderFactory
  * Reads Google Earth files (KML, and KMZ: a zip with a KML inside) into
  * the same waypoints, routes and tracks as a GPX import. Each point becomes
  * a waypoint; a line becomes a route, or a track when it has more points
- * than a route is planned with. Shapes (areas) are skipped. Pure JVM XML,
- * unit-tested.
+ * than a route is planned with. Shapes (areas) are skipped. A point in a
+ * named folder goes in the group of that name (the nearest named folder
+ * round it). Pure JVM XML, unit-tested.
  */
 object KmlImporter {
 
@@ -55,9 +56,10 @@ object KmlImporter {
         for (placemark in root.descendants("Placemark")) {
             val name = placemark.childText("name")
             val description = placemark.childText("description")?.let(::plainText)
+            val group = folderName(placemark)
             for (point in placemark.descendants("Point")) {
                 val (lng, lat) = coordinates(point.childText("coordinates")).firstOrNull() ?: continue
-                waypoints += GpxImporter.ImportedWaypoint(name, description, lat, lng)
+                waypoints += GpxImporter.ImportedWaypoint(name, description, lat, lng, group)
             }
             for (line in placemark.descendants("LineString")) {
                 val coords = coordinates(line.childText("coordinates"))
@@ -102,6 +104,18 @@ object KmlImporter {
             val lat = parts.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null
             if (lat !in -90.0..90.0 || lng !in -180.0..180.0) null else lng to lat
         }
+
+    /** The name of the nearest folder with one round [placemark], or null when it is in none. */
+    private fun folderName(placemark: Element): String? {
+        var node = placemark.parentNode
+        while (node is Element) {
+            if (node.local() == "Folder") {
+                au.opendepth.app.data.WaypointGroups.clean(node.childText("name"))?.let { return it }
+            }
+            node = node.parentNode
+        }
+        return null
+    }
 
     /** Descriptions are often HTML: keep the words. */
     private fun plainText(html: String): String? =

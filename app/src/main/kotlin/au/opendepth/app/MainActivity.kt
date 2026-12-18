@@ -299,6 +299,7 @@ class MainActivity : AppCompatActivity() {
         // Before any depth layer is drawn: its shallow water is striped from the first tile.
         au.opendepth.app.geotiff.ShallowWater.markMetres = navFeature.settings.shallowMarkM
         waypointOverlay.setNamesVisible(settingsRepository.loadShowWaypointNames())
+        waypointOverlay.setClustering(settingsRepository.loadWaypointClusters())
         styleCoordinator.loadSettings()
 
         InsetBinder.bind(views)
@@ -320,6 +321,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
         sidePanel.bind()
+        // Sorted by nearest, the list is measured again from where the boat is as it opens.
+        sidePanel.onOpened = { if (waypointGroups.sort == au.opendepth.app.ui.WaypointSort.NEAREST) refreshWaypointPanel() }
         basemapSelector.bind()
         waypointSheet.bind()
         bindTopBar()
@@ -480,7 +483,7 @@ class MainActivity : AppCompatActivity() {
             depthUnit = { if (::navFeature.isInitialized) navFeature.settings.units.depth else au.opendepth.app.nav.DepthUnit.METRES }
         )
 
-        waypointOverlay = WaypointOverlayController(this, mapHolder, waypointStore.all)
+        waypointOverlay = WaypointOverlayController(this, mapHolder, waypointStore.all) { waypointGroups.hidden }
         depthQuery = DepthQueryController(mapHolder, overlays)
         gpsController = GpsController(
             this,
@@ -617,7 +620,7 @@ class MainActivity : AppCompatActivity() {
                 override fun marksInView(): List<au.opendepth.app.conditions.MarkReadings.Mark> {
                     val b = mapHolder.map?.projection?.visibleRegion?.latLngBounds ?: return emptyList()
                     val screen = android.graphics.RectF(0f, 0f, views.mapView.width.toFloat(), views.mapView.height.toFloat())
-                    return au.opendepth.app.conditions.MarkReadings.waypointsIn(waypointStore.all, b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast) +
+                    return au.opendepth.app.conditions.MarkReadings.waypointsIn(waypointOverlay.shownOnChart(screen), b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast) +
                         (if (::fishing.isInitialized) fishing.marksInView(screen) else emptyList())
                 }
             }
@@ -705,6 +708,7 @@ class MainActivity : AppCompatActivity() {
                 override fun navigateTo(lat: Double, lng: Double, name: String) =
                     navFeature.startNavigation(listOf(RoutePoint(lat, lng, name)), name)
                 override fun toast(message: String) = this@MainActivity.toastLong(message)
+                override fun shownWaypoints(all: List<Waypoint>) = waypointGroups.visible(all)
             }
         )
 
@@ -723,7 +727,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         waypointEditDialog = WaypointEditDialog(this, panels, coordinateEditor, java.io.File(filesDir, PHOTOS_DIR))
-        waypointSheet = NewWaypointSheet(views, coordinateEditor, ::saveNewWaypoint)
+        waypointSheet = NewWaypointSheet(views, coordinateEditor, ::saveNewWaypoint, waypointGroups)
 
         offlineDownloads = OfflineTileDownloadController(
             context = this,
@@ -849,7 +853,13 @@ class MainActivity : AppCompatActivity() {
             map.addOnMapClickListener { position ->
                 val waypoint = waypointOverlay.waypointIdAt(position)
                     ?.let { waypointStore.byId(it) }
+                // Zoomed out, a numbered circle of close waypoints zooms in to them.
+                val cluster = if (waypoint == null) waypointOverlay.clusterAt(position) else null
                 when {
+                    cluster != null -> {
+                        if (gpsController.releaseFollow()) updateGpsButton()
+                        map.animateCamera(CameraUpdateFactory.newLatLngZoom(cluster.first, cluster.second))
+                    }
                     waypoint == null -> handleMapTap(position.latitude, position.longitude)
                     // Route and measure snap to a tapped waypoint instead of
                     // opening its editor, so a route can be planned through marks.
@@ -1176,6 +1186,11 @@ class MainActivity : AppCompatActivity() {
                         settingsRepository.saveShowWaypointNames(visible)
                         waypointOverlay.setNamesVisible(visible)
                     },
+                    showWaypointClusters = { waypointOverlay.clustering },
+                    onShowWaypointClustersChanged = { on ->
+                        settingsRepository.saveWaypointClusters(on)
+                        waypointOverlay.setClustering(on)
+                    },
                     onNavigationSettings = navFeature::showNavSettings,
                     onRoutes = navFeature::showRoutes,
                     // These work on the chart, so the drawer gets out of the way.
@@ -1434,15 +1449,39 @@ class MainActivity : AppCompatActivity() {
                 flyTo(waypoint.lat, waypoint.lng)
                 sidePanel.close()
             },
-            onEdit = ::showWaypointEditor
+            onEdit = ::showWaypointEditor,
+            options = waypointListOptions
         ).rebuild()
+    }
+
+    /** Waypoint groups, hidden on the chart or listed alone, and the list's order. */
+    private val waypointGroups by lazy {
+        au.opendepth.app.ui.WaypointGroupsPanel(panels, settingsRepository, waypointStore, ::refreshWaypoints)
+    }
+
+    private val waypointListOptions by lazy {
+        au.opendepth.app.ui.WaypointListOptions(
+            groups = waypointGroups,
+            // The boat, else where the phone last was, else the chart centre.
+            origin = {
+                val fix = gpsController.last
+                au.opendepth.app.ui.ListOrigin.choose(
+                    fix = fix?.let { it.latitude to it.longitude },
+                    fixAgeMs = fix?.let(::fixAgeMs) ?: Long.MAX_VALUE,
+                    phone = ::lastKnownPhonePosition,
+                    centre = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
+                )
+            },
+            units = { navFeature.settings.units },
+            variation = { lat, lng -> navFeature.variation(lat, lng) }
+        )
     }
 
     private fun refreshWaypoints() {
         waypointOverlay.render()
         refreshWaypointPanel()
         waypointStore.save()
-        if (terrain3d.isOpen) terrain3d.updateWaypoints(waypointStore.all)
+        if (terrain3d.isOpen) terrain3d.updateWaypoints(waypointGroups.visible(waypointStore.all))
         if (::conditions.isInitialized) conditions.marksChanged()
     }
 
@@ -1465,7 +1504,8 @@ class MainActivity : AppCompatActivity() {
                 refreshWaypoints()
             },
             onAddPhoto = ::takeWaypointPhoto,
-            onForecast = { target -> pointForecast.show(target.lat, target.lng, target.name) }
+            onForecast = { target -> pointForecast.show(target.lat, target.lng, target.name) },
+            groups = waypointGroups
         )
     }
 
@@ -2031,8 +2071,10 @@ class MainActivity : AppCompatActivity() {
             lng = request.lng,
             color = request.color,
             description = request.description,
-            icon = request.icon
+            icon = request.icon,
+            group = request.group
         )
+        waypointGroups.lastGroup = request.group
         refreshWaypoints()
 
         if (tool == ToolMode.WAYPOINT) toggleTool(ToolMode.WAYPOINT)
@@ -2364,7 +2406,7 @@ class MainActivity : AppCompatActivity() {
                 name = opened.name,
                 credit = overlays.creditFor(opened.id),
                 depthSource = source,
-                marks = waypointStore.all,
+                marks = waypointGroups.visible(waypointStore.all),
                 region = visibleRegionWithin(source.bounds),
                 detail = settingsRepository.loadRasterQuality(this).terrainDetail,
                 ramp = opened.ramp ?: OverlayLayerController.autoFitRamp(source),

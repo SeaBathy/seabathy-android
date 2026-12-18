@@ -58,6 +58,10 @@ object MapLayerIds {
     const val WAYPOINT_ICON_LAYER = "waypoint-overlay-icon-layer"
     const val WAYPOINT_LABEL_LAYER = "waypoint-overlay-label-layer"
 
+    /** Close waypoints drawn as one numbered circle when zoomed out, above the waypoint names. */
+    const val WAYPOINT_CLUSTER = "waypoint-overlay-cluster"
+    const val WAYPOINT_CLUSTER_COUNT = "waypoint-overlay-cluster-count"
+
     fun sourceFor(layerId: String): String = "$layerId-src"
 
     fun layerFor(layerId: String): String = "$layerId-layer"

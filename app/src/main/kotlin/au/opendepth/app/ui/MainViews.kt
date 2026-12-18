@@ -68,6 +68,7 @@ class MainViews(activity: Activity) {
     val waypointName: EditText = activity.findViewById(R.id.etWptName)
     val waypointDescription: EditText = activity.findViewById(R.id.etWptDesc)
     val waypointCoordinates: TextView = activity.findViewById(R.id.tvWptCoords)
+    val waypointGroup: TextView = activity.findViewById(R.id.tvWptGroup)
     val btnWaypointCancel: Button = activity.findViewById(R.id.btnWptCancel)
     val btnWaypointSave: Button = activity.findViewById(R.id.btnWptSave)
     val waypointNavSpacer: View = activity.findViewById(R.id.wptNavSpacer)
@@ -119,6 +120,9 @@ class MainViews(activity: Activity) {
         waypointCoordinates.setTextColor(palette.primaryText)
         waypointCoordinates.background =
             context.roundedBackground(palette.surface, palette.border, UiRadius.ROW)
+        waypointGroup.setTextColor(palette.primaryText)
+        waypointGroup.background =
+            context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
         btnWaypointCancel.applySecondaryStyle(palette)
         btnWaypointSave.applyWaypointSaveStyle()
 

@@ -11,6 +11,22 @@ class GpxImporterTest {
     private fun parse(xml: String) = GpxImporter.parse(xml.byteInputStream())
 
     @Test
+    fun `a waypoint's type is its group, unless it is the same word on every waypoint`() {
+        val result = parse(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+              <wpt lat="-27.95" lon="153.45"><name>Reef</name><type> Outer  reefs </type></wpt>
+              <wpt lat="-27.96" lon="153.44"><name>Mark</name><type>WPT</type></wpt>
+              <wpt lat="-27.97" lon="153.43"><name>Pin</name><type>user</type></wpt>
+              <wpt lat="-27.98" lon="153.42"><name>Plain</name></wpt>
+            </gpx>
+            """.trimIndent()
+        )
+        assertEquals(listOf("Outer reefs", null, null, null), result.waypoints.map { it.group })
+    }
+
+    @Test
     fun `reads waypoints, routes and tracks`() {
         val result = parse(
             """

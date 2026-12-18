@@ -167,6 +167,37 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
         preferences.edit().putBoolean(KEY_SHOW_WAYPOINT_NAMES, value).apply()
     }
 
+    /** Close waypoints drawn as one numbered circle when zoomed out. On by default. */
+    fun loadWaypointClusters(): Boolean = preferences.getBoolean(KEY_WAYPOINT_CLUSTERS, true)
+
+    fun saveWaypointClusters(value: Boolean) {
+        preferences.edit().putBoolean(KEY_WAYPOINT_CLUSTERS, value).apply()
+    }
+
+    /** The waypoint groups left off the chart, by name. */
+    fun loadHiddenWaypointGroups(): Set<String> =
+        preferences.getStringSet(KEY_WAYPOINT_HIDDEN_GROUPS, null)?.toSet().orEmpty()
+
+    fun saveHiddenWaypointGroups(groups: Set<String>) {
+        preferences.edit().putStringSet(KEY_WAYPOINT_HIDDEN_GROUPS, groups.toSet()).apply()
+    }
+
+    /** The waypoint list's order: one of [au.opendepth.app.ui.WaypointSort]'s ids. */
+    fun loadWaypointSort(): String? = preferences.getString(KEY_WAYPOINT_SORT, null)
+
+    fun saveWaypointSort(id: String) {
+        preferences.edit().putString(KEY_WAYPOINT_SORT, id).apply()
+    }
+
+    /** The group the last new waypoint went in, which the next one starts in; null for none. */
+    fun loadLastWaypointGroup(): String? = preferences.getString(KEY_WAYPOINT_LAST_GROUP, null)?.takeIf { it.isNotBlank() }
+
+    fun saveLastWaypointGroup(group: String?) {
+        preferences.edit().apply {
+            if (group.isNullOrBlank()) remove(KEY_WAYPOINT_LAST_GROUP) else putString(KEY_WAYPOINT_LAST_GROUP, group)
+        }.apply()
+    }
+
     /** The lat/lon grid. Off by default. */
     fun loadShowGrid(): Boolean = preferences.getBoolean(KEY_SHOW_GRID, false)
 
@@ -235,6 +266,10 @@ class AppSettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_LEGACY_SHOW_DEPTH = "show_depth"
         const val KEY_LEGACY_THEME_MODE = "ui_theme_mode"
         const val KEY_SHOW_WAYPOINT_NAMES = "show_waypoint_names"
+        const val KEY_WAYPOINT_CLUSTERS = "wpt_clusters"
+        const val KEY_WAYPOINT_HIDDEN_GROUPS = "wpt_hidden_groups"
+        const val KEY_WAYPOINT_SORT = "wpt_sort"
+        const val KEY_WAYPOINT_LAST_GROUP = "wpt_last_group"
         const val KEY_RASTER_QUALITY = "raster_quality"
         const val KEY_SHOW_GRID = "show_grid"
         const val KEY_SHOW_SCALE_BAR = "show_scale_bar"

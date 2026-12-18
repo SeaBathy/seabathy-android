@@ -15,7 +15,14 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 object GpxImporter {
 
-    data class ImportedWaypoint(val name: String?, val description: String?, val lat: Double, val lng: Double)
+    /** [group] is a GPX `<type>` (or a KML folder's name), null when it has none or only a generic one. */
+    data class ImportedWaypoint(
+        val name: String?,
+        val description: String?,
+        val lat: Double,
+        val lng: Double,
+        val group: String? = null
+    )
     data class ImportedRoute(val name: String?, val points: List<RoutePoint>)
     data class ImportedTrack(val name: String?, val points: List<TrackPoint>)
     data class Result(val waypoints: List<ImportedWaypoint>, val routes: List<ImportedRoute>, val tracks: List<ImportedTrack>)
@@ -37,7 +44,7 @@ object GpxImporter {
 
         val waypoints = root.childElements("wpt").mapNotNull { wpt ->
             val (lat, lng) = wpt.latLng() ?: return@mapNotNull null
-            ImportedWaypoint(wpt.childText("name"), wpt.childText("desc") ?: wpt.childText("cmt"), lat, lng)
+            ImportedWaypoint(wpt.childText("name"), wpt.childText("desc") ?: wpt.childText("cmt"), lat, lng, groupFromType(wpt.childText("type")))
         }
         val routes = root.childElements("rte").mapNotNull { rte ->
             val points = rte.childElements("rtept").mapNotNull { pt ->
@@ -60,6 +67,17 @@ object GpxImporter {
         }
         return Result(waypoints, routes, tracks)
     }
+
+    /**
+     * A waypoint's `<type>` as its group. Some apps write the same word on every waypoint
+     * ("WPT", "user"): that is no group.
+     */
+    internal fun groupFromType(type: String?): String? {
+        val group = au.opendepth.app.data.WaypointGroups.clean(type) ?: return null
+        return group.takeUnless { it.lowercase(java.util.Locale.ROOT) in GENERIC_TYPES }
+    }
+
+    private val GENERIC_TYPES = setOf("wpt", "waypoint", "waypoints", "user")
 
     /** GPX times are ISO 8601 UTC ("2024-06-21T03:15:00Z", sometimes with an offset or fractions). */
     private fun parseTime(text: String): Long? =

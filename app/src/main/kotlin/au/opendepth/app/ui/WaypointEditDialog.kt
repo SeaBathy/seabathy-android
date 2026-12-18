@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import au.opendepth.app.R
+import au.opendepth.app.data.WaypointGroups
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.model.WaypointIcon
 import au.opendepth.app.model.WaypointPhoto
@@ -33,7 +34,7 @@ import java.util.Locale
 import au.opendepth.app.util.CoordinateFormatter
 
 /**
- * Edits a waypoint's name, position, notes, colour, symbol and photos. A plain dialog like
+ * Edits a waypoint's name, position, notes, colour, symbol, group and photos. A plain dialog like
  * [PanelDialogs.showPanel], not a themed AlertDialog. The fields scroll when the screen is too
  * short for them (a small phone, or on its side); the buttons stay in view.
  */
@@ -59,7 +60,9 @@ class WaypointEditDialog(
         /** Opens the camera for a photo of [Waypoint]; null hides the button. */
         onAddPhoto: ((Waypoint) -> Unit)? = null,
         /** Opens the sea and tide graph at [Waypoint]; null hides the button. */
-        onForecast: ((Waypoint) -> Unit)? = null
+        onForecast: ((Waypoint) -> Unit)? = null,
+        /** The waypoint groups, for the Group row; null hides it. */
+        groups: WaypointGroupsPanel? = null
     ) {
         val dialog = Dialog(context, R.style.Theme_SeaBathy_Dialog).apply {
             setCancelable(true)
@@ -128,6 +131,7 @@ class WaypointEditDialog(
                 ) { latitude, longitude ->
                     waypoint.lat = latitude
                     waypoint.lng = longitude
+                    waypoint.updated = System.currentTimeMillis()
                     text = coordinateLabel(waypoint)
                     onChanged()
                 }
@@ -186,6 +190,28 @@ class WaypointEditDialog(
         WaypointSwatches.showIcon(iconSwatches, waypoint.icon)
         card.addView(iconRow)
 
+        // Its group: one in use, none, or a new one. It changes with Save, like the name.
+        var pickedGroup: String? = waypoint.group
+        if (groups != null) {
+            card.addView(TextView(context).apply {
+                text = groups.groupRowLabel(pickedGroup)
+                textSize = 13f
+                setTextColor(palette.primaryText)
+                background = context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = context.dp(44)
+                setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    groups.pickGroup(pickedGroup) { picked ->
+                        pickedGroup = picked
+                        text = groups.groupRowLabel(picked)
+                    }
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(14) })
+        }
+
         // The wind, current, waves, sea temperature and tide here over the coming days, from what is saved.
         if (onForecast != null) {
             card.addView(Button(context).apply {
@@ -204,10 +230,16 @@ class WaypointEditDialog(
                 nameInput.error = "A waypoint called \"$name\" already exists"
                 return false
             }
+            val desc = descriptionInput.text.toString().trim().takeIf { it.isNotBlank() }
+            val group = WaypointGroups.clean(pickedGroup)
+            val changed = name != waypoint.name || desc != waypoint.desc || group != waypoint.group ||
+                (pickedColor != null && pickedColor != waypoint.color) || (pickedIcon != null && pickedIcon != waypoint.icon)
             waypoint.name = name
-            waypoint.desc = descriptionInput.text.toString().trim().takeIf { it.isNotBlank() }
+            waypoint.desc = desc
+            waypoint.group = group
             pickedColor?.let { waypoint.color = it }
             pickedIcon?.let { waypoint.icon = it }
+            if (changed) waypoint.updated = System.currentTimeMillis()
             onChanged()
             return true
         }
@@ -365,6 +397,7 @@ class WaypointEditDialog(
             panels.confirm("Delete this photo?", "The conditions saved with it go too.", confirmLabel = "Delete") {
                 waypoint.photos?.remove(photo)
                 if (waypoint.photos?.isEmpty() == true) waypoint.photos = null
+                waypoint.updated = System.currentTimeMillis()
                 waypointPhotoFile(photosDir, photo.file)?.delete()
                 onChanged()
                 view.dismiss()

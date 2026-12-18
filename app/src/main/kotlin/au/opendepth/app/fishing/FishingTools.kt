@@ -46,6 +46,8 @@ class FishingTools(
         /** Steers to one point with the app's navigation. */
         fun navigateTo(lat: Double, lng: Double, name: String)
         fun toast(message: String)
+        /** [all] without the waypoints in groups hidden on the chart. */
+        fun shownWaypoints(all: List<Waypoint>): List<Waypoint> = all
     }
 
     val structure = StructureFeature(activity, panels, mapHolder, scope, object : StructureFeature.Callbacks {
@@ -72,7 +74,8 @@ class FishingTools(
 
     val plotter = PlotterExport(activity, panels, mapHolder, scope, object : PlotterExport.Callbacks {
         override fun units() = callbacks.units()
-        override fun waypoints(): List<Waypoint> = waypoints.all.toList()
+        // What is on the chart: a group hidden there stays out of the plotter file too.
+        override fun waypoints(): List<Waypoint> = callbacks.shownWaypoints(waypoints.all).toList()
         override fun structureMarks() = structure.shownMarks()
         override fun depthLayer(view: au.opendepth.app.model.GeoBounds) = overlays.stackTopFirst.firstNotNullOfOrNull { layer ->
             if (!layer.visible) return@firstNotNullOfOrNull null

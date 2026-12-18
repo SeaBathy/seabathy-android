@@ -573,7 +573,7 @@ class NavigationFeature(
             result.waypoints.forEach { w ->
                 val base = w.name?.takeIf { it.isNotBlank() } ?: names.nextDefaultName()
                 val name = names.unique(base)
-                waypointStore.add(name = name, lat = w.lat, lng = w.lng, color = Waypoint.DEFAULT_COLOR, description = w.description)
+                waypointStore.add(name = name, lat = w.lat, lng = w.lng, color = Waypoint.DEFAULT_COLOR, description = w.description, group = w.group)
                 added++
             }
             if (added > 0) callbacks.waypointsChanged()

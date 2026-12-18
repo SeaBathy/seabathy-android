@@ -34,7 +34,10 @@ class WaypointStore(private val repository: WaypointRepository) {
         lng: Double,
         color: String,
         description: String?,
-        icon: String = WaypointIcon.DEFAULT_ICON_ID
+        icon: String = WaypointIcon.DEFAULT_ICON_ID,
+        /** Its group, or null; spaces around it are dropped. */
+        group: String? = null,
+        now: Long = System.currentTimeMillis()
     ): Waypoint {
         val waypoint = Waypoint(
             id = UUID.randomUUID().toString(),
@@ -43,7 +46,10 @@ class WaypointStore(private val repository: WaypointRepository) {
             lng = lng,
             color = color,
             desc = description?.takeIf { it.isNotBlank() },
-            icon = icon
+            icon = icon,
+            group = WaypointGroups.clean(group),
+            created = now,
+            updated = now
         )
         items += waypoint
         return waypoint

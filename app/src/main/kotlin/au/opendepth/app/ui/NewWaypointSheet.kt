@@ -18,7 +18,9 @@ import au.opendepth.app.util.CoordinateFormatter
 class NewWaypointSheet(
     private val views: MainViews,
     private val coordinateEditor: CoordinateEditorDialog,
-    private val onSave: (Request) -> String?
+    private val onSave: (Request) -> String?,
+    /** The waypoint groups, for the Group row; null hides it. */
+    private val groups: WaypointGroupsPanel? = null
 ) {
     /** What the user typed, ready to be turned into a [Waypoint]. */
     data class Request(
@@ -27,7 +29,9 @@ class NewWaypointSheet(
         val lat: Double,
         val lng: Double,
         val color: String,
-        val icon: String
+        val icon: String,
+        /** Its group, or null for none. */
+        val group: String? = null
     )
 
     private val context: Context = views.waypointSheet.context
@@ -36,6 +40,7 @@ class NewWaypointSheet(
     private var pendingLng = 0.0
     private var selectedColor = Waypoint.DEFAULT_COLOR
     private var selectedIcon = WaypointIcon.DEFAULT_ICON_ID
+    private var selectedGroup: String? = null
     private lateinit var iconSwatches: List<ImageView>
 
     val isVisible: Boolean
@@ -56,6 +61,15 @@ class NewWaypointSheet(
             swatch.setOnClickListener {
                 selectedIcon = WaypointIcon.ALL[index].id
                 refreshIconSelection()
+            }
+        }
+
+        views.waypointGroup.visibility = if (groups == null) View.GONE else View.VISIBLE
+        views.waypointGroup.setOnClickListener {
+            val groups = groups ?: return@setOnClickListener
+            groups.pickGroup(selectedGroup) { picked ->
+                selectedGroup = picked
+                views.waypointGroup.text = groups.groupRowLabel(picked)
             }
         }
 
@@ -86,6 +100,9 @@ class NewWaypointSheet(
         pendingLng = lng
         selectedColor = Waypoint.DEFAULT_COLOR
         selectedIcon = WaypointIcon.DEFAULT_ICON_ID
+        // A new waypoint starts in the group the last one went in.
+        selectedGroup = groups?.lastGroup
+        groups?.let { views.waypointGroup.text = it.groupRowLabel(selectedGroup) }
 
         views.waypointName.text.clear()
         views.waypointName.error = null
@@ -117,7 +134,8 @@ class NewWaypointSheet(
                 lat = pendingLat,
                 lng = pendingLng,
                 color = selectedColor,
-                icon = selectedIcon
+                icon = selectedIcon,
+                group = selectedGroup
             )
         )
 

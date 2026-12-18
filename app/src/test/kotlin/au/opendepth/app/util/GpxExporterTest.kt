@@ -25,6 +25,23 @@ class GpxExporterTest {
         .parse(gpx.byteInputStream())
 
     @Test
+    fun `a waypoint's group is written as its type and read back`() {
+        val gpx = GpxExporter.build(
+            listOf(
+                Waypoint(id = "a", name = "Reef", lat = -27.95, lng = 153.45, desc = "Good spot", group = "Reefs & <bommies>"),
+                Waypoint(id = "b", name = "Ramp", lat = -27.96, lng = 153.44, group = "  ")
+            ),
+            emptyList()
+        )
+
+        assertTrue(gpx.contains("<desc>Good spot</desc><type>Reefs &amp; &lt;bommies&gt;</type></wpt>"))
+        assertEquals(1, Regex("<type>").findAll(gpx).count())
+        parse(gpx)
+        val back = au.opendepth.app.storage.GpxImporter.parse(gpx.byteInputStream()).waypoints
+        assertEquals(listOf("Reefs & <bommies>", null), back.map { it.group })
+    }
+
+    @Test
     fun `waypoint names use the GPX 1_1 name element`() {
         val gpx = GpxExporter.build(listOf(waypoint("Reef edge")), emptyList())
 
