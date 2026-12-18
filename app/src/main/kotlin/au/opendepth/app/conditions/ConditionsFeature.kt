@@ -321,6 +321,8 @@ class ConditionsFeature(
     private var drawingKey: String? = null
     private var drawingArrows: ArrowChoice? = null
     private var drawingContours: String? = null
+    /** The time step the drawing under way is for: a satellite picture's key has no time, its forecast lines do. */
+    private var drawingStep: Long? = null
     private var contourCache: Pair<String, String>? = null
     /** The lines now on the map, so an unchanged set isn't sent again each forecast step. */
     private var shownContours: String? = null
@@ -640,6 +642,14 @@ class ConditionsFeature(
             preferences.edit().putString(KEY_STYLE, directionStyle.name).apply()
         }
         callbacks.toast("Over the colours: ${over.label.lowercase(Locale.US)}")
+        // As a tap does: the area the line was read from is the one shown (not one shown earlier elsewhere).
+        if (from != null && from.id != area?.id) {
+            area = from
+            areaId = from.id
+            preferences.edit().putString(KEY_AREA, from.id).apply()
+            scaleCache = null
+            callbacks.creditsChanged()
+        }
         if (area == null) area = a
         if (!shown) setShown(true) else redraw()
         refreshDialog()
@@ -1060,7 +1070,12 @@ class ConditionsFeature(
         // The eddy forecast's "+3 d" and "+7 d" count from today (UTC): worked out again when the day turns.
         val forecastDay = if (eddyForecast) CopernicusTiles.dayOf(System.currentTimeMillis()) else 0L
         val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}:${over.name}"
-        if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
+        // The arrows and the readings at marks follow the time even over a satellite picture (forecast lines over it).
+        val timeStep = time / PICTURE_STEP_MS
+        if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle &&
+            contourKey == drawingContours && timeStep == drawingStep
+        ) return
+        drawingStep = timeStep
         drawingContours = contourKey
         drawingKey = key
         drawingArrows = arrowChoice
@@ -1758,8 +1773,11 @@ class ConditionsFeature(
         timeLine(area ?: return).step(hours)?.let { pickTime(it) }
     }
 
-    /** The Wind map (or its lines) is on: the slider goes on into the wind outlook. */
-    private fun windTimeline(): Boolean = colour == ColourChoice.WIND || flow == ArrowChoice.WIND
+    /**
+     * The Wind map (or its lines over a satellite picture) is on: the slider goes on into the wind
+     * outlook. Not with wind lines over another forecast's colours: those end with the forecast.
+     */
+    private fun windTimeline(): Boolean = colour == ColourChoice.WIND || (flow == ArrowChoice.WIND && !colour.forecast)
 
     private var sliderTimesCache: Triple<ForecastGrid?, ForecastGrid?, LongArray>? = null
 
