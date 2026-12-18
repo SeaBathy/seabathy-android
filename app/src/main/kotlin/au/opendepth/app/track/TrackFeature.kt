@@ -2,7 +2,9 @@ package au.opendepth.app.track
 
 import android.Manifest
 import android.app.Dialog
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
@@ -16,7 +18,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import au.opendepth.app.MainActivity
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.map.BaseMapLayers
 import au.opendepth.app.map.MapHolder
 import au.opendepth.app.map.MapLayerIds
 import au.opendepth.app.model.RoutePoint
@@ -32,6 +36,7 @@ import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -41,10 +46,11 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Track recording: start and stop, the live trail on the chart and a chip
- * with the distance so far, and the saved tracks (show on the chart, share
- * as GPX, rename, delete). The recording itself runs in
- * [TrackRecordingService] so it carries on with the screen off.
+ * Track recording: start, pause and stop, the live trail on the chart and a
+ * chip with the distance so far, and the saved tracks (show on the chart,
+ * share as GPX, rename, delete), drawn in one colour or coloured by speed.
+ * The recording itself runs in [TrackRecordingService] so it carries on
+ * with the screen off.
  */
 class TrackFeature(
     private val activity: AppCompatActivity,
@@ -71,8 +77,15 @@ class TrackFeature(
     /** A saved track shown on the chart, and its line for the chart (worked out once, as it doesn't change). */
     private var shownId: String? = null
     private var shownFeature: String? = null
+    /** Working out the shown track's line, off the main thread. */
+    private var shownJob: Job? = null
     /** The live track's line, added to as the track grows rather than worked out again on every redraw. */
     private val liveTrail = LiveTrail(SIMPLIFY_ABOVE, SIMPLIFY_M)
+    /** The same, coloured by speed. */
+    private val liveSpeedTrail = LiveSpeedTrail(SIMPLIFY_ABOVE, SIMPLIFY_M, "live")
+    private val preferences = activity.getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE)
+    /** Tracks drawn in their speed bands' colours rather than all in one. */
+    private var speedColours = preferences.getBoolean(KEY_SPEED_COLOURS, false)
     /** Start was tapped before location was allowed: start on the first fix. */
     private var startWhenGpsArrives = false
     /** The chip says the recording is waiting for location. */
@@ -93,6 +106,11 @@ class TrackFeature(
         typeface = Typeface.DEFAULT_BOLD
         maxLines = 1
     }
+    /** The chip's dot: red while recording, grey while paused. */
+    private val chipDot = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(RECORD_RED)
+    }
     private val chip = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -101,12 +119,8 @@ class TrackFeature(
         background = activity.roundedBackground(0xE6111827.toInt(), palette.border, 16)
         visibility = View.GONE
         contentDescription = "Track recording — open"
-        addView(View(activity).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(RECORD_RED)
-            }
-        }, LinearLayout.LayoutParams(activity.dp(10), activity.dp(10)).apply { marginEnd = activity.dp(8) })
+        addView(View(activity).apply { background = chipDot },
+            LinearLayout.LayoutParams(activity.dp(10), activity.dp(10)).apply { marginEnd = activity.dp(8) })
         addView(chipText)
         setOnClickListener { show() }
     }
@@ -165,6 +179,19 @@ class TrackFeature(
         drawNow()
     }
 
+    private fun pauseRecording() {
+        TrackRecorder.pause(activity)
+        refreshChip()
+    }
+
+    private fun resumeRecording() {
+        TrackRecorder.resume(activity)
+        // The service was waiting (location not allowed then): it starts once it can.
+        TrackRecorder.ensureService(activity)
+        refreshChip()
+        drawNow()
+    }
+
     private fun stopRecording() {
         callbacks.toast(
             when (val result = TrackRecorder.stop(activity)) {
@@ -190,14 +217,42 @@ class TrackFeature(
             return
         }
         // Without precise location nothing is recorded: the service waits until it's allowed.
+        // Kept apart from a pause chosen in the Tracks panel, which needs nothing allowed.
         chipPaused = !hasLocationPermission()
-        chipText.text = if (chipPaused) "Recording paused · allow location"
-        else "Recording ${format().distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)}"
+        val paused = TrackRecorder.isPaused(activity)
+        val distance = format().distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)
+        chipText.text = when {
+            paused -> "Paused · $distance"
+            chipPaused -> "Recording paused · allow location"
+            else -> "Recording $distance"
+        }
+        chipDot.setColor(if (paused) PAUSED_GREY else RECORD_RED)
+        chip.contentDescription = if (paused) "Track paused — open" else "Track recording — open"
         chip.visibility = View.VISIBLE
     }
 
     /** Redraws the trails after a style rebuild. */
-    fun refreshMap() = drawNow()
+    fun refreshMap() {
+        applySpeedColours()
+        drawNow()
+    }
+
+    /** The track layers' colour, by speed band or all one, on the style now showing. */
+    private fun applySpeedColours() {
+        val style = mapHolder.style ?: return
+        runCatching { BaseMapLayers.setTrackSpeedColours(style, speedColours) }
+            .onFailure { DiagnosticLog.logError(TAG, "track colours FAILED", it) }
+    }
+
+    private fun setSpeedColours(on: Boolean) {
+        speedColours = on
+        preferences.edit().putBoolean(KEY_SPEED_COLOURS, on).apply()
+        // The trail not drawn now lets its points go; the other starts from the recording.
+        if (on) liveTrail.reset() else liveSpeedTrail.reset()
+        applySpeedColours()
+        drawNow()
+        shownId?.let { redrawShown(it, fit = null) }
+    }
 
     private fun drawThrottled() {
         val wait = DRAW_EVERY_MS - (SystemClock.elapsedRealtime() - lastDrawAt)
@@ -210,14 +265,26 @@ class TrackFeature(
         val source = mapHolder.style?.getSourceAs<GeoJsonSource>(MapLayerIds.TRACK_SOURCE) ?: return
         val features = mutableListOf<String>()
         // Only the newest live points are thinned and written out again; the saved track not at all.
-        if (isRecording) liveTrail.coordinates(TrackRecorder.points(activity))?.let { features += feature(it, "live") }
-        else liveTrail.reset()
+        if (isRecording) {
+            val points = TrackRecorder.points(activity)
+            if (speedColours) liveSpeedTrail.features(points)?.let { features += it }
+            else liveTrail.coordinates(points)?.let { features += feature(it, "live") }
+        } else {
+            liveTrail.reset()
+            liveSpeedTrail.reset()
+        }
         if (shownId != null) shownFeature?.let { features += it }
         source.setGeoJson("""{"type":"FeatureCollection","features":[${features.joinToString(",")}]}""")
     }
 
-    /** A track as a GeoJSON MultiLineString, thinned for drawing when it is long. Pure: runs off the main thread. */
-    private fun trail(points: List<TrackPoint>, kind: String): String? {
+    /**
+     * A track as a GeoJSON MultiLineString, thinned for drawing when it is long, or with
+     * [bySpeed] as a line for each run in one speed band. Pure: runs off the main thread.
+     */
+    private fun trail(points: List<TrackPoint>, kind: String, bySpeed: Boolean): String? {
+        if (bySpeed) {
+            return TrackSpeedLines.features(points, kind, SIMPLIFY_ABOVE, SIMPLIFY_M).takeIf { it.isNotEmpty() }?.joinToString(",")
+        }
         val lines = TrackMath.segments(points)
             .map { if (it.size > SIMPLIFY_ABOVE) TrackMath.simplify(it, SIMPLIFY_M) else it }
             .filter { it.size >= 2 }
@@ -229,21 +296,34 @@ class TrackFeature(
     private fun feature(coordinates: String, kind: String): String =
         """{"type":"Feature","geometry":{"type":"MultiLineString","coordinates":[$coordinates]},"properties":{"kind":"$kind"}}"""
 
-    private fun showOnChart(summary: TrackSummary) {
-        scope.launch {
-            val points = withContext(Dispatchers.IO) { store.points(summary.id) }
+    private fun showOnChart(summary: TrackSummary) = redrawShown(summary.id, fit = true)
+
+    /**
+     * Works out track [id]'s line and shows it; with [fit] set the chart is fitted to it and the
+     * panels closed (shown from the list), with it null the line is only redrawn (colours changed).
+     */
+    private fun redrawShown(id: String, fit: Boolean?) {
+        shownJob?.cancel()
+        val bySpeed = speedColours
+        shownJob = scope.launch {
+            val points = withContext(Dispatchers.IO) { store.points(id) }
+            if (fit == null && shownId != id) return@launch
             if (points.size < 2) return@launch callbacks.toast("That track has no points")
             // Thinned and written out once, here and off the main thread, not on every redraw.
-            val feature = withContext(Dispatchers.Default) { trail(points, "saved") }
-            shownId = summary.id
+            val feature = withContext(Dispatchers.Default) { trail(points, "saved", bySpeed) }
+            if (fit == null && shownId != id) return@launch
+            shownId = id
             shownFeature = feature
             drawNow()
-            callbacks.closePanels()
-            callbacks.fit(points.map { RoutePoint(it.lat, it.lng) })
+            if (fit == true) {
+                callbacks.closePanels()
+                callbacks.fit(points.map { RoutePoint(it.lat, it.lng) })
+            }
         }
     }
 
     private fun hideFromChart() {
+        shownJob?.cancel()
         shownId = null
         shownFeature = null
         drawNow()
@@ -257,8 +337,9 @@ class TrackFeature(
         val f = format()
         if (isRecording) {
             val started = TrackRecorder.startedMillis(activity)
+            val paused = TrackRecorder.isPaused(activity)
             body.addView(TextView(activity).apply {
-                text = "Recording · ${f.distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)}"
+                text = "${if (paused) "Paused" else "Recording"} · ${f.distance(TrackRecorder.distanceM(activity) / METRES_PER_NM)}"
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(palette.primaryText)
@@ -266,7 +347,8 @@ class TrackFeature(
             })
             body.addView(panels.caption(
                 "Started ${time(started)} · ${TrackMath.duration(System.currentTimeMillis() - started)} so far. " +
-                    "Keeps recording with the screen off; stop it from here or the notification.",
+                    if (paused) "Nothing is recorded until you resume; the pause leaves a gap in the line and isn't counted in the distance or moving time."
+                    else "Keeps recording with the screen off; pause or stop it from here or the notification.",
                 topPaddingDp = 0
             ))
             if (!hasLocationPermission()) {
@@ -279,10 +361,16 @@ class TrackFeature(
                     callbacks.startGps()
                 }, fullWidth())
             }
-            body.addView(button("Stop and save", primary = true) {
+            val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            controls.addView(button(if (paused) "Resume" else "Pause") {
+                if (paused) resumeRecording() else pauseRecording()
+                show()
+            }, weighted())
+            controls.addView(button("Stop and save", primary = true) {
                 stopRecording()
                 show()
-            }, fullWidth())
+            }, weighted(start = 8))
+            body.addView(controls, fullWidth())
         } else {
             body.addView(panels.caption(
                 "Records where the boat goes, even with the screen off. Show a trip on the chart later, or share it as a GPX file.",
@@ -300,6 +388,13 @@ class TrackFeature(
                 show()
             }, fullWidth(top = 8))
         }
+
+        body.addView(panels.sectionHeader("ON THE CHART"))
+        panels.addRow(body, panels.row("Colour by speed", if (speedColours) "On: blue when slow, through to red when fast" else "Off") {
+            setSpeedColours(!speedColours)
+            show()
+        })
+        if (speedColours) panels.addRow(body, speedKey())
 
         body.addView(panels.sectionHeader("SAVED TRACKS"))
         val tracks = store.summaries()
@@ -328,6 +423,7 @@ class TrackFeature(
             stats.addView(stat("Top speed", f.speed(track.topSpeedMs * MS_TO_KNOTS)))
         }
         panels.addRow(body, stats)
+        if (speedColours && track.startMillis > 0) panels.addRow(body, speedKey())
 
         body.addView(button("Show on chart", primary = true) {
             dialog.dismiss()
@@ -426,6 +522,34 @@ class TrackFeature(
 
     private fun time(millis: Long) = SimpleDateFormat("HH:mm", Locale.US).format(Date(millis))
 
+    /** The speed colours' key, slow to fast, in the user's speed unit. */
+    private fun speedKey(): View {
+        val labels = TrackSpeedLines.keyLabels { format().speed(it) }
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            contentDescription = "Speed colours: ${TrackSpeedLines.keyDescription(labels)}"
+            labels.forEachIndexed { band, label ->
+                addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    addView(View(activity).apply {
+                        background = activity.roundedBackground(Color.parseColor(TrackSpeedLines.COLOURS[band]), null, 2)
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, activity.dp(6)))
+                    addView(TextView(activity).apply {
+                        text = label
+                        textSize = 11f
+                        maxLines = 2
+                        setTextColor(palette.secondaryText)
+                        setPadding(0, activity.dp(3), 0, 0)
+                    })
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (band > 0) marginStart = activity.dp(4)
+                })
+            }
+        }
+    }
+
     private fun stat(label: String, value: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(0, activity.dp(5), 0, activity.dp(5))
@@ -466,5 +590,8 @@ class TrackFeature(
         const val SIMPLIFY_ABOVE = 1_500
         const val SIMPLIFY_M = 2.0
         const val RECORD_RED = 0xFFEF4444.toInt()
+        const val PAUSED_GREY = 0xFF9CA3AF.toInt()
+        /** In the main preferences, so it goes into backups. */
+        const val KEY_SPEED_COLOURS = "track_speed_colours"
     }
 }

@@ -45,6 +45,44 @@ object TrackRecorder {
 
     fun startedMillis(context: Context): Long = prefs(context).getLong(KEY_STARTED, 0L)
 
+    /** Recording, but paused by the person: fixes are ignored until [resume]. */
+    fun isPaused(context: Context): Boolean = isRecording(context) && pauseState(context).paused
+
+    private fun pauseState(context: Context): TrackPauseState = prefs(context).let {
+        TrackPauseState(paused = it.getBoolean(KEY_PAUSED, false), breakNext = it.getBoolean(KEY_BREAK_NEXT, false))
+    }
+
+    private fun savePauseState(context: Context, state: TrackPauseState) {
+        prefs(context).edit().putBoolean(KEY_PAUSED, state.paused).putBoolean(KEY_BREAK_NEXT, state.breakNext).apply()
+    }
+
+    /**
+     * Pauses the recording: nothing is recorded until [resume], and the line breaks across the
+     * pause. The service stays in the foreground but turns the GPS off. @return false when not
+     * recording or already paused.
+     */
+    fun pause(context: Context): Boolean {
+        if (!isRecording(context)) return false
+        val state = pauseState(context)
+        if (state.paused) return false
+        savePauseState(context, state.pause())
+        notifyListeners()
+        return true
+    }
+
+    /** Carries on after [pause]: the next point starts a new line. @return false when it wasn't paused. */
+    fun resume(context: Context): Boolean {
+        if (!isRecording(context)) return false
+        val state = pauseState(context)
+        if (!state.paused) return false
+        savePauseState(context, state.resume())
+        load(context)
+        // The first fix after a pause starts the new line wherever the boat is now.
+        filter = TrackFilter()
+        notifyListeners()
+        return true
+    }
+
     /** The live track so far (main thread). */
     fun points(context: Context): List<TrackPoint> {
         load(context)
@@ -121,7 +159,8 @@ object TrackRecorder {
             DiagnosticLog.logError(TAG, "couldn't save the track", e)
             return StopResult.Failed
         }
-        prefs(context).edit().remove(KEY_ID).remove(KEY_NAME).remove(KEY_STARTED).apply()
+        prefs(context).edit().remove(KEY_ID).remove(KEY_NAME).remove(KEY_STARTED)
+            .remove(KEY_PAUSED).remove(KEY_BREAK_NEXT).apply()
         context.stopService(Intent(context, TrackRecordingService::class.java))
         TrackRecordingService.cancelPausedNotice(context)
         loadedId = null
@@ -134,19 +173,24 @@ object TrackRecorder {
     /** A GPS fix from the service. */
     fun onFix(context: Context, location: Location) {
         val id = activeId(context) ?: return
+        // Paused: a fix still on its way from before the GPS was turned off is ignored.
+        val state = pauseState(context)
+        if (state.paused) return
         load(context)
-        val point = filter.accept(
+        val accepted = filter.accept(
             // The phone's clock, not the fix's: some GPS chips report dates years out (week rollover).
             System.currentTimeMillis(),
             location.latitude,
             location.longitude,
             if (location.hasAccuracy()) location.accuracy.toDouble() else null
         ) ?: return
+        val point = state.mark(accepted) ?: return
         // A point that couldn't be written isn't counted either: the distance shown is what is kept.
         val written = runCatching { store(context).append(id, point) }
             .onFailure { DiagnosticLog.logError(TAG, "couldn't write a track point", it) }
             .isSuccess
         if (!written) return
+        if (point.breakBefore) savePauseState(context, state.written())
         livePoints.lastOrNull()?.let { previous ->
             if (!TrackMath.isGap(previous, point)) distanceM += TrackMath.distanceM(previous, point)
         }
@@ -165,7 +209,8 @@ object TrackRecorder {
             livePoints += store(context).points(id)
             distanceM = TrackMath.summarise(id, "", livePoints).distanceM
         }
-        filter = TrackFilter(livePoints.lastOrNull())
+        // Resumed but nothing recorded since: the next fix starts the new line wherever it is.
+        filter = if (pauseState(context).breakNext) TrackFilter() else TrackFilter(livePoints.lastOrNull())
     }
 
     private fun uniqueName(context: Context, base: String): String {
@@ -181,4 +226,6 @@ object TrackRecorder {
     private const val KEY_ID = "id"
     private const val KEY_NAME = "name"
     private const val KEY_STARTED = "started"
+    private const val KEY_PAUSED = "paused"
+    private const val KEY_BREAK_NEXT = "break_next"
 }

@@ -1,5 +1,6 @@
 package au.opendepth.app.storage
 
+import au.opendepth.app.track.TrackMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -72,5 +73,30 @@ class GpxImporterTest {
             """<?xml version="1.0"?><!DOCTYPE gpx [<!ENTITY x SYSTEM "file:///etc/passwd">]>
             <gpx><wpt lat="1" lon="1"><name>&x;</name></wpt></gpx>"""
         )
+    }
+
+    @Test
+    fun `a later trkseg starts a new line`() {
+        val result = parse(
+            """
+            <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+              <trk><name>Two legs</name>
+                <trkseg>
+                  <trkpt lat="-33.850" lon="151.300"><time>2024-06-21T03:15:00Z</time></trkpt>
+                  <trkpt lat="-33.851" lon="151.300"><time>2024-06-21T03:15:10Z</time></trkpt>
+                </trkseg>
+                <trkseg>
+                  <trkpt lat="-33.852" lon="151.300"><time>2024-06-21T03:15:20Z</time></trkpt>
+                  <trkpt lat="-33.853" lon="151.300"><time>2024-06-21T03:15:30Z</time></trkpt>
+                  <trkpt lat="-33.854" lon="151.300"><time>2024-06-21T03:15:40Z</time></trkpt>
+                </trkseg>
+                <trkseg/>
+              </trk>
+            </gpx>
+            """.trimIndent()
+        )
+        val points = result.tracks.single().points
+        assertEquals(listOf(false, false, true, false, false), points.map { it.breakBefore })
+        assertEquals(listOf(2, 3), TrackMath.segments(points).map { it.size })
     }
 }

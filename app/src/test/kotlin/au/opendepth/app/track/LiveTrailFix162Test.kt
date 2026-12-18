@@ -1,14 +1,17 @@
 package au.opendepth.app.track
 
+import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The live trail is kept as it grows instead of being worked out again from the whole track on every redraw. */
 class LiveTrailFix162Test {
 
-    private val lat0 = -19.0
-    private val lng0 = 147.0
+    /** The Whitsundays. */
+    private val lat0 = -20.3
+    private val lng0 = 148.9
     private val start = 1_700_000_000_000L
 
     /** [metres] north of the start. */
@@ -104,5 +107,101 @@ class LiveTrailFix162Test {
         assertEquals(wholeTrack(longer), trail.coordinates(longer))
         trail.reset()
         assertEquals(wholeTrack(old), trail.coordinates(old))
+    }
+
+    // Coloured by speed ------------------------------------------------------------------------
+
+    /** What the saved-track drawing gives for [points]: the features joined, or null for none. */
+    private fun batch(points: List<TrackPoint>): String? =
+        TrackSpeedLines.features(points, "live", simplifyAbove = 1_500, toleranceM = 2.0).takeIf { it.isNotEmpty() }?.joinToString(",")
+
+    /** [count] points heading north at [knots], 10 s apart, carrying on from [from]; every other one 20 m east with [zigzag]. */
+    private fun leg(knots: Double, count: Int, from: TrackPoint, zigzag: Boolean = false, breakFirst: Boolean = false): List<TrackPoint> {
+        val stepM = knots / 1.943844 * 10
+        val east = 20.0 / (111_195.0 * Math.cos(Math.toRadians(lat0)))
+        return (1..count).map { i ->
+            TrackPoint(
+                from.timeMillis + i * 10_000L,
+                from.lat + stepM * i / 111_195.0,
+                if (zigzag && i % 2 == 1) lng0 + east else lng0,
+                breakBefore = breakFirst && i == 1
+            )
+        }
+    }
+
+    /** A trip of slow and fast stretches, a pause and a lost-GPS gap. */
+    private fun trip(stretches: Int, perStretch: Int): List<TrackPoint> {
+        val points = mutableListOf(TrackPoint(start, lat0, lng0))
+        for (k in 0 until stretches) {
+            val knots = if (k % 2 == 0) 4.0 else 15.0
+            val from = points.last()
+            points += when (k) {
+                stretches / 2 -> leg(knots, perStretch, from, zigzag = k % 3 == 0, breakFirst = true)
+                stretches - 2 -> afterGap(from, 1).let { gap -> gap + leg(knots, perStretch - 1, gap.last()) }
+                else -> leg(knots, perStretch, from, zigzag = k % 3 == 0)
+            }
+        }
+        return points
+    }
+
+    private fun lineCoordinates(features: String): List<List<Pair<Double, Double>>> =
+        JsonParser.parseString("[$features]").asJsonArray.map { f ->
+            f.asJsonObject.getAsJsonObject("geometry").getAsJsonArray("coordinates").map { it.asJsonArray.let { c -> c[0].asDouble to c[1].asDouble } }
+        }
+
+    @Test
+    fun `coloured by speed, short of a chunk it draws exactly what a saved track gives, redraw after redraw`() {
+        val all = trip(stretches = 8, perStretch = 25)
+        val trail = LiveSpeedTrail(chunk = 1_500, toleranceM = 2.0, kind = "live")
+        val live = mutableListOf<TrackPoint>()
+        assertNull(trail.features(live))
+        all.forEach { point ->
+            live += point
+            assertEquals(batch(live), trail.features(live))
+        }
+        // Several bands, and the pause and the gap both break the line.
+        val text = trail.features(live)!!
+        assertTrue(text.contains("\"b\":1") && text.contains("\"b\":3"))
+    }
+
+    @Test
+    fun `coloured by speed, a long track is banded a chunk at a time, the same fed point by point or all at once`() {
+        val points = trip(stretches = 20, perStretch = 150)
+        val stepwise = LiveSpeedTrail(chunk = 50, toleranceM = 2.0, kind = "live")
+        val live = mutableListOf<TrackPoint>()
+        var most = 0
+        var total = 0L
+        points.forEach {
+            live += it
+            stepwise.features(live)
+            most = maxOf(most, stepwise.lastWorked)
+            total += stepwise.lastWorked
+        }
+        val atOnce = LiveSpeedTrail(chunk = 50, toleranceM = 2.0, kind = "live").features(points)
+        assertEquals(atOnce, stepwise.features(live))
+        // Steps already banded aren't worked out again: a redraw does at most a chunk's worth,
+        // and the whole trip a few steps for each point, not ever more as it grows.
+        assertTrue("most $most", most <= 50 + 15)
+        assertTrue("total $total", total < 6L * points.size)
+        // It draws the same points as the plain line, thinned the same way.
+        val plain = LiveTrail(chunk = 50, toleranceM = 2.0).coordinates(points)!!
+        val plainLines = JsonParser.parseString("[$plain]").asJsonArray
+            .map { line -> line.asJsonArray.map { c -> c.asJsonArray[0].asDouble to c.asJsonArray[1].asDouble } }
+        val banded = lineCoordinates(atOnce!!)
+        val joined = mutableListOf<Pair<Double, Double>>()
+        banded.forEach { line -> joined += if (joined.isNotEmpty() && joined.last() == line.first()) line.drop(1) else line }
+        assertEquals(plainLines.flatten(), joined)
+    }
+
+    @Test
+    fun `coloured by speed, a stopped recording and the next start afresh`() {
+        val trail = LiveSpeedTrail(chunk = 1_500, toleranceM = 2.0, kind = "live")
+        val old = trip(stretches = 4, perStretch = 10)
+        trail.features(old)
+        assertNull(trail.features(emptyList()))
+        val next = leg(6.0, 12, TrackPoint(start + 86_400_000L, lat0 + 0.05, lng0))
+        assertEquals(batch(next), trail.features(next))
+        trail.reset()
+        assertEquals(batch(old), trail.features(old))
     }
 }

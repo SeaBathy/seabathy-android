@@ -47,11 +47,14 @@ object GpxImporter {
             if (points.size < 2) null else ImportedRoute(rte.childText("name"), points)
         }
         val tracks = root.childElements("trk").mapNotNull { trk ->
-            val points = trk.childElements("trkseg").flatMap { seg ->
-                seg.childElements("trkpt").mapNotNull { pt ->
+            val points = mutableListOf<TrackPoint>()
+            trk.childElements("trkseg").forEach { seg ->
+                val segment = seg.childElements("trkpt").mapNotNull { pt ->
                     val (lat, lng) = pt.latLng() ?: return@mapNotNull null
                     TrackPoint(pt.childText("time")?.let(::parseTime) ?: 0L, lat, lng)
                 }
+                // A later <trkseg> (a pause, or lost GPS) starts a new line, not a jump across.
+                segment.forEachIndexed { i, p -> points += if (i == 0 && points.isNotEmpty()) p.copy(breakBefore = true) else p }
             }
             if (points.size < 2) null else ImportedTrack(trk.childText("name"), points)
         }

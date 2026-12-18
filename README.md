@@ -266,7 +266,10 @@ can't sound if the phone is off or flat, or if a battery saver stops SeaBathy, s
 <summary><b>Record a track</b></summary>
 
 **Settings** → **Tracks** → **Start recording**. It records with the screen off, shown by a
-notification. **Stop and save** when you're done, then show it on the chart or **Share GPX**.
+notification. **Pause** and **Resume** from the panel or the notification: the pause leaves a gap in
+the line and isn't counted in the totals. **Stop and save** when you're done, then show it on the
+chart or **Share GPX**. **Colour by speed** draws the line blue when slow through to red when fast,
+with a key in your speed unit.
 </details>
 
 <details>
@@ -329,7 +332,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Live navigation: DTW, BTW, XTE, SOG, COG, VMG, TTG and ETA, with arrival, off-course and shallow-water alarms (draft plus margin, tide included)
 - Boat profile: cruise speed, fuel burn, tank and reserve, draft and safety margin; true or magnetic bearings; course-up; night red filter
 - Anchor alarm with a swing circle, working with the screen off (an aid only, it can fail)
-- Track recording with the screen off; tracks shown on the chart or shared as GPX
+- Track recording with the screen off, with pause and resume; tracks shown on the chart (coloured by speed if you like) or shared as GPX
 </details>
 
 <details>

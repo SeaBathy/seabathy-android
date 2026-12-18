@@ -53,8 +53,8 @@ object GpxExporter {
     }
 
     /**
-     * A recorded track: one `<trkseg>` per stretch without a long GPS gap,
-     * each point with its UTC time.
+     * A recorded track: one `<trkseg>` per stretch without a long GPS gap
+     * or a pause, each point with its UTC time.
      */
     fun buildTrack(name: String, points: List<TrackPoint>): String {
         val gpx = header()

@@ -2,6 +2,7 @@ package au.opendepth.app.util
 
 import au.opendepth.app.model.RoutePoint
 import au.opendepth.app.model.Waypoint
+import au.opendepth.app.track.TrackPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -145,5 +146,16 @@ class GpxExporterTest {
         val gpx = GpxExporter.build(listOf(waypoint("No notes", desc = "  ")), emptyList())
 
         assertFalse(gpx.contains("<desc>"))
+    }
+
+    @Test
+    fun `a paused track is written as two segments`() {
+        // Off Sydney, 10 s apart; the third point is the first after a pause (only 10 s and 30 m on).
+        val points = (0 until 5).map { i -> TrackPoint(1_700_000_000_000L + i * 10_000L, -33.85 + i * 0.00027, 151.3, breakBefore = i == 2) }
+        val doc = parse(GpxExporter.buildTrack("Harbour", points))
+        val segments = doc.getElementsByTagName("trkseg")
+        assertEquals(2, segments.length)
+        assertEquals(2, (segments.item(0) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
+        assertEquals(3, (segments.item(1) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
     }
 }

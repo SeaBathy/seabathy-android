@@ -7,8 +7,11 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** One recorded position. */
-data class TrackPoint(val timeMillis: Long, val lat: Double, val lng: Double)
+/**
+ * One recorded position. [breakBefore] marks the first point after a pause (or a later GPX
+ * `<trkseg>`): the line breaks there, and nothing between the two points counts.
+ */
+data class TrackPoint(val timeMillis: Long, val lat: Double, val lng: Double, val breakBefore: Boolean = false)
 
 /** A saved track as listed: the points live in their own file. */
 data class TrackSummary(
@@ -83,9 +86,9 @@ object TrackMath {
         return 2 * EARTH_RADIUS_M * asin(sqrt(h.coerceIn(0.0, 1.0)))
     }
 
-    /** True when [b] follows [a] after lost GPS rather than steady recording. */
+    /** True when [b] follows [a] after a pause, or after lost GPS rather than steady recording. */
     fun isGap(a: TrackPoint, b: TrackPoint): Boolean =
-        b.timeMillis - a.timeMillis > GAP_MS && distanceM(a, b) > GAP_JUMP_M
+        b.breakBefore || (b.timeMillis - a.timeMillis > GAP_MS && distanceM(a, b) > GAP_JUMP_M)
 
     /** The track split wherever [isGap]. */
     fun segments(points: List<TrackPoint>): List<List<TrackPoint>> {
@@ -215,21 +218,56 @@ object TrackMath {
     }
 }
 
-/** A track's points as text, one "time,lat,lng" line each, so recording only ever appends. */
+/**
+ * A track's points as text, one "time,lat,lng" line each, so recording only ever appends. The
+ * first point after a pause has a fourth column, ",1"; older builds read the first three only.
+ */
 object TrackCodec {
 
-    fun line(point: TrackPoint): String = "${point.timeMillis},${point.lat},${point.lng}\n"
+    fun line(point: TrackPoint): String =
+        if (point.breakBefore) "${point.timeMillis},${point.lat},${point.lng},1\n"
+        else "${point.timeMillis},${point.lat},${point.lng}\n"
 
-    /** Reads the lines back, skipping any that are damaged (a half-written last line, say). */
-    fun parse(text: String): List<TrackPoint> = text.lineSequence().mapNotNull { line ->
-        val parts = line.split(',')
-        if (parts.size < 3) return@mapNotNull null
-        val time = parts[0].trim().toLongOrNull() ?: return@mapNotNull null
-        val lat = parts[1].trim().toDoubleOrNull() ?: return@mapNotNull null
-        val lng = parts[2].trim().toDoubleOrNull() ?: return@mapNotNull null
-        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return@mapNotNull null
-        TrackPoint(time, lat, lng)
-    }.toList()
+    /**
+     * Reads the lines back, skipping any that are damaged. Every line is written with its
+     * newline, so a last line without one was cut off part way (the phone died mid-write) and
+     * is skipped too: cut before its ",1" it would otherwise lose the break.
+     */
+    fun parse(text: String): List<TrackPoint> {
+        val whole = if (text.isEmpty() || text.endsWith('\n')) text else text.substring(0, text.lastIndexOf('\n') + 1)
+        return whole.lineSequence().mapNotNull { line ->
+            val parts = line.split(',')
+            if (parts.size < 3) return@mapNotNull null
+            val time = parts[0].trim().toLongOrNull() ?: return@mapNotNull null
+            val lat = parts[1].trim().toDoubleOrNull() ?: return@mapNotNull null
+            val lng = parts[2].trim().toDoubleOrNull() ?: return@mapNotNull null
+            if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return@mapNotNull null
+            TrackPoint(time, lat, lng, breakBefore = parts.getOrNull(3)?.trim() == "1")
+        }.toList()
+    }
+}
+
+/**
+ * Whether a recording is paused, and whether the next point starts a new line because it
+ * comes after a resume. Kept by [TrackRecorder] in its own preferences, so a pause lasts
+ * through a restart.
+ */
+data class TrackPauseState(val paused: Boolean = false, val breakNext: Boolean = false) {
+
+    fun pause(): TrackPauseState = if (paused) this else copy(paused = true)
+
+    /** Recording again: the next point recorded starts a new line, leaving a gap over the pause. */
+    fun resume(): TrackPauseState = if (paused) TrackPauseState(paused = false, breakNext = true) else this
+
+    /** The point to record for a fix the filter took: none while paused, and the first after a resume breaks the line. */
+    fun mark(point: TrackPoint): TrackPoint? = when {
+        paused -> null
+        breakNext -> point.copy(breakBefore = true)
+        else -> point
+    }
+
+    /** Once [mark]'s point is written: the break is made. */
+    fun written(): TrackPauseState = if (breakNext) copy(breakNext = false) else this
 }
 
 /**

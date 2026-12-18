@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import au.opendepth.app.track.TrackSpeedLines
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
@@ -78,6 +79,26 @@ object BaseMapLayers {
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
                 )
         )
+    }
+
+    /**
+     * The track lines in their speed band's colour (the features' "b", see [TrackSpeedLines]),
+     * or all in the track colour. A line without a band (no times, or colours off) keeps the
+     * track colour. The saved track stays dashed either way.
+     */
+    fun setTrackSpeedColours(style: Style, on: Boolean) {
+        val colour = if (on) {
+            PropertyFactory.lineColor(
+                Expression.match(
+                    Expression.get("b"),
+                    Expression.color(Color.parseColor(TRACK)),
+                    *TrackSpeedLines.COLOURS.mapIndexed { band, hex -> Expression.stop(band, Expression.color(Color.parseColor(hex))) }.toTypedArray()
+                )
+            )
+        } else {
+            PropertyFactory.lineColor(TRACK)
+        }
+        for (id in listOf(MapLayerIds.TRACK_LIVE, MapLayerIds.TRACK_SAVED)) style.getLayer(id)?.setProperties(colour)
     }
 
     /** The anchor alarm's swing circle and the anchor itself. */

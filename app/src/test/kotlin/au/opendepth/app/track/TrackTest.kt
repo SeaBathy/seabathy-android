@@ -3,6 +3,7 @@ package au.opendepth.app.track
 import au.opendepth.app.storage.GpxImporter
 import au.opendepth.app.util.GpxExporter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -15,8 +16,9 @@ class TrackTest {
     @get:Rule
     val temp = TemporaryFolder()
 
-    private val lat0 = -19.0
-    private val lng0 = 147.0
+    /** The Whitsundays. */
+    private val lat0 = -20.3
+    private val lng0 = 148.9
 
     /** [metres] north of the start. */
     private fun north(metres: Double) = lat0 + metres / 111_195.0
@@ -149,5 +151,100 @@ class TrackTest {
             assertEquals(e.lat, a.lat, 1e-7)
             assertEquals(e.lng, a.lng, 1e-7)
         }
+    }
+
+    // Pause and resume -----------------------------------------------------------------------
+
+    /** [count] points on from [from] at [knots], 10 s apart, the first marked as after a pause. */
+    private fun resumed(from: TrackPoint, afterS: Long, movedM: Double, knots: Double, count: Int): List<TrackPoint> {
+        val first = TrackPoint(from.timeMillis + afterS * 1000, from.lat + movedM / 111_195.0, lng0, breakBefore = true)
+        val stepM = knots / 1.943844 * 10
+        return listOf(first) + (1 until count).map { i -> TrackPoint(first.timeMillis + i * 10_000L, first.lat + stepM * i / 111_195.0, lng0) }
+    }
+
+    @Test
+    fun `codec keeps a pause's break and reads older lines as before`() {
+        val points = run(knots = 3.0, count = 4).toMutableList()
+        points[2] = points[2].copy(breakBefore = true)
+        val lines = points.map { TrackCodec.line(it) }
+        assertTrue(lines[2].endsWith(",1\n"))
+        assertEquals(2, lines[1].count { it == ',' })
+        val text = lines.joinToString("")
+        assertEquals(points, TrackCodec.parse(text))
+        // A file from before pauses existed reads the same.
+        assertEquals(listOf(TrackPoint(1_700_000_000_000L, -20.3, 148.9)), TrackCodec.parse("1700000000000,-20.3,148.9\n"))
+        // A last line cut off before its newline (the phone died mid-write) is skipped, even when
+        // its numbers are all there: it may have lost its ",1".
+        assertEquals(points, TrackCodec.parse(text + "1700000100000,-20.29,148.9"))
+        assertEquals(points, TrackCodec.parse(text + "1700000100000,-20.29,148.9,"))
+        assertEquals(points, TrackCodec.parse(text + "1700000100000,-20.29,148.9,1"))
+    }
+
+    @Test
+    fun `a pause is a gap`() {
+        val a = TrackPoint(1_000_000L, lat0, lng0)
+        val b = TrackPoint(1_010_000L, north(30.0), lng0, breakBefore = true)
+        assertTrue(TrackMath.isGap(a, b))
+        assertFalse(TrackMath.isGap(a, b.copy(breakBefore = false)))
+    }
+
+    @Test
+    fun `the distance and time over a pause are left out of the totals`() {
+        val first = run(knots = 6.0, count = 31) // 5 minutes
+        // Paused for 5 minutes while the boat ran 1.5 km on (not a lost-GPS gap: under 10 minutes).
+        val second = resumed(first.last(), afterS = 300, movedM = 1_500.0, knots = 6.0, count = 31)
+        val s = TrackMath.summarise("id", "Trip", first + second)
+        assertEquals(listOf(31, 31), TrackMath.segments(first + second).map { it.size })
+        val legM = 6 / 1.943844 * 300
+        assertEquals(2 * legM, s.distanceM, 3.0)
+        assertEquals(600_000L, s.movingMillis)
+        // Without the pause the run between would have counted.
+        val joined = TrackMath.summarise("id", "Trip", first + second.mapIndexed { i, p -> if (i == 0) p.copy(breakBefore = false) else p })
+        assertEquals(2 * legM + 1_500.0, joined.distanceM, 3.0)
+    }
+
+    @Test
+    fun `the top speed never spans a pause`() {
+        val first = run(knots = 4.0, count = 20)
+        // Resumed 20 s later 600 m on: about 58 kn across the pause.
+        val second = resumed(first.last(), afterS = 20, movedM = 600.0, knots = 4.0, count = 20)
+        assertEquals(4.0, TrackMath.maxSpeedMs(first + second) * 1.943844, 0.05)
+        assertTrue(TrackMath.maxSpeedMs(first + second.mapIndexed { i, p -> if (i == 0) p.copy(breakBefore = false) else p }) * 1.943844 > 20)
+    }
+
+    @Test
+    fun `fixes while paused are ignored and the first after resuming breaks the line`() {
+        val p = TrackPoint(1_000_000L, lat0, lng0)
+        var state = TrackPauseState()
+        assertEquals(p, state.mark(p))
+        state = state.pause()
+        assertTrue(state.paused)
+        assertNull(state.mark(p))
+        assertEquals(state, state.pause())
+        state = state.resume()
+        assertFalse(state.paused)
+        assertTrue(state.mark(p)!!.breakBefore)
+        // Paused again before a fix came: the break still waits for the next point.
+        state = state.pause().resume()
+        assertTrue(state.mark(p)!!.breakBefore)
+        state = state.written()
+        assertFalse(state.mark(p)!!.breakBefore)
+        // Resuming when not paused changes nothing.
+        assertEquals(TrackPauseState(), TrackPauseState().resume())
+    }
+
+    @Test
+    fun `a pause is kept on disk, left out of the saved totals and shared as two segments`() {
+        val store = TrackStore(temp.root)
+        val first = run(knots = 6.0, count = 31)
+        val second = resumed(first.last(), afterS = 300, movedM = 1_500.0, knots = 6.0, count = 31)
+        (first + second).forEach { store.append("p", it) }
+        assertEquals(first + second, store.points("p"))
+        val saved = store.finish("p", "Paused trip")!!
+        assertEquals(2 * 6 / 1.943844 * 300, saved.distanceM, 3.0)
+        val gpx = GpxExporter.buildTrack("Paused trip", store.points("p"))
+        assertEquals(2, Regex("<trkseg>").findAll(gpx).count())
+        val back = GpxImporter.parse(gpx.byteInputStream()).tracks.single().points
+        assertEquals((first + second).map { it.breakBefore }, back.map { it.breakBefore })
     }
 }

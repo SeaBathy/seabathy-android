@@ -38,6 +38,14 @@
   where the seabed rises above it, gaps where there is no survey, a tick where each leg ends, and
   the depth at any place as you drag along it. In **Legs**, tap a leg for its profile, or **Profile
   of the whole route**. It reads only the depths already on the phone; hidden layers aren't read.
+- **Pause a track**, from the Tracks panel or the notification; the pause leaves a gap in the line
+  and is left out of the distance, moving time and top speed. While paused the GPS is off, the chip
+  says "Paused" and the notification has Resume and Stop and save; the pause lasts through a
+  restart. Shared as GPX, a paused track has a segment each side of the pause, and a GPX track's
+  segments are kept apart when it is imported. **Tracks coloured by speed** (Tracks > Colour by
+  speed): the live and saved lines run blue under 2 kn, green to 6, yellow to 12, orange to 20 and
+  red above, from the speed over at least 30 s, with a key in your speed unit. A saved track stays
+  dashed; one without times keeps the plain colour.
 
 ## 1.6.3 — 2026-12-17
 
