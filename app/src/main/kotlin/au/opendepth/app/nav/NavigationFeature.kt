@@ -473,7 +473,8 @@ class NavigationFeature(
         val worst = depths[index]!!
         val leg = plan.legs[index]
         val chartDepth = -worst.shallowestMetres
-        val zone = java.time.ZoneId.systemDefault()
+        // To the end of tomorrow in the zone times are shown in, as the bar and its list are.
+        val zone = au.opendepth.app.util.DisplayTime.zoneId
         val until = java.time.Instant.ofEpochMilli(departure).atZone(zone).toLocalDate().plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
         val routeTides = tides.routeTides(worst.latitude, worst.longitude)
         val result = (routeTides as? RouteTides.Known)?.let { known ->
@@ -505,6 +506,13 @@ class NavigationFeature(
     }
 
     fun showTides() = tides.show()
+
+    /** The zone times are shown in changed: the tide chip and screen, the navigation display and the route's times follow. */
+    fun timeZoneChanged() {
+        navigation.settingsChanged()
+        tides.timeZoneChanged()
+        showRouteSummary()
+    }
 
     fun showAnchor() = anchor.show()
 

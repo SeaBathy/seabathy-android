@@ -13,10 +13,11 @@ import android.view.View
 import au.opendepth.app.nav.NavFormat
 import au.opendepth.app.nav.NavUnits
 import au.opendepth.app.ui.dpF
+import au.opendepth.app.util.DisplayTime
 import java.text.SimpleDateFormat
-import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -138,7 +139,9 @@ class TideGraphView(context: Context) : View(context) {
     private var dayLabels: List<TideChartSpan.DayLabel> = emptyList()
 
     private fun prepare(curve: TideCurve, from: Long, to: Long) {
-        val key = listOf(curve, from, to, offsetM, days)
+        // Midnights, day names and times in the zone times are shown in.
+        val zone = DisplayTime.zoneId
+        val key = listOf(curve, from, to, offsetM, days, zone.id)
         if (key == preparedFor) return
         val n = TideChartSpan.samples(to - from)
         // Evenly along the window, and exactly where the tides start or stop inside it.
@@ -147,7 +150,8 @@ class TideGraphView(context: Context) : View(context) {
         times.sort()
         samples = times.mapNotNull { t -> curve.heightAt(t)?.let { t to it + offsetM } }
         extremes = curve.extremes(from, to)
-        val zone = ZoneId.systemDefault()
+        val timeZone = TimeZone.getTimeZone(zone)
+        listOf(hourFormat, dayFormat, cursorFormat).forEach { it.timeZone = timeZone }
         ticks = TideChartSpan.ticks(from, to, days, zone)
         dayLabels = if (days > 1) TideChartSpan.dayLabels(from, to, days, zone) else emptyList()
         preparedFor = key

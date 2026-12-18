@@ -24,6 +24,7 @@ import au.opendepth.app.nav.NavFormat
 import au.opendepth.app.nav.NavSettingsRepository
 import au.opendepth.app.nav.NavUnits
 import au.opendepth.app.nav.SeaSpeedUnit
+import au.opendepth.app.util.DisplayTime
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -192,11 +193,12 @@ object ConditionsAlerts {
      * longest run of hours inside the user's hours (sunrise to sunset unless
      * set) with wind, gusts and waves within the limits, if it's at least
      * [AlertRules.minHours] long. The functions give NaN where there's no
-     * forecast (no gusts: no gust limit). Pure, unit-tested.
+     * forecast (no gusts: no gust limit). Days and set hours are in [zone], the
+     * zone times are shown in. Pure, unit-tested.
      */
     fun findWindows(
         times: LongArray, windKn: (Long) -> Double, waveM: (Long) -> Double,
-        rules: AlertRules, now: Long, lat: Double, lng: Double, zone: TimeZone = TimeZone.getDefault(),
+        rules: AlertRules, now: Long, lat: Double, lng: Double, zone: TimeZone = DisplayTime.timeZone,
         gustKn: (Long) -> Double = { Double.NaN },
         windFromDeg: (Long) -> Double = { Double.NaN }
     ): List<GoodWindow> {
@@ -218,9 +220,18 @@ object ConditionsAlerts {
             val dayEnd = cal.timeInMillis
             if (weekday !in rules.weekdays) return@repeat
             val sky = Astro.day(dayStart, lat, lng)
-            val first = rules.fromHour?.let { hourOf(dayStart, dayEnd, it) } ?: (sky.sunrise ?: (dayStart + 6 * HOUR_MS))
+            val sunrise = sky.sunrise ?: (dayStart + 6 * HOUR_MS)
+            val sunset = sky.sunset ?: (dayStart + 18 * HOUR_MS)
+            // A day in a zone far from the place's can start in daylight: its sunset comes before
+            // its sunrise, and the light is at both ends of it.
+            val split = sunrise > sunset
+            fun daylight(t: Long) = if (split) t <= sunset || t >= sunrise else t in sunrise..sunset
+            val first = rules.fromHour?.let { hourOf(dayStart, dayEnd, it) }
             // Sunset: an hour starting before it counts. A set hour: the stretch is over by then.
-            val lastStart = rules.toHour?.let { hourOf(dayStart, dayEnd, it) - HOUR_MS } ?: (sky.sunset ?: (dayStart + 18 * HOUR_MS))
+            val lastStart = rules.toHour?.let { hourOf(dayStart, dayEnd, it) - HOUR_MS }
+            fun inHours(t: Long): Boolean =
+                (if (first != null) t >= first else if (split) daylight(t) else t >= sunrise) &&
+                    (if (lastStart != null) t <= lastStart else if (split) daylight(t) else t <= sunset)
             var best: GoodWindow? = null
             var runStart = -1L
             var runEnd = -1L
@@ -242,7 +253,7 @@ object ConditionsAlerts {
             for (t in times) {
                 if (t < dayStart || t >= dayEnd) continue
                 // An hour counts when it's inside the hours and still to come.
-                val usable = t >= first && t <= lastStart && t + HOUR_MS > now
+                val usable = inHours(t) && t + HOUR_MS > now
                 val wind = windKn(t)
                 val wave = waveM(t)
                 val gust = gustKn(t)
@@ -388,7 +399,7 @@ object ConditionsAlerts {
         prefs.getString(KEY_SEEN, null)?.let { runCatching { gson.fromJson<Map<String, Map<String, List<Long>>>>(it, seenType) }.getOrNull() }.orEmpty()
 
     /** What's new at each place since the user was last told. */
-    fun news(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, now: Long, zone: TimeZone = TimeZone.getDefault()): List<PlaceNews> {
+    fun news(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, now: Long, zone: TimeZone = DisplayTime.timeZone): List<PlaceNews> {
         val told = seen(prefs)
         val today = dayKey(now, zone)
         return results.map { (place, good) -> compare(place, good, told[place.id].orEmpty(), today, now, zone) }
@@ -413,12 +424,12 @@ object ConditionsAlerts {
      * [results] (its forecast couldn't be had this time) keeps what it was told before, so its
      * good days aren't reported again as new next time.
      */
-    fun remember(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, zone: TimeZone = TimeZone.getDefault()) {
+    fun remember(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, zone: TimeZone = DisplayTime.timeZone) {
         val map = seen(prefs) + results.associate { (place, good) -> place.id to good.associate { dayKey(it.day, zone) to listOf(it.from, it.to) } }
         prefs.edit().putString(KEY_SEEN, gson.toJson(map)).apply()
     }
 
-    /** Evening and night: news waits for the morning. */
+    /** Evening and night: news waits for the morning. On the phone's clock, whatever zone times are shown in: it's about not waking anyone. */
     fun quietHours(now: Long, zone: TimeZone = TimeZone.getDefault()): Boolean {
         val hour = Calendar.getInstance(zone).apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
         return hour >= EVENING_HOUR || hour < MORNING_HOUR
@@ -527,7 +538,7 @@ object ConditionsAlerts {
      * One line for a good day, in the user's [units]: "Sat 22 Nov · 06:00–13:00 · wind 8–11 kn SE,
      * gusts 15 · waves 0.6 m".
      */
-    fun line(w: GoodWindow, units: NavUnits = NavUnits(), zone: TimeZone = TimeZone.getDefault()): String {
+    fun line(w: GoodWindow, units: NavUnits = NavUnits(), zone: TimeZone = DisplayTime.timeZone): String {
         val day = SimpleDateFormat("EEE d MMM", Locale.getDefault()).apply { timeZone = zone }
         val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).apply { timeZone = zone }
         val unit = units.wind
@@ -541,10 +552,10 @@ object ConditionsAlerts {
     }
 
     /** "Saturday", "Sat and Sun", "Fri, Sat and Sun", "4 days". */
-    private fun dayNames(days: List<Long>): String {
+    private fun dayNames(days: List<Long>, zone: TimeZone): String {
         val sorted = days.sorted()
-        val long = SimpleDateFormat("EEEE", Locale.getDefault())
-        val short = SimpleDateFormat("EEE", Locale.getDefault())
+        val long = SimpleDateFormat("EEEE", Locale.getDefault()).apply { timeZone = zone }
+        val short = SimpleDateFormat("EEE", Locale.getDefault()).apply { timeZone = zone }
         return when (sorted.size) {
             1 -> long.format(Date(sorted[0]))
             2, 3 -> sorted.dropLast(1).joinToString(", ") { short.format(Date(it)) } + " and " + short.format(Date(sorted.last()))
@@ -572,19 +583,22 @@ object ConditionsAlerts {
             description = "When the forecast at your places is inside your wind and wave limits, or stops being"
         })
         var posted = 0
+        // Days and times in the zone the app shows them in; said when that isn't the phone's.
+        val zone = DisplayTime.timeZone
+        val zoneNote = DisplayTime.header()?.let { "$it. " }.orEmpty()
         for (n in news.filter { it.hasNews }) {
             val place = n.place
             val title = if (n.newDays.isNotEmpty()) {
-                "${place.name}: ${dayNames(n.newDays.map { it.day })} look${if (n.newDays.size == 1) "s" else ""} good"
+                "${place.name}: ${dayNames(n.newDays.map { it.day }, zone)} look${if (n.newDays.size == 1) "s" else ""} good"
             } else {
-                "${place.name}: ${dayNames(n.goneDays)} no longer look${if (n.goneDays.size == 1) "s" else ""} good"
+                "${place.name}: ${dayNames(n.goneDays, zone)} no longer look${if (n.goneDays.size == 1) "s" else ""} good"
             }
-            val dayName = SimpleDateFormat("EEE d MMM", Locale.getDefault())
-            val lines = n.good.sortedBy { it.day }.map { line(it, units) } + n.goneDays.map { "${dayName.format(Date(it))} · no longer looks good" }
+            val dayName = SimpleDateFormat("EEE d MMM", Locale.getDefault()).apply { timeZone = zone }
+            val lines = n.good.sortedBy { it.day }.map { line(it, units, zone) } + n.goneDays.map { "${dayName.format(Date(it))} · no longer looks good" }
             val where = if (place.radiusKm >= 1) "Worst of the forecast within ${place.radiusKm.toInt()} km. " else "Forecast at your spot. "
             val style = NotificationCompat.InboxStyle()
             lines.take(7).forEach { style.addLine(it) }
-            style.setSummaryText(where + "Check it before you go. " + FORECAST_CREDIT)
+            style.setSummaryText(where + zoneNote + "Check it before you go. " + FORECAST_CREDIT)
             val open = PendingIntent.getActivity(
                 context, place.id.hashCode(),
                 Intent(context, MainActivity::class.java)
@@ -621,8 +635,9 @@ object ConditionsAlerts {
                 // are kept back, so the first check after they're allowed brings every good day.
                 if (!quietHours(now)) {
                     if (canNotify(applicationContext)) {
-                        notifyNews(applicationContext, news(prefs, results, now), units(prefs))
-                        remember(prefs, results)
+                        val zone = DisplayTime.timeZone
+                        notifyNews(applicationContext, news(prefs, results, now, zone), units(prefs))
+                        remember(prefs, results, zone)
                     } else {
                         DiagnosticLog.log("Alerts", "news held: notifications off")
                     }

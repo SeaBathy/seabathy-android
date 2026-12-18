@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import au.opendepth.app.backup.AppBackup
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.util.DisplayTime
 
 /** Restores a backup chosen before the restart, before anything reads the settings. */
 class SeaBathyApp : Application() {
@@ -18,6 +19,8 @@ class SeaBathyApp : Application() {
                 getSharedPreferences(MainActivity.CAMERA_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
             }
         }.onFailure { DiagnosticLog.logError(TAG, "restoring the backup FAILED", it) }
+        // After the restore, which may bring a zone; the alert check runs in this process too.
+        runCatching { DisplayTime.load(getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE)) }
     }
 
     private companion object {

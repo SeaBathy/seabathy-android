@@ -5,6 +5,7 @@ import android.widget.TextView
 import au.opendepth.app.settings.DepthDisplayMode
 import au.opendepth.app.settings.VisualSettings
 import au.opendepth.app.util.CoordinateFormatter
+import au.opendepth.app.util.DisplayTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,7 +76,9 @@ class SettingsPanel(
         /** Saves what's on the chart as a GPX file for a chartplotter. */
         val onPlotterExport: (() -> Unit)? = null,
         /** Wrecks, artificial reefs, shark gear, fishing closures and NSW reefs (Australia page). */
-        val fishing: au.opendepth.app.map.FishingLayersController? = null
+        val fishing: au.opendepth.app.map.FishingLayersController? = null,
+        /** The zone times are shown in was changed to the id given ([DisplayTime.PHONE], UTC or a zone). */
+        val onDisplayTimeZoneChanged: ((String) -> Unit)? = null
     )
 
     /**
@@ -399,6 +402,14 @@ class SettingsPanel(
                     callbacks.onConditions()
                 }
             )
+            callbacks.onDisplayTimeZoneChanged?.let { changed ->
+                panels.addRow(body, panels.row(TimeZoneChooser.TITLE, DisplayTime.choiceLabel()) {
+                    TimeZoneChooser(panels).show(DisplayTime.chosen) { id ->
+                        changed(id)
+                        reopen()
+                    }
+                })
+            }
         }
 
         fun australia(body: android.widget.LinearLayout) {
@@ -564,7 +575,7 @@ class SettingsPanel(
             Triple("Depths", "Seabed downloads, your own files, depth colours", ::depths),
             Triple("Online and offline maps", "Satellite and other map layers, save maps offline", ::maps),
             Triple("Boat and navigation", "Boat, units, routes, anchor alarm, tracks, drift planner", ::boat),
-            Triple("Tides and sea conditions", "Tide charts, wind, waves, currents, sea temperature", ::tidesAndSea),
+            Triple("Tides and sea conditions", "Tide charts, wind, waves, currents, sea temperature, time zone", ::tidesAndSea),
             Triple("Australia", "Marine park zones, closures, wrecks, reefs, boat ramps, buoys", ::australia),
             Triple("Waypoints and backup", "Backup, photos, GPX and KML, storage, debug log", ::dataAndBackup),
             Triple(

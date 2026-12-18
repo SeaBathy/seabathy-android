@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.View
 import au.opendepth.app.ui.dpF
+import au.opendepth.app.util.DisplayTime
 import java.util.Calendar
 
 /**
@@ -62,8 +63,8 @@ class TideWindowBar(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, w, barBottom, unknownPaint)
         canvas.drawRect(0f, 0f, x(knownUntilMillis), barBottom, shallowPaint)
         periods.forEach { canvas.drawRect(x(it.startMillis), 0f, x(it.endMillis), barBottom, clearPaint) }
-        // Every six hours, a tick and the hour; at midnight, the day.
-        val cal = Calendar.getInstance().apply {
+        // Every six hours, a tick and the hour; at midnight, the day: in the zone times are shown in.
+        val cal = Calendar.getInstance(DisplayTime.timeZone).apply {
             timeInMillis = fromMillis
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)

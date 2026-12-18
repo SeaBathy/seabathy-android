@@ -1222,6 +1222,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     },
                     onGetSeabed = ::getSeabedDepths,
+                    onDisplayTimeZoneChanged = ::setDisplayTimeZone,
                     dataSources = DataSourceDialog.Callbacks(
                         sources = { dataSourceStore.all },
                         onAdd = { name, urlTemplate, attribution ->
@@ -2413,6 +2414,13 @@ class MainActivity : AppCompatActivity() {
         au.opendepth.app.util.CoordinateFormatter.mode = mode
         mapHolder.map?.cameraPosition?.target?.let { hud.showCoordinates(it.latitude, it.longitude) }
         refreshWaypointPanel()
+    }
+
+    /** The zone times are shown in (Settings > Tides and sea conditions): kept, and the times on screen shown again in it. */
+    private fun setDisplayTimeZone(id: String) {
+        au.opendepth.app.util.DisplayTime.set(preferences, id)
+        navFeature.timeZoneChanged()
+        if (::conditions.isInitialized) conditions.unitsChanged()
     }
 
     // Depth readout --------------------------------------------------------

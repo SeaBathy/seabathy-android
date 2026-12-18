@@ -154,7 +154,8 @@ moon. Near one of about 3,000 tide gauges worldwide the tides are worked out on 
 from the gauge's constants (TICON-4), a year ahead with nothing to download; near a Queensland
 gauge they are Maritime Safety Queensland's official predictions; elsewhere they come from a
 global tide model, and you can save weeks or months ahead for offline use. None of them is
-for navigation.
+for navigation. Tide, forecast, alert and route times are in this phone's time zone, or in UTC or
+any zone you pick in **Settings** → **Tides and sea conditions** → **Time zone for times shown**.
 </details>
 
 <details>
@@ -328,6 +329,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Colour layers with moving flow lines, a time slider and values at the crosshair
 - Labelled temperature lines, a target temperature band, eddy outlines, and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
+- Times in this phone's time zone, UTC or any zone you choose
 </details>
 
 <details>

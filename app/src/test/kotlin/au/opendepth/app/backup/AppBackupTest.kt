@@ -56,6 +56,27 @@ class AppBackupTest {
     }
 
     @Test
+    fun timeZoneForTimesShownRoundTrips() {
+        val from = MemoryPrefs()
+        try {
+            au.opendepth.app.util.DisplayTime.set(from, "Australia/Perth")
+            val bytes = ByteArrayOutputStream().also { AppBackup.write(from, temp.newFolder("tzFrom"), it, "test", 1_000L) }.toByteArray()
+            val files = temp.newFolder("tzTo")
+            AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+            assertTrue(AppBackup.commitStaged(files))
+            val to = MemoryPrefs()
+            assertTrue(AppBackup.applyPending(to, files))
+            assertEquals("Australia/Perth", to.getString(au.opendepth.app.util.DisplayTime.KEY, null))
+            // Read at the next start, as the app does.
+            au.opendepth.app.util.DisplayTime.chosen = au.opendepth.app.util.DisplayTime.PHONE
+            au.opendepth.app.util.DisplayTime.load(to)
+            assertEquals("Australia/Perth", au.opendepth.app.util.DisplayTime.chosen)
+        } finally {
+            au.opendepth.app.util.DisplayTime.chosen = au.opendepth.app.util.DisplayTime.PHONE
+        }
+    }
+
+    @Test
     fun desktopBackupAddsWaypoints() {
         val bytes = zip(
             AppBackup.MANIFEST to """{"format":1,"app":"desktop","created":5,"portable":{"wpts":"[{\"id\":\"a\"},{\"id\":\"b\"}]","saved_routes":"[]"}}"""

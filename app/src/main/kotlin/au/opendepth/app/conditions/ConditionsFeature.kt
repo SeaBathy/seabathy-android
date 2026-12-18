@@ -37,6 +37,7 @@ import au.opendepth.app.ui.applyPrimaryStyle
 import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
+import au.opendepth.app.util.DisplayTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,8 +57,6 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.ImageSource
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -1387,7 +1386,7 @@ class ConditionsFeature(
                 else "Satellite sea maps are off: turn them on in ⚙, then update"
             colour.forecast && forecast == null -> "No forecast saved for this area"
             usesForecast && time > forecast.endMillis + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(forecast.endMillis)}: update it"
-            usesForecast -> clock(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "")
+            usesForecast -> clock(time) + zoneTag(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "")
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
@@ -1549,13 +1548,13 @@ class ConditionsFeature(
         val wanted: Set<String>?
         if (reading === atCrosshair) {
             wanted = if (boxOpen) null else setOfNotNull("Wind", rowNameOf(colour))
-            boxTitle.text = "At the crosshair · " + if (live) "now" else clock(time)
+            boxTitle.text = "At the crosshair · " + if (live) "now" else clock(time) + zoneTag(time)
         } else {
             wanted = if (boxOpen) null else setOfNotNull("Wind", rowNameOf(colour).takeIf { shown })
             boxTitle.text = (
                 if (reading.distanceKm >= 0.5) String.format(Locale.US, if (reading.distanceKm < 10) "Nearest sea, %.1f km" else "Nearest sea, %.0f km", reading.distanceKm)
                 else if (followGps) "At the boat" else "At your spot"
-                ) + " · " + if (live) "now" else clock(time)
+                ) + " · " + if (live) "now" else clock(time) + zoneTag(time)
         }
         showFreshness(a)
         // The card already says when the layer's area is old.
@@ -2046,8 +2045,10 @@ class ConditionsFeature(
 
     private fun hourText(h: Int) = String.format(Locale.US, "%02d:00", h)
 
+    /** Set hours are in the zone times are shown in: it is said when that isn't the phone's. */
     private fun hoursLabel(r: AlertRules) =
-        "${r.fromHour?.let { hourText(it) } ?: "Sunrise"} to ${r.toHour?.let { hourText(it) } ?: "sunset"}"
+        "${r.fromHour?.let { hourText(it) } ?: "Sunrise"} to ${r.toHour?.let { hourText(it) } ?: "sunset"}" +
+            (DisplayTime.tag()?.takeIf { r.fromHour != null || r.toHour != null }?.let { " ($it)" } ?: "")
 
     private fun saveLabel(mode: String) = when (mode) {
         AlertRules.SAVE_WIFI -> "On Wi-Fi only"
@@ -3065,20 +3066,15 @@ class ConditionsFeature(
 
         /** The sun and moon for the day [time] falls in, at about [lat]/[lng] (cached: the box asks often). */
         private fun astroDay(lat: Double, lng: Double, time: Long): Astro.Day {
-            val cal = java.util.Calendar.getInstance().apply {
-                timeInMillis = time
-                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                set(java.util.Calendar.MINUTE, 0)
-                set(java.util.Calendar.SECOND, 0)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
-            val key = String.format(Locale.US, "%d:%.1f:%.1f", cal.timeInMillis, lat, lng)
+            // The day in the zone times are shown in.
+            val start = DisplayTime.startOfDay(time)
+            val key = String.format(Locale.US, "%d:%.1f:%.1f", start, lat, lng)
             astroCache?.takeIf { it.first == key }?.let { return it.second }
-            return Astro.day(cal.timeInMillis, lat, lng).also { astroCache = key to it }
+            return Astro.day(start, lat, lng).also { astroCache = key to it }
         }
 
-        private fun hhmm(millis: Long?): String = if (millis == null) "—" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
-        private fun shortDay(millis: Long): String = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(millis))
+        private fun hhmm(millis: Long?): String = if (millis == null) "—" else DisplayTime.format("HH:mm", millis, Locale.getDefault())
+        private fun shortDay(millis: Long): String = DisplayTime.format("d MMM", millis, Locale.getDefault())
 
         private const val IMAGE_LAYER = "conditions-image"
         private const val ARROW_SOURCE = "conditions-arrows-src"
@@ -3140,10 +3136,13 @@ class ConditionsFeature(
         private const val TICK_MS = 60_000L
         private const val CARD_BOTTOM_DP = 96
 
-        /** In the phone's language at the time, as it can change while the app runs. */
-        private fun clock(millis: Long): String = SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault()).format(Date(millis))
+        /** In the phone's language at the time, as it can change while the app runs, and in the zone times are shown in. */
+        private fun clock(millis: Long): String = DisplayTime.format("EEE d MMM HH:mm", millis, Locale.getDefault())
 
-        private fun day(millis: Long): String = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(millis))
+        private fun day(millis: Long): String = DisplayTime.format("EEE d MMM", millis, Locale.getDefault())
+
+        /** " UTC+10" after a time when times aren't the phone's; else nothing. */
+        private fun zoneTag(millis: Long): String = DisplayTime.tag(millis)?.let { " $it" }.orEmpty()
 
         private fun conditionsThread(name: String, priority: Int) = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
             Thread({

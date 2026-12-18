@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.4 (not released yet)
+
+- **Time zone for times.** Settings > Tides and sea conditions > Time zone for times shown: this
+  phone's (as before), UTC or any zone; tide, forecast, alert and route times follow it. When it
+  isn't the phone's, the tide screen says which zone it is and sea conditions times carry it
+  ("UTC+10"). Alerts still wait for the morning on the phone's clock. Times saved in files (GPX,
+  tracks, photos) are unchanged.
+
 ## 1.6.3 — 2026-12-17
 
 - **Tide gauges built in.** About 3,000 tide gauges worldwide now come with the app, each with

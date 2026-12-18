@@ -305,4 +305,33 @@ class TideChartSpanTest {
         assertEquals("Official tides end Thu 31 Dec 23:50.", TideChartSpan.endCaption(at("2026-12-31T23:50"), now, true, sydney))
         assertEquals("Tides end Sat 2 Jan 2027 10:00. Save offline for longer.", TideChartSpan.endCaption(at("2027-01-02T10:00"), now, false, sydney))
     }
+
+    @Test
+    fun `a zone chosen for times shown gives that zone's midnights, whatever the phone's`() {
+        val phone = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Australia/Sydney"))
+            au.opendepth.app.util.DisplayTime.chosen = "Australia/Perth"
+            val perth = au.opendepth.app.util.DisplayTime.zoneId
+            assertEquals(ZoneId.of("Australia/Perth"), perth)
+            // 07:00 in Sydney is 04:00 the same day in Perth.
+            val now = at("2026-12-17T07:00")
+            val (from, to) = TideChartSpan.window(now, 0, 3, perth)
+            assertEquals(at("2026-12-17T00:00", perth) to at("2026-12-20T00:00", perth), from to to)
+            assertEquals(at("2026-12-18T00:00", perth), TideChartSpan.startOfDay(now, 1, perth))
+            val midnights = TideChartSpan.ticks(from, to, 3, perth).filter { it.midnight }.map { it.timeMillis }
+            assertEquals(listOf(at("2026-12-18T00:00", perth), at("2026-12-19T00:00", perth)), midnights)
+            // Ticks on Perth's clock hours: noon there, which is 15:00 in Sydney.
+            assertTrue(TideChartSpan.ticks(from, to, 3, perth).any { !it.midnight && it.timeMillis == at("2026-12-17T12:00", perth) })
+            assertEquals(listOf("Thu 17", "Fri 18", "Sat 19"), TideChartSpan.dayLabels(from, to, 3, perth).map { it.text })
+            // UTC: 07:00 in Sydney is still the 16th there.
+            au.opendepth.app.util.DisplayTime.chosen = "UTC"
+            val utc = au.opendepth.app.util.DisplayTime.zoneId
+            assertEquals(at("2026-12-16T00:00", utc), TideChartSpan.startOfDay(now, 0, utc))
+            assertEquals("Wed 16 – Fri 18 Dec", TideChartSpan.rangeLabel(TideChartSpan.startOfDay(now, 0, utc), TideChartSpan.startOfDay(now, 3, utc), now, utc))
+        } finally {
+            TimeZone.setDefault(phone)
+            au.opendepth.app.util.DisplayTime.chosen = au.opendepth.app.util.DisplayTime.PHONE
+        }
+    }
 }

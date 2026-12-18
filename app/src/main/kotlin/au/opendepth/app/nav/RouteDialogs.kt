@@ -287,7 +287,7 @@ class RouteDialogs(
 
     /** "Today     10:20–15:45  from 22:30", a line a day. */
     private fun periodList(result: TideWindow.Result, w: RouteTideWindow, f: NavFormat): String {
-        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).apply { timeZone = au.opendepth.app.util.DisplayTime.timeZone }
         val today = day.format(java.util.Date(w.fromMillis))
         return result.periods.groupBy { day.format(java.util.Date(it.startMillis)) }.entries.joinToString("\n") { (key, periods) ->
             val label = if (key == today) "Today" else "Tomorrow"

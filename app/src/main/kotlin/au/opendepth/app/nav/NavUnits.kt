@@ -1,5 +1,6 @@
 package au.opendepth.app.nav
 
+import au.opendepth.app.util.DisplayTime
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,8 +115,8 @@ data class NavUnits(
     val current: SeaSpeedUnit = SeaSpeedUnit.KNOTS
 )
 
-/** Display formatting for navigation values in the user's chosen units. */
-class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = TimeZone.getDefault()) {
+/** Display formatting for navigation values in the user's chosen units; times in the zone shown ([DisplayTime]). */
+class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = DisplayTime.timeZone) {
 
     /** A distance given in nautical miles; short ones in metres (or feet for miles). */
     fun distance(nm: Double): String {

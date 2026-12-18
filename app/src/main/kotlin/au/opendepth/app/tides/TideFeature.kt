@@ -23,12 +23,11 @@ import au.opendepth.app.ui.applyPrimaryStyle
 import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
+import au.opendepth.app.util.DisplayTime
 import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -441,7 +440,7 @@ class TideFeature(
                 runCatching { store.saveOffline(target.id, target.lat, target.lng, period) }
                     .onSuccess {
                         lastError = null
-                        val until = it.savedUntilMillis?.let { ms -> SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(ms)) }
+                        val until = it.savedUntilMillis?.let { ms -> DisplayTime.format("d MMM yyyy", ms) }
                         callbacks.toast("Tides saved offline until $until")
                     }
                     .onFailure { lastError = it.message ?: "Couldn't save tides" }
@@ -608,7 +607,7 @@ class TideFeature(
                 val until = forecast?.takeIf { it.station != null }?.curve?.endMillis
                 callbacks.toast(
                     when {
-                        until != null -> "Official tides saved to ${SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(until))}"
+                        until != null -> "Official tides saved to ${DisplayTime.format("d MMM yyyy", until)}"
                         store.hasOfficial(forKey) -> "Official tides saved"
                         store.gaugeFor(forKey) != null -> "The official tides saved here don't cover now: the tide gauge's tides fill in"
                         else -> "The official tides saved here don't cover now: the tide model fills in"
@@ -746,7 +745,8 @@ class TideFeature(
         val rate = curve.rateMPerHour(now) ?: 0.0
         val trend = if (rate > 0.02) "rising" else if (rate < -0.02) "falling" else "turning"
         val next = curve.nextExtremes(now, 1).firstOrNull()?.let {
-            ", ${if (it.isHigh) "high" else "low"} ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it.timeMillis))}"
+            ", ${if (it.isHigh) "high" else "low"} ${DisplayTime.format("HH:mm", it.timeMillis, Locale.getDefault())}" +
+                DisplayTime.tag(it.timeMillis)?.let { tag -> " $tag" }.orEmpty()
         }.orEmpty()
         val where = place?.name?.let { " at $it" }.orEmpty()
         return "Tide$where ${format.tideHeight(height)}, $trend$next"
@@ -779,6 +779,12 @@ class TideFeature(
 
     private var shownCredits: List<String> = emptyList()
 
+    /** The zone times are shown in changed: the chip and an open tide screen show them again. */
+    fun timeZoneChanged() {
+        refreshChip()
+        if (dialog.isShowing) showMain()
+    }
+
     fun refreshChip() {
         fillChip()
         val now = credits()
@@ -809,7 +815,7 @@ class TideFeature(
                     val rate = curve.rateMPerHour(now) ?: 0.0
                     val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
                     val next = curve.nextExtremes(now, 1).firstOrNull()?.let {
-                        " • ${if (it.isHigh) "H" else "L"} ${SimpleDateFormat("HH:mm", Locale.US).format(Date(it.timeMillis))}"
+                        " • ${if (it.isHigh) "H" else "L"} ${DisplayTime.format("HH:mm", it.timeMillis)}"
                     }.orEmpty()
                     "${where.ifEmpty { "Tide " }}$arrow ${format.tideHeight(height)}$next"
                 }

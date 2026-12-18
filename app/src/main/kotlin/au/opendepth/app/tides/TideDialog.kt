@@ -28,9 +28,10 @@ import au.opendepth.app.ui.applyPrimaryStyle
 import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
-import java.text.SimpleDateFormat
+import au.opendepth.app.util.DisplayTime
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -124,6 +125,8 @@ class TideDialog(
         where.addView(button("Change") { actions.changeLocation() })
         panels.addRow(body, where)
         if (s.mode == TideMode.MODEL) sourceLine(view)?.let { body.addView(panels.caption(it, topPaddingDp = 0)) }
+        // Times in another zone than the phone's (Settings > Tides and sea conditions): say which.
+        DisplayTime.header(now)?.let { body.addView(panels.caption(it, topPaddingDp = 0)) }
 
         when {
             s.mode == TideMode.OFF -> body.addView(panels.caption("Tides are off. Turn them on in Settings."))
@@ -261,7 +264,7 @@ class TideDialog(
         body.addView(section, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.dp(10)
         })
-        val lastDay = TideChartSpan.lastDay(curve.endMillis, now)
+        val lastDay = TideChartSpan.lastDay(curve.endMillis, now, DisplayTime.zoneId)
         val firstDay = TideChartSpan.FIRST_DAY
         dayOffset = dayOffset.coerceIn(firstDay, lastDay)
 
@@ -285,8 +288,9 @@ class TideDialog(
                 isEnabled = dayOffset < lastDay
                 alpha = if (isEnabled) 1f else 0.3f
             }
-            val (start, end) = TideChartSpan.window(now, dayOffset, days)
-            val label = text(if (days == 1) dayLabel(dayOffset, now) else TideChartSpan.rangeLabel(start, end, now), 15f, bold = true).apply {
+            val zone = DisplayTime.zoneId
+            val (start, end) = TideChartSpan.window(now, dayOffset, days, zone)
+            val label = text(if (days == 1) dayLabel(dayOffset, now) else TideChartSpan.rangeLabel(start, end, now, zone), 15f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setOnClickListener { pickDate(now, firstDay, lastDay) { picked -> dayOffset = picked; render() } }
                 contentDescription = "Choose a date"
@@ -323,7 +327,7 @@ class TideDialog(
             var gapDp = 6
             // Tides that stop inside the chart: say when, and how to see further.
             TideChartSpan.endsInside(curve.endMillis, end)?.let {
-                section.addView(panels.caption(TideChartSpan.endCaption(it, now, official = forecast.station != null, gauge = forecast.gauge != null), topPaddingDp = gapDp))
+                section.addView(panels.caption(TideChartSpan.endCaption(it, now, official = forecast.station != null, zone = zone, gauge = forecast.gauge != null), topPaddingDp = gapDp))
                 gapDp = 2
             }
             // One day's sun and moon here; with more days each day's are in its heading below.
@@ -334,7 +338,6 @@ class TideDialog(
             section.addView(panels.caption("Drag along the chart to see the tide at any time.", topPaddingDp = gapDp))
 
             section.addView(panels.sectionHeader("HIGHS AND LOWS"))
-            val dayFormat = SimpleDateFormat("EEEE d MMM", Locale.US)
             // The days shown, at least three; calendar days (a daylight-saving day is 23 or 25 hours), not 24-hour steps.
             val listDays = maxOf(3, days)
             val from = startOfDay(now, dayOffset)
@@ -346,7 +349,7 @@ class TideDialog(
                 val items = extremes.filter { it.timeMillis >= dayStart && it.timeMillis < dayEnd }
                 if (items.isEmpty()) continue
                 val sun = if (days == 1) null else sunAndMoon(forecast, dayStart + DAY_MS / 2)
-                dayRow(section, dayFormat.format(Date(dayStart)), items, offset, now, sun)
+                dayRow(section, DisplayTime.format("EEEE d MMM", dayStart), items, offset, now, sun)
             }
         }
         render()
@@ -371,9 +374,8 @@ class TideDialog(
 
     /** "Sunrise 05:41 · Sunset 18:22 · Full moon, spring tides" for the day around [noon]. */
     private fun sunAndMoon(forecast: TideForecast, noon: Long): String {
-        val hm = SimpleDateFormat("HH:mm", Locale.US)
         val sun = SunMoon.sunTimes(noon, forecast.requestLat, forecast.requestLng)
-            ?.let { (rise, set) -> "Sunrise ${hm.format(Date(rise))} · Sunset ${hm.format(Date(set))} · " }
+            ?.let { (rise, set) -> "Sunrise ${DisplayTime.format("HH:mm", rise)} · Sunset ${DisplayTime.format("HH:mm", set)} · " }
             .orEmpty()
         val moon = SunMoon.phaseName(noon)
         return sun + (SunMoon.springOrNeap(noon)?.let { "$moon, $it" } ?: moon)
@@ -387,27 +389,34 @@ class TideDialog(
     }
 
     private fun pickDate(now: Long, firstDay: Int, lastDay: Int, onDay: (Int) -> Unit) {
-        val cal = Calendar.getInstance().apply { timeInMillis = startOfDay(now, dayOffset) }
+        // Dates in the zone times are shown in.
+        val cal = Calendar.getInstance(DisplayTime.timeZone).apply { timeInMillis = startOfDay(now, dayOffset) }
         DatePickerDialog(
             context,
             android.R.style.Theme_DeviceDefault_Dialog_Alert,
             { _, y, m, d ->
-                val chosen = Calendar.getInstance().apply { set(y, m, d, 12, 0, 0) }.timeInMillis
+                val chosen = Calendar.getInstance(DisplayTime.timeZone).apply { set(y, m, d, 12, 0, 0) }.timeInMillis
                 // Rounded down: yesterday at noon is -12 h from today's midnight, day -1 (not 0).
                 onDay(Math.floorDiv(chosen - startOfDay(now, 0), DAY_MS).toInt().coerceIn(firstDay, lastDay))
             },
             cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
         ).apply {
-            datePicker.minDate = startOfDay(now, firstDay)
-            datePicker.maxDate = startOfDay(now, lastDay) + DAY_MS - 1
+            // The picker counts its dates on the phone's clock: the same dates, there.
+            datePicker.minDate = pickerDay(now, firstDay)
+            datePicker.maxDate = pickerDay(now, lastDay + 1) - 1
         }.show()
     }
+
+    /** The phone-clock midnight of the date [offset] days from [now]'s in the zone shown. */
+    private fun pickerDay(now: Long, offset: Int): Long =
+        Instant.ofEpochMilli(now).atZone(DisplayTime.zoneId).toLocalDate().plusDays(offset.toLong())
+            .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     private fun dayLabel(offset: Int, now: Long): String = when (offset) {
         0 -> "Today"
         1 -> "Tomorrow"
         -1 -> "Yesterday"
-        else -> SimpleDateFormat("EEE d MMM yyyy", Locale.US).format(Date(startOfDay(now, offset)))
+        else -> DisplayTime.format("EEE d MMM yyyy", startOfDay(now, offset))
     }
 
     // Offline ---------------------------------------------------------------------
@@ -415,7 +424,7 @@ class TideDialog(
     private fun offlineSection(body: LinearLayout, view: TideView, actions: MainActions) {
         body.addView(panels.sectionHeader("OFFLINE"))
         val now = System.currentTimeMillis()
-        val date = SimpleDateFormat("d MMM yyyy", Locale.US)
+        val date = DateText("d MMM yyyy")
         val f = view.forecast
         if (f?.station != null) {
             // Official predictions come a year at a time and are all kept: nothing to choose.
@@ -427,7 +436,7 @@ class TideDialog(
                 f.station.useInterval -> " The 10-minute predictions for here (about 1.9 MB a year) aren't downloaded yet, so the curve between highs and lows is estimated."
                 else -> ""
             }
-            body.addView(text("Official tides saved offline to ${date.format(Date(end))} · ${size(f.storedBytes)}.$source$nextYear", 14f).apply {
+            body.addView(text("Official tides saved offline to ${date.format(end)} · ${size(f.storedBytes)}.$source$nextYear", 14f).apply {
                 setPadding(context.dp(2), 0, 0, context.dp(6))
             })
             return
@@ -447,8 +456,8 @@ class TideDialog(
             view.placeName == null ->
                 "Following you uses the live forecast${forecastEnd?.let { " (to ${dayMonth(it)})" }.orEmpty()}. " +
                     "Save offline to keep tides for this spot."
-            until != null && until >= now -> "Saved offline until ${date.format(Date(until))} · ${size(bytes)}"
-            until != null -> "Saved tides ran out on ${date.format(Date(until))}. Renew to keep them offline."
+            until != null && until >= now -> "Saved offline until ${date.format(until)} · ${size(bytes)}"
+            until != null -> "Saved tides ran out on ${date.format(until)}. Renew to keep them offline."
             forecastEnd != null -> "Live forecast to ${dayMonth(forecastEnd)} · ${size(bytes)}"
             else -> "Nothing saved yet."
         }
@@ -467,12 +476,12 @@ class TideDialog(
             val today = java.time.ZonedDateTime.now()
             val ends = periods.map { it.endFrom(today).toInstant().toEpochMilli() }
             val current = until?.takeIf { it >= now }
-            val title = if (current == null) "Keep tides offline for" else "Keep tides offline for (saved to ${date.format(Date(current))} now)"
-            panels.showChoicePanel(title, periods.mapIndexed { i, p -> "${p.label} · to ${date.format(Date(ends[i]))}" }, -1) { i ->
+            val title = if (current == null) "Keep tides offline for" else "Keep tides offline for (saved to ${date.format(current)} now)"
+            panels.showChoicePanel(title, periods.mapIndexed { i, p -> "${p.label} · to ${date.format(ends[i])}" }, -1) { i ->
                 if (current != null && ends[i] < current) {
                     panels.confirm(
                         "Keep fewer tides?",
-                        "Tides here are saved to ${date.format(Date(current))}. This keeps them only to ${date.format(Date(ends[i]))}.",
+                        "Tides here are saved to ${date.format(current)}. This keeps them only to ${date.format(ends[i])}.",
                         confirmLabel = "Keep fewer"
                     ) { actions.saveOffline(periods[i]) }
                 } else {
@@ -492,7 +501,12 @@ class TideDialog(
         body.addView(row)
     }
 
-    private fun dayMonth(millis: Long) = SimpleDateFormat("EEE d MMM", Locale.US).format(Date(millis))
+    private fun dayMonth(millis: Long) = DisplayTime.format("EEE d MMM", millis)
+
+    /** [format] writes a time with [pattern] in the zone times are shown in. */
+    private class DateText(private val pattern: String) {
+        fun format(millis: Long): String = DisplayTime.format(pattern, millis)
+    }
 
     // Where picker ------------------------------------------------------------------
 
@@ -538,7 +552,7 @@ class TideDialog(
 
         if (places.isNotEmpty()) {
             body.addView(panels.sectionHeader("SAVED PLACES"))
-            val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.US)
+            val dateFormat = DateText("d MMM yyyy")
             places.forEach { place ->
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -548,8 +562,8 @@ class TideDialog(
                 val gauge = gaugeName(place)
                 val detail = if (gauge != null) "Tide gauge: $gauge, works offline" else when (val until = savedUntil(place)) {
                     null -> "Live forecast only"
-                    in now..Long.MAX_VALUE -> "Offline until ${dateFormat.format(Date(until))}"
-                    else -> "Offline tides ran out ${dateFormat.format(Date(until))}"
+                    in now..Long.MAX_VALUE -> "Offline until ${dateFormat.format(until)}"
+                    else -> "Offline tides ran out ${dateFormat.format(until)}"
                 }
                 row.addView(option(R.drawable.ic_place_pin, place.name, detail, place.id == selectedId) {
                     dialog.dismiss(); actions.choose(place)
@@ -828,8 +842,8 @@ class TideDialog(
     }
 
     private fun clock(millis: Long, now: Long?): String {
-        val sameDay = now == null || SimpleDateFormat("yyyyMMdd", Locale.US).let { it.format(Date(millis)) == it.format(Date(now)) }
-        return SimpleDateFormat(if (sameDay) "HH:mm" else "EEE HH:mm", Locale.US).format(Date(millis))
+        val sameDay = now == null || DisplayTime.format("yyyyMMdd", millis) == DisplayTime.format("yyyyMMdd", now)
+        return DisplayTime.format(if (sameDay) "HH:mm" else "EEE HH:mm", millis)
     }
 
     private fun inHours(ms: Long): String {
@@ -842,8 +856,8 @@ class TideDialog(
     private fun compass(degrees: Double): String =
         listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((degrees + 22.5) / 45).toInt() % 8]
 
-    /** Local midnight [offset] days from [now]'s day. */
-    private fun startOfDay(now: Long, offset: Int): Long = TideChartSpan.startOfDay(now, offset)
+    /** Midnight [offset] days from [now]'s day, in the zone times are shown in. */
+    private fun startOfDay(now: Long, offset: Int): Long = TideChartSpan.startOfDay(now, offset, DisplayTime.zoneId)
 
     private companion object {
         const val DAY_MS = TideChartSpan.DAY_MS
