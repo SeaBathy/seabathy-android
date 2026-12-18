@@ -177,6 +177,13 @@ too): one area is up to 256 calls of each. The app is built never to use that up
   so the sea values kept still reach the days wanted when the next wave run is due. A boat
   somewhere new, a backup forecast on show, or anything not known about the sea models' runs
   downloads everything; so does a wind-only request that fails.
+- Map and spot downloads (and wind-only updates and the backup) ask for 48 hours before now
+  (`ConditionsClient.MAP_PAST_HOURS`, `past_hours=48`) for the time bar's hindcast (`TimeLine`);
+  the alerts' checks keep 3 (`PAST_HOURS`). 48 back and at most 205 ahead stay under two weeks, so
+  the calls are the same (one a point), but each area's forecast arrays are about 23% longer on
+  the phone. Areas saved before get the past hours at their next normal update; nothing is
+  downloaded again for it. A wind-only update lays the kept sea values in by time
+  (`ForecastGrid.withSeaFrom`), so hours the kept forecast lacks have wind and no sea values.
 - Every request goes through `CallBudget`, which paces them inside the minute, refuses to start
   a download that doesn't fit in the hour or the day (automatic ones stop at about 60% of the
   day, leaving the rest for the user's own taps), and remembers what was spent across restarts.

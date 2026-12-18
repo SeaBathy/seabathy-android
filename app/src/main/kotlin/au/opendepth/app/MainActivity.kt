@@ -633,8 +633,11 @@ class MainActivity : AppCompatActivity() {
                     return au.opendepth.app.conditions.MarkReadings.waypointsIn(waypointOverlay.shownOnChart(screen), b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast) +
                         (if (::fishing.isInitialized) fishing.marksInView(screen) else emptyList())
                 }
+                override fun barTimeChanged() = navFeature.tides.refreshChip()
             }
         )
+        // The tide chip shows the tide at the time picked on the sea conditions time bar (the chip only).
+        navFeature.tides.displayTime = { if (::conditions.isInitialized) conditions.barTime() else null }
         sidePanel = SidePanel(views)
         addPhotoWaypointButton()
         coordinateEditor = CoordinateEditorDialog(this, panels)

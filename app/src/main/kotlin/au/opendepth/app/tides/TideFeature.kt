@@ -806,6 +806,13 @@ class TideFeature(
 
     private var shownCredits: List<String> = emptyList()
 
+    /**
+     * A time picked on the sea conditions time bar, or null while it follows the clock: the chip
+     * shows the tide then ([TideChipTime]). For the chip only: [tideNow] and everything that
+     * corrects depths, checks a route or sounds an alarm keeps to the clock.
+     */
+    var displayTime: () -> Long? = { null }
+
     /** The zone times are shown in changed: the chip and an open tide screen show them again. */
     fun timeZoneChanged() {
         refreshChip()
@@ -823,7 +830,10 @@ class TideFeature(
 
     private fun fillChip() {
         val s = settings
-        val now = System.currentTimeMillis()
+        val clockNow = System.currentTimeMillis()
+        val bar = displayTime()
+        // The time the chip is for: the time bar's when one is picked there, else now.
+        val now = TideChipTime.shownAt(bar, clockNow)
         if (!s.showChip || s.mode == TideMode.OFF || callbacks.isNavigating() || pickBanner.visibility == View.VISIBLE) {
             chip.visibility = View.GONE
             return
@@ -844,7 +854,9 @@ class TideFeature(
                     val next = curve.nextExtremes(now, 1).firstOrNull()?.let {
                         " • ${if (it.isHigh) "H" else "L"} ${DisplayTime.format("HH:mm", it.timeMillis)}"
                     }.orEmpty()
-                    "${where.ifEmpty { "Tide " }}$arrow ${format.tideHeight(height)}$next"
+                    val at = TideChipTime.atText(bar, clockNow)
+                    if (at != null) "${where.ifEmpty { "Tide " }}$at $arrow ${format.tideHeight(height)}$next"
+                    else "${where.ifEmpty { "Tide " }}$arrow ${format.tideHeight(height)}$next"
                 }
             }
         }

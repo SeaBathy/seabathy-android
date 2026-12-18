@@ -67,9 +67,9 @@ class ConditionsClient(
      */
     fun forecast(
         grid: GeoGrid, days: Int, windGrid: GeoGrid = grid, userAsked: Boolean = false,
-        keepSea: ForecastGrid? = null, onProgress: (Double) -> Unit = {}
+        keepSea: ForecastGrid? = null, pastHours: Int = PAST_HOURS, onProgress: (Double) -> Unit = {}
     ): ForecastGrid {
-        if (keepSea != null) return windOver(keepSea, windGrid, userAsked, onProgress)
+        if (keepSea != null) return windOver(keepSea, windGrid, userAsked, pastHours, onProgress)
         val points = pointsOf(grid)
         val windPoints = pointsOf(windGrid)
         // All of it fits in what's left of the hour and the day (each service's and both together), or none of it is asked for.
@@ -82,8 +82,8 @@ class ConditionsClient(
         fun fetch(url: String, calls: Int): java.util.concurrent.Future<List<PointSeries>> = pool.submit<List<PointSeries>> {
             openMeteo(url, calls, ::parseOpenMeteo).also { onProgress(done.incrementAndGet() / total) }
         }
-        val marineJobs = chunks.map { fetch(marineUrl(it, days), it.size) }
-        val windJobs = windChunks.map { fetch(windUrl(it, days), it.size) }
+        val marineJobs = chunks.map { fetch(marineUrl(it, days, pastHours), it.size) }
+        val windJobs = windChunks.map { fetch(windUrl(it, days, pastHours = pastHours), it.size) }
         fun <T> java.util.concurrent.Future<T>.value(): T = try {
             get()
         } catch (e: java.util.concurrent.ExecutionException) {
@@ -105,16 +105,16 @@ class ConditionsClient(
     /**
      * The backup forecast for [grid], [days] days ahead of now: see [BackupForecast]. Its waves
      * or its wind may be missing (two requests, and the waves run fewer days); throws when
-     * neither comes.
+     * neither comes. [pastHours]: hours from before now, as [forecast]'s.
      */
-    fun backupForecast(grid: GeoGrid, days: Int, windGrid: GeoGrid = grid, userAsked: Boolean = false): ForecastGrid {
+    fun backupForecast(grid: GeoGrid, days: Int, windGrid: GeoGrid = grid, userAsked: Boolean = false, pastHours: Int = PAST_HOURS): ForecastGrid {
         // The main service's own wind first. Its wind and its sea forecast are counted apart, so
         // the wind (with gusts) is often still to be had when the sea forecast is at its limit.
         // The days wanted and no more: the backup's values are never kept for a later download.
         val hours = hoursAhead(days) - KEEP_HOURS
-        val mainWind = runCatching { windOnly(grid, hours, windGrid, userAsked) }.getOrNull()
-        val start = clock() / HOUR_MS * HOUR_MS - PAST_HOURS * HOUR_MS
-        val times = mainWind?.times ?: LongArray(hours + PAST_HOURS) { start + it * HOUR_MS }
+        val mainWind = runCatching { windOnly(grid, hours, windGrid, userAsked, pastHours) }.getOrNull()
+        val start = clock() / HOUR_MS * HOUR_MS - pastHours * HOUR_MS
+        val times = mainWind?.times ?: LongArray(hours + pastHours) { start + it * HOUR_MS }
         val fields = HashMap<ForecastField, FloatArray>()
         mainWind?.let { fields.putAll(it.fields) }
         val waves = runCatching { BackupForecast.waves(::backupHttp, grid, times) }.onSuccess { fields.putAll(it) }
@@ -131,15 +131,17 @@ class ConditionsClient(
      * every 24. Fetching everything at each new run downloaded the same sea forecast again two
      * times in three: 256 calls of the service whose limit is the one that's reached.
      */
-    private fun windOver(kept: ForecastGrid, windGrid: GeoGrid, userAsked: Boolean, onProgress: (Double) -> Unit): ForecastGrid {
+    private fun windOver(kept: ForecastGrid, windGrid: GeoGrid, userAsked: Boolean, pastHours: Int, onProgress: (Double) -> Unit): ForecastGrid {
         val thisHour = clock() / HOUR_MS * HOUR_MS
         val hours = ((kept.endMillis - thisHour) / HOUR_MS).toInt() + 1
         if (hours < 2) throw IOException("The saved sea forecast has run out")
-        return windOnly(kept.grid, hours.coerceAtMost(hoursAhead(MAX_DAYS)), windGrid, userAsked, onProgress).withSeaFrom(kept)
+        // The same hours from before now as a full download, so the past hours keep their wind
+        // (the sea values are laid in by time: hours the kept forecast doesn't have stay blank).
+        return windOnly(kept.grid, hours.coerceAtMost(hoursAhead(MAX_DAYS)), windGrid, userAsked, pastHours, onProgress).withSeaFrom(kept)
     }
 
-    /** The main service's wind and gusts alone, on [grid], for [hours] from now. */
-    private fun windOnly(grid: GeoGrid, hours: Int, windGrid: GeoGrid, userAsked: Boolean, onProgress: (Double) -> Unit = {}): ForecastGrid {
+    /** The main service's wind and gusts alone, on [grid], for [hours] from now and [pastHours] before. */
+    private fun windOnly(grid: GeoGrid, hours: Int, windGrid: GeoGrid, userAsked: Boolean, pastHours: Int, onProgress: (Double) -> Unit = {}): ForecastGrid {
         val points = pointsOf(grid)
         val windPoints = pointsOf(windGrid)
         budget.check(windPoints.size, userAsked, CallBudget.WEATHER)
@@ -147,7 +149,7 @@ class ConditionsClient(
         val done = java.util.concurrent.atomic.AtomicInteger()
         val jobs = chunks.map { chunk ->
             pool.submit<List<PointSeries>> {
-                openMeteo(windUrl(chunk, 0, hours), chunk.size, ::parseOpenMeteo).also { onProgress(done.incrementAndGet() / chunks.size.toDouble()) }
+                openMeteo(windUrl(chunk, 0, hours, pastHours), chunk.size, ::parseOpenMeteo).also { onProgress(done.incrementAndGet() / chunks.size.toDouble()) }
             }
         }
         val weather = try {
@@ -461,8 +463,15 @@ class ConditionsClient(
     companion object {
         const val MAX_DAYS = 8
         private const val HOUR_MS = 3_600_000L
-        /** Hours kept from before now. */
+        /** Hours asked for from before now, by default: what the alerts check (they look ahead only). */
         const val PAST_HOURS = 3
+
+        /**
+         * Hours asked for from before now for the map and the spot, so the time bar can go back
+         * ([TimeLine.HINDCAST_HOURS]). 48 past and at most 205 ahead stay under two weeks, so each
+         * point is still one call.
+         */
+        const val MAP_PAST_HOURS = TimeLine.HINDCAST_HOURS
 
         /**
          * [days] full days ahead of now, in hours. The service's own "days" start at midnight
@@ -598,10 +607,10 @@ class ConditionsClient(
             "latitude=" + points.joinToString(",") { String.format(Locale.US, "%.4f", it.first) } +
                 "&longitude=" + points.joinToString(",") { String.format(Locale.US, "%.4f", it.second) }
 
-        fun marineUrl(points: List<Pair<Double, Double>>, days: Int): String =
+        fun marineUrl(points: List<Pair<Double, Double>>, days: Int, pastHours: Int = PAST_HOURS): String =
             "https://marine-api.open-meteo.com/v1/marine?" + coords(points) +
                 "&hourly=$MARINE_VARIABLES&wind_speed_unit=ms&timeformat=unixtime&cell_selection=sea" +
-                "&forecast_hours=${hoursAhead(days)}&past_hours=$PAST_HOURS"
+                "&forecast_hours=${hoursAhead(days)}&past_hours=$pastHours"
 
         /**
          * The wind outlook's request: the three wind values, every 3 hours from [fromMillis] to
@@ -622,10 +631,10 @@ class ConditionsClient(
          * beach it gave 6 knots where the model's sea cell beside the boat had 18. So the sea cells
          * are asked for, as they are for the waves. (The wind is only ever shown on the water.)
          */
-        fun windUrl(points: List<Pair<Double, Double>>, days: Int, hours: Int = hoursAhead(days)): String =
+        fun windUrl(points: List<Pair<Double, Double>>, days: Int, hours: Int = hoursAhead(days), pastHours: Int = PAST_HOURS): String =
             "https://api.open-meteo.com/v1/forecast?" + coords(points) +
                 "&hourly=$WIND_VARIABLES&wind_speed_unit=ms&timeformat=unixtime&cell_selection=sea" +
-                "&forecast_hours=$hours&past_hours=$PAST_HOURS"
+                "&forecast_hours=$hours&past_hours=$pastHours"
 
         /** Where to get [kind] for the area, best first. */
         fun satelliteUrls(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double): List<String> {

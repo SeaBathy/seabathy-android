@@ -98,6 +98,8 @@ class ConditionsFeature(
         fun isNavigating(): Boolean
         /** The waypoints, wrecks and artificial reefs on screen, for the readings at marks. Main thread. */
         fun marksInView(): List<MarkReadings.Mark> = emptyList()
+        /** A time was picked on the time bar, or it went back to now ([barTime]): the tide chip follows it. */
+        fun barTimeChanged() {}
     }
 
     private val store = ConditionsStore(File(activity.filesDir, "conditions"))
@@ -123,11 +125,14 @@ class ConditionsFeature(
                 override fun forecast(south: Double, west: Double, north: Double, east: Double, days: Int, userAsked: Boolean, keepSea: ForecastGrid?, onProgress: (Double) -> Unit): ForecastGrid =
                     client.forecast(
                         grid(south, west, north, east, MAX_POINTS_PER_SIDE), days,
-                        grid(south, west, north, east, MAX_WIND_POINTS_PER_SIDE), userAsked, keepSea, onProgress
+                        grid(south, west, north, east, MAX_WIND_POINTS_PER_SIDE), userAsked, keepSea, ConditionsClient.MAP_PAST_HOURS, onProgress
                     )
 
                 override fun backupForecast(south: Double, west: Double, north: Double, east: Double, days: Int): ForecastGrid =
-                    client.backupForecast(grid(south, west, north, east, MAX_POINTS_PER_SIDE), days, grid(south, west, north, east, MAX_WIND_POINTS_PER_SIDE))
+                    client.backupForecast(
+                        grid(south, west, north, east, MAX_POINTS_PER_SIDE), days, grid(south, west, north, east, MAX_WIND_POINTS_PER_SIDE),
+                        pastHours = ConditionsClient.MAP_PAST_HOURS
+                    )
                 override fun satellite(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double, depthM: Int) =
                     client.satellite(kind, south, west, north, east, depthM)
                 override fun seaAt(points: List<Pair<Double, Double>>) = client.seaAt(points)
@@ -252,13 +257,24 @@ class ConditionsFeature(
     /** The area kept around the spot, when there is one (the engine keeps it). */
     private val spotArea: ConditionsArea? get() = engine.spotArea
 
-    /** Stepping through the forecast by itself. */
+    /** Stepping through the forecast by itself, at 1x, 2x or 4x ([TimeLine.delayMillis]). */
     private var playing = false
+    private var playSpeed = TimeLine.speedOf(preferences.getInt(KEY_PLAY_SPEED, 1))
+    /** Steps put off while the last picture is still drawing. */
+    private var playWaits = 0
     private val play = object : Runnable {
         override fun run() {
             if (!playing) return
-            step(1, wrap = true, fromPlay = true)
-            ticker.postDelayed(this, PLAY_STEP_MS)
+            // The last hour's picture still drawing: a moment more for it, so a faster speed still
+            // shows each hour; then on regardless (the next one cancels it).
+            if (drawJob?.isActive == true && playWaits < PLAY_MAX_WAITS) {
+                playWaits++
+                ticker.postDelayed(this, PLAY_WAIT_MS)
+                return
+            }
+            playWaits = 0
+            area?.let { a -> timeLine(a).playStep() }?.let { pickTime(it) }
+            ticker.postDelayed(this, TimeLine.delayMillis(playSpeed))
         }
     }
 
@@ -363,12 +379,10 @@ class ConditionsFeature(
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                val times = sliderTimes(area ?: return)
+                val times = timeLine(area ?: return).times
                 if (times.isEmpty()) return
                 setPlaying(false)
-                live = false
-                pickedMillis = times[progress.coerceIn(0, times.size - 1)]
-                redraw()
+                pickTime(times[progress.coerceIn(0, times.size - 1)])
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) = Unit
@@ -379,6 +393,7 @@ class ConditionsFeature(
         setPlaying(false)
         live = true
         redraw()
+        notifyBarTime()
     }
     private val playButton = smallButton(PLAY) { setPlaying(!playing) }.apply {
         contentDescription = "Play the forecast"
@@ -386,12 +401,30 @@ class ConditionsFeature(
         minWidth = activity.dp(66)
         minimumWidth = activity.dp(66)
     }
+    /** An hour earlier; while playing, the play speed (1x, 2x, 4x in turn). */
+    private val backButton = smallButton(BACK) {
+        if (playing) {
+            playSpeed = TimeLine.nextSpeed(playSpeed)
+            preferences.edit().putInt(KEY_PLAY_SPEED, playSpeed).apply()
+            showBackButton()
+        } else {
+            step(-1)
+        }
+    }.apply { contentDescription = "An hour earlier" }
+    /** Under the slider: the hours gone, now, the days and the satellite pictures' days. */
+    private val timeMarks = TimeMarksView(activity, slider, palette.accent, palette.secondaryText) { marks ->
+        callbacks.toast(marks.joinToString("\n") { "${it.satellite?.label ?: "Satellite"}: satellite of ${it.label}" })
+    }
     private val timeRow = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         addView(playButton)
-        addView(smallButton("◀") { step(-1) }.apply { contentDescription = "An hour earlier" }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = activity.dp(4) })
-        addView(slider, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(backButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = activity.dp(4) })
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(slider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(timeMarks, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, activity.dp(10)))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(smallButton("▶") { step(1) }.apply { contentDescription = "An hour later" })
         addView(nowButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, activity.dp(38)).apply { marginStart = activity.dp(4) })
     }
@@ -923,6 +956,7 @@ class ConditionsFeature(
         marksJob?.cancel()
         setPlaying(false)
         card.visibility = View.GONE
+        notifyBarTime()
         stopFlowLines()
         updateBox()
         val style = mapHolder.style ?: return
@@ -1551,7 +1585,7 @@ class ConditionsFeature(
                 else "Satellite sea maps are off: turn them on in ⚙, then update"
             colour.forecast && forecast == null -> "No forecast saved for this area"
             usesForecast && time > endShown + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(endShown)}: update it"
-            usesForecast -> clock(time) + zoneTag(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "") +
+            usesForecast -> clock(time) + zoneTag(time) + phaseTag(a) + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "") +
                 (frontsDay(a)?.let { " · fronts: satellite $it" } ?: "")
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
@@ -1563,7 +1597,8 @@ class ConditionsFeature(
             else -> ""
         }
         title.text = if (whenText.isEmpty()) "$what — ${a.name}" else "$what\n$whenText"
-        showWarning(cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS })
+        val frontKinds = if (frontsDay(a) != null) frontMode.kindsOver(colour).map { if (it == FrontLines.Kind.TEMP) SatelliteKind.SEA_TEMP else SatelliteKind.CHLOROPHYLL } else emptyList()
+        showWarning(cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS }, listOfNotNull(colour.satellite) + frontKinds)
 
         // Colour key.
         if (colour == ColourChoice.NONE || (colour.satellite != null && satellite == null) || (colour.forecast && forecast == null)) {
@@ -1587,14 +1622,49 @@ class ConditionsFeature(
         // Time slider, for the forecast.
         if (usesForecast) {
             timeRow.visibility = View.VISIBLE
-            val times = sliderTimes(a)
-            slider.max = times.size - 1
-            val hour = times.indexOfFirst { it >= time - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) times.size - 1 else it }
-            slider.progress = hour
+            val line = timeLine(a)
+            slider.max = (line.times.size - 1).coerceAtLeast(0)
+            slider.progress = line.index
             nowButton.alpha = if (live) 0.45f else 1f
+            val pictures = if (withSatellite) a.satellites.filterKeys { it in SatelliteKind.observed && it != SatelliteKind.TEMP_BELOW }.mapValues { it.value.dateMillis } else emptyMap()
+            timeMarks.show(line, line.marks(satellites = pictures))
         } else {
             timeRow.visibility = View.GONE
         }
+        notifyBarTime()
+    }
+
+    /** " (now)" following the clock or at this hour, " (hindcast)" at an hour gone, else nothing. */
+    private fun phaseTag(a: ConditionsArea): String = when (timeLine(a).phase) {
+        TimeLine.Phase.NOW -> " (now)"
+        TimeLine.Phase.HINDCAST -> " (hindcast)"
+        TimeLine.Phase.FORECAST -> ""
+    }
+
+    /**
+     * The time picked on the time bar while the sea conditions show it, or null while it follows
+     * the clock (or isn't shown): for the tide chip, which follows it ([Callbacks.barTimeChanged]).
+     */
+    fun barTime(): Long? = if (shown && !live && card.visibility == View.VISIBLE && timeRow.visibility == View.VISIBLE) pickedMillis else null
+
+    private var barTimeSaid: Long? = null
+
+    private fun notifyBarTime() {
+        val now = barTime()
+        if (now == barTimeSaid) return
+        barTimeSaid = now
+        callbacks.barTimeChanged()
+    }
+
+    /** The bar for [a] now: its times ([sliderTimes]), the time picked, and the play speed. */
+    private fun timeLine(a: ConditionsArea): TimeLine =
+        TimeLine(sliderTimes(a), System.currentTimeMillis(), if (live) null else pickedMillis, playSpeed, a.forecast?.endMillis)
+
+    /** Shows [millis] (a time on the bar) instead of now. */
+    private fun pickTime(millis: Long) {
+        live = false
+        pickedMillis = millis
+        redraw()
     }
 
     private fun legendValue(value: Double): String {
@@ -1613,19 +1683,10 @@ class ConditionsFeature(
         }
     }
 
-    private fun step(hours: Int, wrap: Boolean = false, fromPlay: Boolean = false) {
-        if (!fromPlay) setPlaying(false)
-        val times = sliderTimes(area ?: return)
-        if (times.isEmpty()) return
-        val now = timeMillis
-        val current = times.indexOfFirst { it >= now - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) times.size - 1 else it }
-        var next = current + hours
-        // Playing goes round again from the start; stepping stops at the ends.
-        if (wrap && next >= times.size) next = 0
-        next = next.coerceIn(0, times.size - 1)
-        live = false
-        pickedMillis = times[next]
-        redraw()
+    /** [hours] places along the bar (back when negative), stopping at its ends. */
+    private fun step(hours: Int) {
+        setPlaying(false)
+        timeLine(area ?: return).step(hours)?.let { pickTime(it) }
     }
 
     /** The Wind map (or its lines) is on: the slider goes on into the wind outlook. */
@@ -1654,7 +1715,15 @@ class ConditionsFeature(
         ticker.removeCallbacks(play)
         playButton.text = if (value) PAUSE else PLAY
         playButton.contentDescription = if (value) "Pause" else "Play the forecast"
-        if (value) ticker.postDelayed(play, PLAY_STEP_MS)
+        playWaits = 0
+        showBackButton()
+        if (value) ticker.postDelayed(play, TimeLine.delayMillis(playSpeed))
+    }
+
+    /** The back button: the play speed while playing ("2x"), else a step back. */
+    private fun showBackButton() {
+        backButton.text = if (playing) "${playSpeed}x" else BACK
+        backButton.contentDescription = if (playing) "Play speed ${playSpeed}x: tap for ${TimeLine.nextSpeed(playSpeed)}x" else "An hour earlier"
     }
 
     // Values box --------------------------------------------------------------------
@@ -1746,7 +1815,8 @@ class ConditionsFeature(
         }
         showFreshness(a)
         // The card already says when the layer's area is old.
-        if (shown && a === area) boxWarning.visibility = View.GONE else showWarning(boxWarning, a)
+        if (shown && a === area) boxWarning.visibility = View.GONE
+        else showWarning(boxWarning, a, kinds = if (boxOpen) a.satellites.keys.filter { it in SatelliteKind.observed } else emptyList())
         // Wind first (it's what the box shows closed), then the rest in a fixed order.
         val values = values(a, lat, lng, time, format, coastline.isSea(lat, lng), shownOutlook(a))
             .filter { wanted == null || it.row in wanted }
@@ -1935,22 +2005,17 @@ class ConditionsFeature(
     }
 
     /** [view] shows a note when [a] is old saved data (offline, or not updated for a while); hidden otherwise. */
-    private fun showWarning(view: TextView, a: ConditionsArea, extra: String? = null) {
-        val note = listOfNotNull(
-            extra,
-            when {
-                // The sea forecast is the usual one; the wind is the backup's.
-                a.windFromBackup -> "Backup wind: coarser, with no gusts"
-                !a.isBackup -> null
-                // The wind is the usual one; the waves are the backup's.
-                a.forecast?.has(ForecastField.GUST) == true -> "Backup waves and swell: coarser, and no currents"
-                else -> "Backup forecast: coarser, with no gusts or currents"
-            },
-            staleNote(a.fetchedMillis, System.currentTimeMillis(), online()),
-            // Why the spot's update waits (the free limit, a failed download) while its saved data shows.
-            (engine.state as? WeatherState.Waiting)?.takeIf { it.untilMillis > 0 && a.id == SPOT_ID && !a.wantsMainAgain && online() }
-                ?.reason?.replaceFirstChar { it.uppercase() }
-        ).joinToString("\n").ifEmpty { null }
+    /**
+     * The notes under the card or in the box for [a] ([SourceHealth]): the backup forecast, old data,
+     * why an update waits, and the sources of [kinds] (satellite pictures on show) that are down or old.
+     */
+    private fun showWarning(view: TextView, a: ConditionsArea, extra: String? = null, kinds: Collection<SatelliteKind> = emptyList()) {
+        val now = System.currentTimeMillis()
+        val online = online()
+        val note = (listOfNotNull(extra) + SourceHealth.notes(
+            a, satellitesRetry(a), now, online, engine.state, a.id == SPOT_ID, kinds.takeIf { withSatellite }.orEmpty(), ::day,
+            staleNote(a.fetchedMillis, now, online)
+        )).joinToString("\n").ifEmpty { null }
         view.text = note.orEmpty()
         view.visibility = if (note == null) View.GONE else View.VISIBLE
     }
@@ -2015,6 +2080,13 @@ class ConditionsFeature(
         a, engine.latestRun, System.currentTimeMillis(), engine.isWorkingOn(a.id), engine.runSeen(a.id)
     )
 
+    /** The pictures whose server failed at [a]'s last try; none while satellite maps are off. */
+    private fun satellitesRetry(a: ConditionsArea): Set<SatelliteKind> = if (withSatellite) engine.satellitesRetry(a.id) else emptySet()
+
+    /** Only a satellite source of [a]'s is down or old ([SourceHealth.satelliteDown]). */
+    private fun satelliteDown(a: ConditionsArea): Boolean =
+        withSatellite && SourceHealth.satelliteDown(a.satellites, satellitesRetry(a), System.currentTimeMillis(), online())
+
     /** The box's dot for [a]: green, amber or red; hidden with nothing on show. */
     private fun showFreshness(a: ConditionsArea?) {
         dotArea = a
@@ -2023,15 +2095,17 @@ class ConditionsFeature(
             return
         }
         val state = freshnessOf(a)
+        // Up to date, but a satellite source is down or old: amber, not red (the forecast is fine).
+        val satelliteDown = state == ConditionsPolicy.Freshness.CURRENT && satelliteDown(a)
         (boxDot.background as? GradientDrawable)?.setColor(
             when (state) {
-                ConditionsPolicy.Freshness.CURRENT -> FRESH_COLOUR
+                ConditionsPolicy.Freshness.CURRENT -> if (satelliteDown) UPDATING_COLOUR else FRESH_COLOUR
                 ConditionsPolicy.Freshness.UPDATING -> UPDATING_COLOUR
                 ConditionsPolicy.Freshness.OUT_OF_DATE -> OLD_COLOUR
             }
         )
         boxDot.contentDescription = when (state) {
-            ConditionsPolicy.Freshness.CURRENT -> "Up to date"
+            ConditionsPolicy.Freshness.CURRENT -> if (satelliteDown) "Forecast up to date; a satellite source is down" else "Up to date"
             ConditionsPolicy.Freshness.UPDATING -> "Updating"
             ConditionsPolicy.Freshness.OUT_OF_DATE -> "Out of date: tap to update"
         }
@@ -2045,7 +2119,10 @@ class ConditionsFeature(
         val age = "forecast downloaded ${ago(a.fetchedMillis, now)}"
         when (freshnessOf(a)) {
             ConditionsPolicy.Freshness.UPDATING -> callbacks.toast("Updating the sea conditions…")
-            ConditionsPolicy.Freshness.CURRENT -> callbacks.toast("Up to date: $age")
+            ConditionsPolicy.Freshness.CURRENT -> callbacks.toast(
+                "Up to date: $age" + (SourceHealth.satelliteNotes(a.satellites, satellitesRetry(a), now, online(), SatelliteKind.observed, ::day)
+                    .takeIf { satelliteDown(a) && it.isNotEmpty() }?.joinToString("\n", prefix = "\n").orEmpty())
+            )
             ConditionsPolicy.Freshness.OUT_OF_DATE -> when {
                 !online() -> callbacks.toast("Out of date ($age). No internet: it updates when you're back online")
                 a.id == SPOT_ID -> {
@@ -2603,7 +2680,9 @@ class ConditionsFeature(
                 "the Sea line sea temperature then chlorophyll, the Water line sea level, water clarity, then salinity; " +
                 "after the last, a tap hides it. " +
                 "Wind, current, waves and swell are forecasts: the time slider steps " +
-                "through them, with moving lines for their direction. The satellite maps are one picture each, of the day the " +
+                "through them, from 48 hours back (the forecast for hours gone, marked hindcast) to the last hour, with moving lines " +
+                "for their direction. Under it: now, each day, and the days of the satellite pictures (tap a diamond). While " +
+                "playing, ◀ sets the speed: 1x, 2x or 4x. The tide chip shows the tide at the time picked. The satellite maps are one picture each, of the day the " +
                 "satellite saw (2 to 5 days ago), and temperature at depth is a model's for today: no slider with those. " +
                 "Temperature breaks are where warm and cold water meet, often where fish gather. " +
                 "Front lines mark the sharpest temperature and chlorophyll changes, thicker the bigger the change.",
@@ -3462,7 +3541,11 @@ class ConditionsFeature(
         private const val ARROW_ICON = "arrow"
         private val DAY_NAMES = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
         private val DAY_NAMES_LONG = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
-        private const val PLAY_STEP_MS = 650L
+        /** While playing, a step waits up to this many times this long for the last picture. */
+        private const val PLAY_MAX_WAITS = 3
+        private const val PLAY_WAIT_MS = 100L
+        private const val KEY_PLAY_SPEED = "conditions_play_speed"
+        private const val BACK = "◀"
         private const val PLAY = "Play"
         private const val PAUSE = "Pause"
         private const val FORECAST_PICTURE_SIDE = 320

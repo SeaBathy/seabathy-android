@@ -178,7 +178,10 @@ any zone you pick in **Settings** → **Tides and sea conditions** → **Time zo
 **Settings** → **Sea conditions**. Pick what to show on the map (wind, current, waves, swell,
 sea temperature, temperature breaks, chlorophyll, sea level, salinity, or the temperature at a
 depth you choose). Data for 200 km round your spot is downloaded and kept up to date, with a
-time slider and Play. Inland, the area goes over the nearest sea instead, and the box shows the
+time slider and Play: it goes back 48 hours (the forecast for the hours gone) and plays at 1x, 2x
+or 4x (tap ◀ while playing), with now, each day and the satellite pictures' days marked under it;
+the tide chip shows the tide at the time picked. The card says when a sea data source is down or
+its picture old. Inland, the area goes over the nearest sea instead, and the box shows the
 conditions there. The forecast comes first and shows within seconds (2 days unless you choose up
 to 8); the satellite pictures follow, once a day. **Wind to 16 days** (off by default) adds a
 coarser wind outlook, every 3 hours, from the forecast's last day to day 16 on the Wind map: a rough guide. Chlorophyll and water clarity come from
@@ -374,7 +377,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Tide curves over 1 to 7 days, highs and lows, bite times starred at sunrise, sunset or a turn of the tide, heights above the lowest tide, tide-corrected depths; about 3,000 tide gauges worldwide built in (TICON-4); modelled tides saved offline for up to two years
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days; optionally the wind to 16 days, every 3 hours
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
-- Colour layers with moving flow lines, a time slider and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
+- Colour layers with moving flow lines, a time slider from 48 hours back with 1x/2x/4x play, and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
 - Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines with each eddy's size and a 7-day eddy forecast (Copernicus Marine ocean model), and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
 - Times in this phone's time zone, UTC or any zone you choose

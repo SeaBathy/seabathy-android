@@ -115,6 +115,14 @@
   grid (64 points), downloaded for My spot (at most twice a day) and for an area you update by
   hand, and saved for offline use. Current, waves and swell keep the forecast's days; alerts and
   the drift planner are unchanged.
+- **The time bar goes back 48 hours**, plays at 1x/2x/4x, marks days, now and satellite dates; the
+  tide chip follows it; and the card names any sea data source that is down or old. Hours gone are
+  marked "(hindcast)" on the card and shown darker under the slider; while playing, ◀ sets the
+  speed. The tide chip reads "Tide at 14:00 ▲ 1.2 m" for a picked time; depths, route checks, the
+  shallow alarm and navigation still use the tide now. A satellite that didn't answer, a picture
+  over 10 days old, or water clarity from NASA's backup is named on the card, and the box's dot
+  turns amber rather than red when only a satellite source is out. The past hours come in the same
+  requests (no extra calls); areas saved before get them at their next update.
 
 ## 1.6.3 — 2026-12-17
 

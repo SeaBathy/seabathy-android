@@ -818,6 +818,9 @@ class WeatherEngine(
     /** The newest forecast run there was when [id]'s saved forecast was downloaded (the service's time), or null when not known. */
     fun runSeen(id: String): Long? = kv.get(KEY_RUN_AT + id)?.toLongOrNull()
 
+    /** The pictures whose server failed at the last try for area [id] (read only: for the card's notes, [SourceHealth]). */
+    fun satellitesRetry(id: String): Set<SatelliteKind> = SourceHealth.kindsOf(kv.get(KEY_SATELLITES_RETRY + id))
+
     private fun publish(area: ConditionsArea, isSpot: Boolean) {
         if (isSpot) spotArea = area
         events.saved(area, isSpot)
