@@ -127,8 +127,8 @@ object SavedAreasOutline {
     fun here(lat: Double, lng: Double, saved: Saved, now: Long): Here {
         val over = saved.areas.filter { it.contains(lat, lng) }
         return Here(
-            mapMaxZoom = over.filter { it.kind == Kind.PACK }.mapNotNull { it.maxZoom }.maxOrNull()
-                ?: over.firstOrNull { it.kind == Kind.PACK }?.let { DETAIL_ZOOM },
+            // A pack whose deepest zoom isn't known yet counts as detailed, not as missing.
+            mapMaxZoom = over.filter { it.kind == Kind.PACK }.maxOfOrNull { it.maxZoom ?: DETAIL_ZOOM },
             depthNames = over.filter { it.kind == Kind.DEPTH || it.kind == Kind.CHART }.map { it.name },
             seaUntil = over.filter { it.kind == Kind.SEA }.mapNotNull { it.untilMillis }.filter { it > now }.maxOrNull(),
             tideUntil = saved.tides.filter { it.untilMillis > now && NavGeo.distanceM(lat, lng, it.lat, it.lng) <= it.reachM }

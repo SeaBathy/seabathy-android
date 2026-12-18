@@ -102,10 +102,17 @@ class SavedAreasOutlineTest {
     }
 
     @Test
+    fun `a pack whose deepest zoom isn't read yet doesn't hide a deeper one`() {
+        val unread = Area(Kind.PACK, "Gold Coast detail", "map pack", 153.3, -28.1, 153.6, -27.8)
+        val here = SavedAreasOutline.here(-27.95, 153.45, SavedAreasOutline.Saved(listOf(pack, unread), emptyList()), now)
+        assertEquals(SavedAreasOutline.DETAIL_ZOOM, here.mapMaxZoom)
+    }
+
+    @Test
     fun `an area across the date line contains both sides`() {
-        val pacific = Area(Kind.SEA, "Pacific", "sea conditions", 179.0, -20.0, -179.0, -18.0)
-        assertTrue(pacific.contains(-19.0, 179.5))
-        assertTrue(pacific.contains(-19.0, -179.5))
-        assertTrue(!pacific.contains(-19.0, 178.0))
+        val pacific = Area(Kind.SEA, "Pacific", "sea conditions", 179.0, -31.0, -179.0, -29.0)
+        assertTrue(pacific.contains(-30.0, 179.5))
+        assertTrue(pacific.contains(-30.0, -179.5))
+        assertTrue(!pacific.contains(-30.0, 178.0))
     }
 }

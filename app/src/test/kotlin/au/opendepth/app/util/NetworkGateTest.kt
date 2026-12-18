@@ -57,7 +57,7 @@ class NetworkGateTest {
         } catch (e: NetworkGate.OfflineTestException) {
             // What a phone with no signal says, so callers treat it as no internet.
             assertTrue(e is UnknownHostException)
-            assertTrue(e.message!!.startsWith("Offline test is on"))
+            assertEquals("tiles.example.invalid", e.message)
         }
         assertTrue(lookups.toString(), lookups.isEmpty())
     }

@@ -68,7 +68,14 @@ class OfflineTest(
 
     private val palette = AppTheme.palette
     private val handler = Handler(Looper.getMainLooper())
-    private val expire = Runnable { if (shownOn && !NetworkGate.offlineTest) finish(auto = true) }
+    private val expire: Runnable = object : Runnable {
+        override fun run() {
+            if (!shownOn || released) return
+            // The timer counts awake time and the clock may have moved: still on, look again shortly.
+            if (NetworkGate.offlineTest) handler.postDelayed(this, (NetworkGate.untilMillis - System.currentTimeMillis()).coerceIn(0L, RECHECK_MS) + EXPIRY_SLACK_MS)
+            else finish(auto = true)
+        }
+    }
 
     /** The banner and outlines are up. */
     private var shownOn = false
@@ -320,6 +327,8 @@ class OfflineTest(
         const val MAX_ROWS = 24
         /** The timer fires a moment after the end, so the gate already reads off. */
         const val EXPIRY_SLACK_MS = 1_000L
+        /** A timer that fired early looks again within this. */
+        const val RECHECK_MS = 60_000L
         const val MAP_COLOUR = "#FFFFFF"
         const val SEA_COLOUR = "#22D3EE"
         const val TIDE_COLOUR = "#F5B942"

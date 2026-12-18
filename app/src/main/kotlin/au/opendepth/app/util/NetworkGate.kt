@@ -49,8 +49,12 @@ object NetworkGate {
     @JvmStatic
     val offlineTest: Boolean get() = untilMillis > clock()
 
-    /** Thrown in place of a request while the test is on: what a phone with no signal says. */
-    class OfflineTestException(host: String?) : UnknownHostException("Offline test is on${host?.let { " ($it not asked)" }.orEmpty()}")
+    /**
+     * Thrown in place of a request while the test is on: what a phone with no signal says. The
+     * message is the host, as an [UnknownHostException]'s is, since callers put it in their own
+     * words ("Can't reach <host>. Check the phone's internet connection.").
+     */
+    class OfflineTestException(host: String?) : UnknownHostException(host ?: "the internet (offline test)")
 
     private val lastLogged = ConcurrentHashMap<String, Long>()
 
