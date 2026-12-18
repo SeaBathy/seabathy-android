@@ -44,9 +44,9 @@ object SeaReadings {
      * can't tell (then the satellite temperature's cells say), as for [ConditionsFeature.values].
      */
     fun at(area: ConditionsArea, lat: Double, lng: Double, time: Long, sea: Boolean? = null): SeaReading {
-        val isSea = sea ?: area.isSea(lat, lng)
-        val masked = sea != null || area.satellites.containsKey(SatelliteKind.SEA_TEMP)
-        val f = area.forecast?.takeIf { !masked || isSea != false }
+        val source = forecastAt(area, lat, lng, sea)
+        val f = source?.forecast
+        val masked = source?.coastal == true
 
         fun sample(field: ForecastField): Double? = f?.sample(field, lat, lng, time, masked)?.takeIf { it.isFinite() }?.toDouble()
 
@@ -73,5 +73,20 @@ object SeaReadings {
             wavePeriodS = if (waveM != null) sample(ForecastField.WAVE_PERIOD) else null,
             swellM = sample(ForecastField.SWELL_HEIGHT)
         )
+    }
+
+    /** The forecast to read at a point, and whether to read it right to the shore ([coastal]). */
+    class Source(val forecast: ForecastGrid, val coastal: Boolean)
+
+    /**
+     * The forecast [area]'s readings at [lat]/[lng] come from, by the rules of [at]: null with no
+     * forecast saved, or on land where a coastline says so ([sea] false, or the satellite
+     * temperature's cells). With a coastline to mask the land, the forecast reaches the shore.
+     */
+    fun forecastAt(area: ConditionsArea, lat: Double, lng: Double, sea: Boolean? = null): Source? {
+        val isSea = sea ?: area.isSea(lat, lng)
+        val masked = sea != null || area.satellites.containsKey(SatelliteKind.SEA_TEMP)
+        val f = area.forecast?.takeIf { !masked || isSea != false } ?: return null
+        return Source(f, masked)
     }
 }

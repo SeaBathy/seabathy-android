@@ -694,12 +694,13 @@ class TideFeature(
      * the official prediction of a Queensland station near it if saved, else a tide
      * gauge's near it (worked out on the phone), else the tides on the tide screen if they
      * reach there. Heights are above the survey's datum, like the tide added to depths.
+     * [forRoute] false words the reasons for none for a single place (the graph at a waypoint).
      */
-    suspend fun routeTides(lat: Double, lng: Double): RouteTides {
+    suspend fun routeTides(lat: Double, lng: Double, forRoute: Boolean = true): RouteTides {
         val s = settings
         when (s.mode) {
-            TideMode.OFF -> return RouteTides.Missing("Tides are off. Turn them on in Tides → Settings for a tide window.")
-            TideMode.MANUAL -> return RouteTides.Missing("Tides are set by hand: a tide window needs predicted tides.")
+            TideMode.OFF -> return RouteTides.Missing(if (forRoute) "Tides are off. Turn them on in Tides → Settings for a tide window." else "Tides are off: turn them on in Tides → Settings.")
+            TideMode.MANUAL -> return RouteTides.Missing(if (forRoute) "Tides are set by hand: a tide window needs predicted tides." else "Tides are set by hand: the graph needs predicted tides.")
             TideMode.MODEL -> Unit
         }
         val now = System.currentTimeMillis()
@@ -709,28 +710,32 @@ class TideFeature(
         val f = store.officialAt(lat, lng)
             ?: gaugeThere?.let { runCatching { store.gaugeTidesAt(lat, lng) }.getOrNull() }
             ?: forecast?.takeIf { it.holdsAt(lat, lng, there, gaugeThere) && it.curve.covers(now) }
-            ?: return RouteTides.Missing(routeTidesMissing(lat, lng, there))
+            ?: return RouteTides.Missing(routeTidesMissing(lat, lng, there, if (forRoute) "the route" else "here"))
         val aboveDatum = s.heightAboveDatum(f, now)
             ?: return RouteTides.Missing("The lowest tide (chart datum) isn't known here yet: open Tides once with a connection.")
         val shown = s.shownHeight(f, now) ?: aboveDatum
         val source = f.station?.let { "Official prediction: ${it.name} (Maritime Safety Queensland)" }
             ?: f.gauge?.let { "Tide gauge: ${it.name} (TICON-4), not an official prediction" }
             ?: "Modelled tides (Open-Meteo), not an official prediction"
-        return RouteTides.Known(source, shown - aboveDatum) { t -> s.heightAboveDatum(f, t) }
+        // The credit of the tides used, for wherever they are shown.
+        val credit = if (f.station != null) "Tides: Maritime Safety Queensland predictions, © State of Queensland (Department of Transport and Main Roads), CC BY 4.0"
+        else if (f.gauge != null) "Tides worked out from ${GaugeIndex.CREDIT}"
+        else "Tide model: Weather data by Open-Meteo.com (CC BY 4.0), with E.U. Copernicus Marine Service Information"
+        return RouteTides.Known(source, shown - aboveDatum, credit) { t -> s.heightAboveDatum(f, t) }
     }
 
-    /** Why a route point has no tides: [there] is the Queensland station that applies at it, if any. */
-    private fun routeTidesMissing(lat: Double, lng: Double, there: MsqStation?): String {
+    /** Why a route point has no tides: [there] is the Queensland station that applies at it, if any; [near] "the route" or "here". */
+    private fun routeTidesMissing(lat: Double, lng: Double, there: MsqStation?, near: String): String {
         val shownStation = forecast?.station
         val shownGauge = forecast?.gauge
         val area = store.separateAreaAt(lat, lng)
         return when {
-            there != null -> "${there.name}'s official prediction applies here but isn't downloaded yet: choose a tide spot near the route in Tides to get it."
+            there != null -> "${there.name}'s official prediction applies here but isn't downloaded yet: choose a tide spot near $near in Tides to get it."
             area != null && shownStation != null ->
                 "This point is in $area, which has tides of its own: ${shownStation.name}'s prediction doesn't hold there. Choose a tide spot there in Tides for modelled tides."
             shownStation != null -> "${shownStation.name}'s official prediction doesn't reach this point: choose a tide spot near it in Tides."
             shownGauge != null -> "The tide gauge at ${shownGauge.name} doesn't reach this point: choose a tide spot near it in Tides."
-            else -> "No tides for this area yet: choose a tide spot near the route in Tides."
+            else -> "No tides for this area yet: choose a tide spot near $near in Tides."
         }
     }
 

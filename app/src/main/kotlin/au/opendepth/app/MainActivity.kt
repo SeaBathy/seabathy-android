@@ -1479,9 +1479,13 @@ class MainActivity : AppCompatActivity() {
                 waypointStore.remove(target)
                 refreshWaypoints()
             },
-            onAddPhoto = ::takeWaypointPhoto
+            onAddPhoto = ::takeWaypointPhoto,
+            onForecast = { target -> pointForecast.show(target.lat, target.lng, target.name) }
         )
     }
+
+    /** The sea and tide graph at a waypoint: saved sea conditions and the tides there. */
+    private val pointForecast by lazy { conditions.pointForecastPanel { lat, lng -> navFeature.tides.routeTides(lat, lng, forRoute = false) } }
 
     // Waypoint photos ----------------------------------------------------------------
 

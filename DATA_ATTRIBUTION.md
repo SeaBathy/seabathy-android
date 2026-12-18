@@ -89,12 +89,18 @@ show.
 
 Sea conditions are downloaded from these free services and saved on the
 phone or PC only. SeaBathy shows their credit on the map while they're shown.
+The Android app's sea and tide graph at a waypoint (from 1.6.4) reads only what is
+saved, and shows under it the credit of the forecast actually saved ("Weather data by
+Open-Meteo.com (CC BY 4.0), with E.U. Copernicus Marine Service Information", or for
+the backup "NOAA GFS and WaveWatch III (via PacIOOS, University of Hawaii)") and of the
+tides it draws (Maritime Safety Queensland, TICON-4 or the Open-Meteo tide model, worded
+as on the tide screen).
 
 | Data | Source | Terms |
 | --- | --- | --- |
 | Currents, waves, swell, sea temperature forecast | Open-Meteo Marine API, with E.U. Copernicus Marine Service Information (Météo-France SMOC and MFWAM), ECMWF, DWD and NOAA models | CC BY 4.0; free for non-commercial use. Credited on the map while shown |
 | Wind and gusts | Open-Meteo Forecast API (ECMWF, NOAA GFS and other national models) | CC BY 4.0; free for non-commercial use |
-| Backup forecast (wind, waves and swell), shown only when Open-Meteo can't be reached or is at its limit | NOAA GFS and NOAA WaveWatch III, via PacIOOS ERDDAP (University of Hawaii) | U.S. Government models, free and open; credited on the map while shown |
+| Backup forecast (wind, waves and swell), shown only when Open-Meteo can't be reached or is at its limit | NOAA GFS and NOAA WaveWatch III, via PacIOOS ERDDAP (University of Hawaii) | U.S. Government models, free and open ("may be used and redistributed for free", per the licence on PacIOOS's dataset pages: [ncep_global](https://pae-paha.pacioos.hawaii.edu/erddap/info/ncep_global/index.html), [ww3_global](https://pae-paha.pacioos.hawaii.edu/erddap/info/ww3_global/index.html)); credited on the map while shown |
 | Satellite sea temperature | NASA JPL MUR SST v4.1, via NOAA CoastWatch ERDDAP; backups NOAA Coral Reef Watch CoralTemp, then NOAA Geo-polar Blended (GHRSST) | Free and open; credit the source |
 | Satellite chlorophyll, 5 days blended | NOAA-20 VIIRS daily, via NOAA CoastWatch; then Copernicus Sentinel-3A OLCI, then NASA Aqua MODIS: the first with a picture from the last 10 days | Free to use and redistribute. Sentinel data must carry "Contains modified Copernicus Sentinel data" |
 | Sea level anomaly | NOAA CoastWatch blended altimetry (Sentinel-3, CryoSat-2, Jason, SARAL), generated using AVISO+ products | Free to use and redistribute with this credit: "Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products" |

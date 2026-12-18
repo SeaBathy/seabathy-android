@@ -5,8 +5,9 @@ sealed class RouteTides {
     /**
      * [aboveDatum] gives the tide above the survey's datum at a time (null where
      * unknown); adding [shownOffsetM] gives the height the tide screen shows.
+     * [credit] is the credit of the tides used, for wherever they are shown.
      */
-    class Known(val source: String, val shownOffsetM: Double, val aboveDatum: (Long) -> Double?) : RouteTides()
+    class Known(val source: String, val shownOffsetM: Double, val credit: String = "", val aboveDatum: (Long) -> Double?) : RouteTides()
 
     class Missing(val reason: String) : RouteTides()
 }

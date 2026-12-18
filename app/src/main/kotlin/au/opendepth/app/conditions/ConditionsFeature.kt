@@ -685,6 +685,18 @@ class ConditionsFeature(
     }
 
     /**
+     * The sea and tide graph at a place (a waypoint's "Sea and tide here"), reading the saved
+     * areas and coastline here; [tides] gives the tides at a place. Nothing is downloaded.
+     */
+    fun pointForecastPanel(tides: suspend (Double, Double) -> au.opendepth.app.nav.RouteTides): PointForecastPanel =
+        PointForecastPanel(activity, panels, preferences, units, scope, object : PointForecastPanel.Source {
+            override fun areaAt(lat: Double, lng: Double) = areaCovering(lat, lng)
+            override fun seaAt(lat: Double, lng: Double) = coastline.isSea(lat, lng)
+            override suspend fun tidesAt(lat: Double, lng: Double) = tides(lat, lng)
+            override fun openConditions() = show()
+        })
+
+    /**
      * Waypoints were added, moved or removed, or the wrecks or artificial reefs turned on or off:
      * the readings at marks are looked at again. The map draws a layer just turned on a moment
      * later (the first time, once its file is read), so they are looked at once more after that.

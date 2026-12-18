@@ -57,7 +57,9 @@ class WaypointEditDialog(
         onJumpTo: (Waypoint) -> Unit,
         onDelete: (Waypoint) -> Unit,
         /** Opens the camera for a photo of [Waypoint]; null hides the button. */
-        onAddPhoto: ((Waypoint) -> Unit)? = null
+        onAddPhoto: ((Waypoint) -> Unit)? = null,
+        /** Opens the sea and tide graph at [Waypoint]; null hides the button. */
+        onForecast: ((Waypoint) -> Unit)? = null
     ) {
         val dialog = Dialog(context, R.style.Theme_SeaBathy_Dialog).apply {
             setCancelable(true)
@@ -183,6 +185,17 @@ class WaypointEditDialog(
         }
         WaypointSwatches.showIcon(iconSwatches, waypoint.icon)
         card.addView(iconRow)
+
+        // The wind, current, waves, sea temperature and tide here over the coming days, from what is saved.
+        if (onForecast != null) {
+            card.addView(Button(context).apply {
+                text = "Sea and tide here"
+                isAllCaps = false
+                applySecondaryStyle(palette)
+                contentDescription = "Sea and tide here: a graph of the wind, current, waves, sea temperature and tide at this waypoint"
+                setOnClickListener { onForecast(waypoint) }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(14) })
+        }
 
         /** Saves what was typed and chosen; false (with the error shown) when the name is taken. */
         fun applyEdits(): Boolean {

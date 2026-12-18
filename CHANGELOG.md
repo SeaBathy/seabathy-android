@@ -22,6 +22,12 @@
   downloaded. The satellite's sea temperature is used where saved, else the forecast's. Marks on
   land and wrecks whose position may be kilometres out get none. Turn them off in Sea conditions >
   On the map > Readings at marks.
+- **Sea and tide at a waypoint.** A waypoint's Sea and tide here button shows a graph of up to two
+  of wind, current, waves, sea temperature and tide, past and forecast: solid up to now, dashed
+  ahead, over 1, 3 or 7 days, with night shaded and arrows for where the wind and current go. Drag
+  along it to read any time ("Fri 14:00 · wind 14 kn SE, gusts 19 · tide 1.32 m"). Read from the
+  sea conditions and tides already saved, so it works offline and downloads nothing; with none
+  saved there it says so, with a button to Sea conditions. The two lines chosen are kept.
 
 ## 1.6.3 — 2026-12-17
 

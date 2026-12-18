@@ -176,7 +176,9 @@ The values box shows the readings at the boat, or at the crosshair while a layer
 temperature and chlorophyll, then the temperature at your chosen depth, then salinity and sea
 level. Tap a line to show that layer on the map. Zoomed in, your waypoints, wrecks and artificial
 reefs on screen each show the sea temperature, current and wind for the time on the slider (**Readings
-at marks**, on by default). **Save the area on screen** keeps another fishing
+at marks**, on by default). Open a waypoint and tap **Sea and tide here** for a graph of up to two
+of wind, current, waves, sea temperature and tide there, past and forecast over 1, 3 or 7 days: drag
+along it to read any hour. It reads what is saved, so it works offline. **Save the area on screen** keeps another fishing
 ground, up to about 500 km across. Temperature breaks are where warm and cold water meet, often
 where fish gather.
 </details>
