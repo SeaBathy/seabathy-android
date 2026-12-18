@@ -783,6 +783,23 @@ class TideFeature(
         return snapshotLine(time)
     }
 
+    /**
+     * The sea conditions box's Tide line at [time] (the time bar's, or now), when a tide curve is
+     * loaded that covers it; null otherwise (off, set by hand, no tides yet). Only while the chip
+     * shows, so the tides' credit is on the chart ([credits]). For show only.
+     */
+    fun boxLine(time: Long): TideBoxLine.Line? {
+        val s = settings
+        if (s.mode != TideMode.MODEL || credits().isEmpty()) return null
+        val curve = forecast?.curve ?: return null
+        val height = s.shownHeight(forecast, time) ?: return null
+        val next = curve.nextExtremes(time, 1).firstOrNull()
+        return TideBoxLine.line(
+            NavFormat(callbacks.units()).tideHeight(height), curve.rateMPerHour(time), next,
+            next?.let { DisplayTime.format("HH:mm", it.timeMillis, Locale.getDefault()) }, place?.name
+        )
+    }
+
     /** Where [snapshotAt]'s tide comes from (as [routeTides] words it), for its credit; null when set by hand or off. */
     fun snapshotSource(): String? = forecast?.takeIf { settings.mode == TideMode.MODEL }?.let(::sourceOf)
 

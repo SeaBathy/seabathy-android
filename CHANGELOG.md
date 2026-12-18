@@ -123,6 +123,14 @@
   over 10 days old, or water clarity from NASA's backup is named on the card, and the box's dot
   turns amber rather than red when only a satellite source is out. The past hours come in the same
   requests (no extra calls); areas saved before get them at their next update.
+- **Two sea layers at once**: pick what is drawn over the colours (current, wind, wave or swell
+  lines, or temperature lines); the values box shows the tide at the bar time. Sea conditions > On
+  the map > Over the colours: Matching lines (as before), Current, Wind, Wave or Swell lines,
+  Temperature lines (the satellite's surface temperature, over any map) or Nothing; or long-press a
+  line in the values box to put it over the colours. A forecast's lines over a satellite map bring
+  the time bar with them, and the card names both times ("Sea temperature, satellite 16 Dec ·
+  current flow Tue 14:00"). The box outlines the line of what is over the colours and, with tides
+  on the chart, adds a Tide line for the time on the bar (shown only: depths keep the tide now).
 
 ## 1.6.3 — 2026-12-17
 

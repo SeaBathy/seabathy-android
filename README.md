@@ -191,7 +191,10 @@ latest forecast, amber while it updates, and red when it's out of date: tap it t
 
 The values box shows the readings at the boat, or at the crosshair while a layer is on: surface
 temperature and chlorophyll, then the temperature at your chosen depth, then salinity and sea
-level. Tap a line to show that layer on the map. Zoomed in, your waypoints, wrecks and artificial
+level, and the tide at the time on the slider when tides are on the chart. Tap a line to show that
+layer on the map, or long-press it to draw its lines over the colours instead (**On the map** →
+**Over the colours**: matching lines, current, wind, wave or swell lines, temperature lines, or
+nothing; a forecast's lines over a satellite map bring the time slider). Zoomed in, your waypoints, wrecks and artificial
 reefs on screen each show the sea temperature, current and wind for the time on the slider (**Readings
 at marks**, on by default). Open a waypoint and tap **Sea and tide here** for a graph of up to two
 of wind, current, waves, sea temperature and tide there, past and forecast over 1, 3 or 7 days: drag

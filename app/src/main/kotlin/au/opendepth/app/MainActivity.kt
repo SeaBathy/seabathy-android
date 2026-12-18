@@ -634,6 +634,7 @@ class MainActivity : AppCompatActivity() {
                         (if (::fishing.isInitialized) fishing.marksInView(screen) else emptyList())
                 }
                 override fun barTimeChanged() = navFeature.tides.refreshChip()
+                override fun tideAt(millis: Long) = navFeature.tides.boxLine(millis)
             }
         )
         // The tide chip shows the tide at the time picked on the sea conditions time bar (the chip only).

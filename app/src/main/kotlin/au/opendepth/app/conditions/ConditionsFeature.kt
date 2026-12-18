@@ -100,6 +100,8 @@ class ConditionsFeature(
         fun marksInView(): List<MarkReadings.Mark> = emptyList()
         /** A time was picked on the time bar, or it went back to now ([barTime]): the tide chip follows it. */
         fun barTimeChanged() {}
+        /** The tide at [millis] for the values box's Tide line, when a tide curve is loaded; null otherwise. */
+        fun tideAt(millis: Long): au.opendepth.app.tides.TideBoxLine.Line? = null
     }
 
     private val store = ConditionsStore(File(activity.filesDir, "conditions"))
@@ -206,11 +208,11 @@ class ConditionsFeature(
     private var areaId: String? = preferences.getString(KEY_AREA, null)
     private var colour = runCatching { ColourChoice.valueOf(preferences.getString(KEY_COLOUR, null)!!) }.getOrNull()
         ?.takeIf { it != ColourChoice.NONE } ?: ColourChoice.CURRENT
-    /** The lines always go with what the map shows: wind lines on wind, the current under the rest. */
-    private val arrows = ArrowChoice.SAME
+    /** What's drawn over the colours: the lines that go with them (wind lines on wind, the current under the rest), others, or none. */
+    private var over = OverChoice.of(preferences.getString(KEY_OVER, null))
 
-    /** The flow lines' choice with "same as the map layer" worked out. */
-    private val flow: ArrowChoice get() = arrows.resolve(colour)
+    /** The flow lines' choice for the colours shown ([OverChoice.flow]). */
+    private val flow: ArrowChoice get() = over.flow(colour)
     private var opacity = preferences.getFloat(KEY_OPACITY, 0.65f).coerceIn(0f, 1f)
     private var days = preferences.getInt(KEY_DAYS, DEFAULT_DAYS).coerceIn(1, ConditionsClient.MAX_DAYS)
     private var withSatellite = preferences.getBoolean(KEY_SATELLITE, true)
@@ -527,9 +529,14 @@ class ConditionsFeature(
     /** The card along the bottom while sea conditions are shown, for keeping the chart's scale bar above it. */
     val cardView: View get() = card
 
-    /** One line of the box. Tapping it shows that on the map (or hides it, when it's already showing). */
+    /**
+     * One line of the box. Tapping it shows that on the map (or hides it, when it's already showing);
+     * a long press puts its lines over the colours instead ([putOver]).
+     */
     private inner class BoxRow {
         var layer: ColourChoice? = null
+        /** Which line it is ("Wind", "Sea", "Tide"...). */
+        var name: String? = null
         /** The area the line's values came from: tapping shows that one. */
         var from: ConditionsArea? = null
         val arrow = ImageView(activity).apply {
@@ -548,6 +555,7 @@ class ConditionsFeature(
             addView(arrow, LinearLayout.LayoutParams(activity.dp(18), activity.dp(18)).apply { marginEnd = activity.dp(6) })
             addView(text)
             setOnClickListener { layer?.let { toggleLayer(boxStep(it, from), from) } }
+            setOnLongClickListener { name?.let { putOver(it, from) } ?: false }
         }
 
         /** [value] with "1 of 2" after it, smaller, while this line's map is one of several. */
@@ -564,8 +572,13 @@ class ConditionsFeature(
             }
         }
 
-        fun highlight(on: Boolean) {
-            view.background = if (on) activity.roundedBackground(0x3319C6B3, palette.accent, 8) else null
+        /** [on]: the colours' own line; [over]: the line of what's drawn over them, outlined only. */
+        fun highlight(on: Boolean, over: Boolean = false) {
+            view.background = when {
+                on -> activity.roundedBackground(0x3319C6B3, palette.accent, 8)
+                over -> activity.roundedBackground(0x00000000, palette.accent, 8)
+                else -> null
+            }
             text.setTextColor(if (on) palette.accent else palette.primaryText)
         }
 
@@ -604,6 +617,47 @@ class ConditionsFeature(
         if (area == null) area = spotArea
         if (!shown) setShown(true) else redraw()
         refreshDialog()
+    }
+
+    /**
+     * A long press on the box line [row]: its lines go over the colours ([OverChoice.ofRow]), or
+     * back to the matching lines when they're there already. Shows the layer when it's off.
+     * False (nothing done) for a line with nothing to put over the colours.
+     */
+    private fun putOver(row: String, from: ConditionsArea?): Boolean {
+        val a = from ?: area ?: spotArea
+        val picked = OverChoice.ofRow(row, a?.satellites?.containsKey(SatelliteKind.SEA_TEMP) == true)
+        if (picked == null) {
+            // The sun, moon and tide lines aren't maps: a long press is just a press there.
+            if (row in setOf("Sun", "Moon", "Tide")) return false
+            callbacks.toast("Only current, wind, waves, swell and satellite sea temperature go over the colours")
+            return true
+        }
+        setOver(if (over == picked && shown) OverChoice.MATCHING else picked)
+        // Moving lines picked while the direction is off: on, as moving lines.
+        if (over.flow(colour) != ArrowChoice.NONE && directionStyle == DirectionStyle.NONE) {
+            directionStyle = DirectionStyle.FLOW
+            preferences.edit().putString(KEY_STYLE, directionStyle.name).apply()
+        }
+        callbacks.toast("Over the colours: ${over.label.lowercase(Locale.US)}")
+        if (area == null) area = a
+        if (!shown) setShown(true) else redraw()
+        refreshDialog()
+        return true
+    }
+
+    /** The settings line for [over]. */
+    private fun overLabel(): String = when (over) {
+        OverChoice.MATCHING -> "Matching lines: wind on wind, waves on waves, the current under the rest"
+        OverChoice.TEMP_LINES -> "Satellite temperature lines on every map"
+        OverChoice.NONE -> "Nothing"
+        else -> "${over.label} on every map"
+    }
+
+    /** What's drawn over the colours, saved. */
+    private fun setOver(value: OverChoice) {
+        over = value
+        preferences.edit().putString(KEY_OVER, over.name).apply()
     }
 
     /**
@@ -1005,7 +1059,7 @@ class ConditionsFeature(
         val u = units()
         // The eddy forecast's "+3 d" and "+7 d" count from today (UTC): worked out again when the day turns.
         val forecastDay = if (eddyForecast) CopernicusTiles.dayOf(System.currentTimeMillis()) else 0L
-        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}"
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}:${over.name}"
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
         drawingContours = contourKey
         drawingKey = key
@@ -1042,7 +1096,7 @@ class ConditionsFeature(
             val arrowJson = if (directionStyle.arrows) withContext(work) { arrowGeoJson(a, arrowChoice, time, region) } else MapLayerIds.EMPTY_GEOJSON
             val marksJson = withContext(work) { markJson(a, marks, time, markFormat) }
             // The lines don't change with the forecast time: worked out once per area and settings.
-            val linesKey = "${a.id}:${a.fetchedMillis}:$choice:$contourKey"
+            val linesKey = OverLayer.linesKey(a.id, a.fetchedMillis, choice, over, contourKey)
             val contourJson = contourCache?.takeIf { it.first == linesKey }?.second ?: withContext(work) {
                 runCatching { contourGeoJson(a, choice, u) }.onFailure { DiagnosticLog.logError(TAG, "contours FAILED", it) }.getOrNull()
             }?.also { contourCache = linesKey to it } ?: MapLayerIds.EMPTY_GEOJSON
@@ -1573,12 +1627,17 @@ class ConditionsFeature(
         // "Wind speed", not "Wind speed · wind flow": the lines are the layer's own.
         val ownFlow = colour in OWN_FLOW && flow == ArrowChoice.SAME.resolve(colour)
         val layerName = if (colour == ColourChoice.TEMP_BELOW) "Temperature ${NavFormat(units()).depth(a.belowDepthM.toDouble())} down (model)" else colour.label
+        val linesName = flow.takeIf { it != ArrowChoice.NONE && forecast != null && !ownFlow }?.short
+        // Satellite temperature lines over another map: named, with their picture's day.
+        val tempLinesDay = a.satellites[SatelliteKind.SEA_TEMP]?.takeIf { OverLayer.tempLinesOverOther(over, colour) }?.let { day(it.dateMillis) }
         val what = listOfNotNull(
             layerName.takeIf { colour != ColourChoice.NONE },
-            flow.takeIf { it != ArrowChoice.NONE && forecast != null && !ownFlow }?.short
-        ).joinToString(" · ").ifEmpty { "Sea conditions" }
+            linesName,
+            "temperature lines".takeIf { tempLinesDay != null }
+        ).joinToString(" · ").replaceFirstChar { it.uppercase() }.ifEmpty { "Sea conditions" }
         val satellite = colour.satellite?.let { a.satellites[it] }
         val source = if (colour == ColourChoice.TEMP_BELOW) "model" else "satellite"
+        val linesNote = OverLayer.tempLinesNote(over, colour, tempLinesDay)
         val whenText = when {
             colour.satellite != null && satellite == null ->
                 if (withSatellite) "No ${colour.satellite?.label?.lowercase(Locale.US)} saved here: update the area"
@@ -1586,7 +1645,7 @@ class ConditionsFeature(
             colour.forecast && forecast == null -> "No forecast saved for this area"
             usesForecast && time > endShown + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(endShown)}: update it"
             usesForecast -> clock(time) + zoneTag(time) + phaseTag(a) + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "") +
-                (frontsDay(a)?.let { " · fronts: satellite $it" } ?: "")
+                (frontsDay(a)?.let { " · fronts: satellite $it" } ?: "") + linesNote
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
@@ -1596,9 +1655,19 @@ class ConditionsFeature(
                 }
             else -> ""
         }
-        title.text = if (whenText.isEmpty()) "$what — ${a.name}" else "$what\n$whenText"
+        title.text = when {
+            // A forecast's lines over a satellite (or model) picture: both times, the picture's day and the bar's hour.
+            usesForecast && satellite != null && linesName != null && time <= endShown + ForecastGrid.HOUR_MS ->
+                OverLayer.bothDates(layerName, source, day(satellite.dateMillis), linesName, clock(time) + zoneTag(time) + phaseTag(a))
+            whenText.isEmpty() -> "$what — ${a.name}"
+            satellite != null && !usesForecast -> "$what\n$whenText$linesNote"
+            else -> "$what\n$whenText"
+        }
         val frontKinds = if (frontsDay(a) != null) frontMode.kindsOver(colour).map { if (it == FrontLines.Kind.TEMP) SatelliteKind.SEA_TEMP else SatelliteKind.CHLOROPHYLL } else emptyList()
-        showWarning(cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS }, listOfNotNull(colour.satellite) + frontKinds)
+        showWarning(
+            cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS },
+            listOfNotNull(colour.satellite, SatelliteKind.SEA_TEMP.takeIf { tempLinesDay != null }) + frontKinds
+        )
 
         // Colour key.
         if (colour == ColourChoice.NONE || (colour.satellite != null && satellite == null) || (colour.forecast && forecast == null)) {
@@ -1818,10 +1887,16 @@ class ConditionsFeature(
         if (shown && a === area) boxWarning.visibility = View.GONE
         else showWarning(boxWarning, a, kinds = if (boxOpen) a.satellites.keys.filter { it in SatelliteKind.observed } else emptyList())
         // Wind first (it's what the box shows closed), then the rest in a fixed order.
-        val values = values(a, lat, lng, time, format, coastline.isSea(lat, lng), shownOutlook(a))
+        // The tide at the same time, from the tides on the chart (not the crosshair's own: the tide spot's).
+        val tide = if (wanted == null) callbacks.tideAt(time)?.let { Value(null, it.text, "Tide", spoken = it.spoken) } else null
+        val values = (values(a, lat, lng, time, format, coastline.isSea(lat, lng), shownOutlook(a)) + listOfNotNull(tide))
             .filter { wanted == null || it.row in wanted }
             .sortedBy { ROW_ORDER.indexOf(it.row).let { i -> if (i < 0) ROW_ORDER.size else i } }
         val bearing = map.cameraPosition.bearing
+        // The line of what's drawn over the colours, outlined.
+        val overRow = if (shown) OverLayer.overRow(
+            over, colour, directionStyle != DirectionStyle.NONE && a.forecast != null, rowNameOf(colour), SatelliteKind.SEA_TEMP in a.satellites
+        ) else null
         boxRows.forEachIndexed { i, row ->
             val value = values.getOrNull(i)
             if (value == null) {
@@ -1843,9 +1918,10 @@ class ConditionsFeature(
                 step != null -> ". Map $step: tap again to hide it"
                 row.layer != null -> ". Tap to show it on the map"
                 else -> ""
-            }
+            } + if (value.row == overRow) ". Over the colours" else ""
             row.from = a
-            row.highlight(showing)
+            row.name = value.row
+            row.highlight(showing, over = value.row == overRow)
             row.showIcon(value.icon)
             if (value.icon != null) {
                 row.arrow.visibility = View.VISIBLE
@@ -2683,7 +2759,9 @@ class ConditionsFeature(
                 "through them, from 48 hours back (the forecast for hours gone, marked hindcast) to the last hour, with moving lines " +
                 "for their direction. Under it: now, each day, and the days of the satellite pictures (tap a diamond). While " +
                 "playing, ◀ sets the speed: 1x, 2x or 4x. The tide chip shows the tide at the time picked. The satellite maps are one picture each, of the day the " +
-                "satellite saw (2 to 5 days ago), and temperature at depth is a model's for today: no slider with those. " +
+                "satellite saw (2 to 5 days ago), and temperature at depth is a model's for today: no slider with those, " +
+                "unless a forecast's lines are over them (Over the colours, below, or a long press on a line in the box). " +
+                "The box's Tide line is the tide at the time picked. " +
                 "Temperature breaks are where warm and cold water meet, often where fish gather. " +
                 "Front lines mark the sharpest temperature and chlorophyll changes, thicker the bigger the change.",
             topPaddingDp = 0
@@ -2727,6 +2805,18 @@ class ConditionsFeature(
                 refreshDialog()
             }
         })
+        panels.addRow(body, panels.row("Over the colours", overLabel()) {
+            val choices = OverChoice.entries
+            panels.showChoicePanel("Over the colours", choices.map { it.label }, choices.indexOf(over)) { i ->
+                setOver(choices[i])
+                redraw()
+                refreshDialog()
+            }
+        })
+        body.addView(panels.caption(
+            "A forecast's lines over a satellite map bring the time bar with them. A long press on a line of the values box puts it over the colours.",
+            topPaddingDp = 0
+        ))
         panels.addRow(body, panels.row("Values box on the chart", if (boxShown) "On: at the boat or spot; at the crosshair while a layer shows" else "Off") {
             boxShown = !boxShown
             preferences.edit().putBoolean(KEY_BOX, boxShown).apply()
@@ -3000,11 +3090,10 @@ class ConditionsFeature(
         var eddies = emptyList<EddyCentre>()
         val eddySizes = HashMap<EddyCentre, Double>()
         var extra = emptyList<String>()
-        val tempGrid = when (choice) {
-            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS -> a.satellites[SatelliteKind.SEA_TEMP]
-            ColourChoice.TEMP_BELOW -> a.satellites[SatelliteKind.TEMP_BELOW]
-            else -> null
-        }
+        // The map's own temperature lines, or the satellite's surface ones over any map ([OverChoice]).
+        val tempGrid = over.tempLinesFrom(choice)?.let { a.satellites[it] }
+        val contourStep = over.contourStep(contourStep)
+        val targetBand = targetBand?.takeIf { over.bandEdges(choice) }
         if (tempGrid != null && (contourStep != 0.0 || targetBand != null)) {
             val smooth = Contours.smooth(tempGrid.grid, tempGrid.values, if (tempGrid.grid.size > 40_000) 2 else 1)
             if (contourStep != 0.0) {
@@ -3407,6 +3496,8 @@ class ConditionsFeature(
         private const val KEY_SATELLITES_AT = WeatherEngine.KEY_SATELLITES_AT
         private const val KEY_SATELLITE = "conditions_satellite"
         private const val KEY_STYLE = "conditions_direction_style"
+        /** What's drawn over the colours ([OverChoice]). */
+        private const val KEY_OVER = "conditions_over"
         private const val KEY_BOX = "conditions_box"
         const val KEY_MARK_READINGS = "conditions_mark_readings"
         private const val MARKS_SOURCE = "conditions-marks-src"
@@ -3432,7 +3523,7 @@ class ConditionsFeature(
         private const val ONLINE_CHECK_MS = 5_000L
         private const val LAST_KNOWN_MS = 30_000L
         private const val CLOSED_MARK = "▾"
-        private val ROW_ORDER = listOf("Wind", "Current", "Waves", "Swell", "Sea", "Depth", "Water", "Sun", "Moon")
+        private val ROW_ORDER = listOf("Wind", "Current", "Waves", "Swell", "Sea", "Depth", "Water", "Tide", "Sun", "Moon")
         /** What "Show on the map" offers, in order (the forecast's own sea temperature is left out: the satellite's is better). */
         private val MAP_CHOICES = listOf(
             ColourChoice.WIND, ColourChoice.CURRENT, ColourChoice.WAVES, ColourChoice.SWELL,
@@ -3534,7 +3625,7 @@ class ConditionsFeature(
         /** "At most force N" in knots: just under force N+1 (forces 2 to 6 for the wind, 3 to 7 for gusts). */
         private val BEAUFORT_WIND_LIMITS = listOf(6.9, 10.9, 16.9, 21.9, 27.9)
         private val BEAUFORT_GUST_LIMITS = listOf(10.9, 16.9, 21.9, 27.9, 33.9)
-        private const val BOX_ROWS = 9
+        private const val BOX_ROWS = 10
         private val SATELLITE_ROWS = setOf("Sea", "Depth", "Water")
         /** Always there, wherever the point: not sea data. */
         private val SKY_ROWS = setOf("Sun", "Moon")
