@@ -890,6 +890,8 @@ class MainActivity : AppCompatActivity() {
             styleCoordinator.rebuild()
 
             map.addOnMapClickListener { position ->
+                // A seagrass answer still on its way would cover what this tap shows.
+                fishing.dropSeagrassAnswer()
                 val waypoint = waypointOverlay.waypointIdAt(position)
                     ?.let { waypointStore.byId(it) }
                 // Zoomed out, a numbered circle of close waypoints zooms in to them.

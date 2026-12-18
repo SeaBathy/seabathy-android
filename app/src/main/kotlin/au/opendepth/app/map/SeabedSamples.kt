@@ -207,9 +207,9 @@ object SeabedSampleTiles {
             return listOf(Kind.SAND to s.sand, Kind.MUD to s.mud, Kind.GRAVEL to s.gravel)
                 .maxByOrNull { it.second ?: -1.0 }?.first
         }
-        val folk = s.folk ?: return null
-        // A code ("(g)mS"): its last capital names the main part.
-        if (folk.length <= 6 && folk.none { it == ' ' }) {
+        val folk = s.folk?.trim() ?: return null
+        // A code ("(g)mS"): its last capital names the main part. A word ("Silt", "SAND") is read as a word.
+        if (FOLK_CODE.matches(folk)) {
             return when (folk.lastOrNull { it.isUpperCase() }) {
                 'G' -> Kind.GRAVEL
                 'S' -> Kind.SAND
@@ -252,11 +252,15 @@ object SeabedSampleTiles {
         "cS" to "Clayey sand"
     )
 
-    /** A Folk class in words: "gS" is "Gravelly sand"; words are given a capital; anything else as written. */
+    /** A Folk code: an optional "(g)", up to two small letters, then the main part's capital. */
+    private val FOLK_CODE = Regex("""^(\(g\))?[gmszc]{0,2}[GSMZC]$""")
+
+    /** A Folk class in words: "gS" is "Gravelly sand"; words ("SAND", "sandy mud") are given one capital; anything else as written. */
     fun folkWords(code: String?): String? {
         val c = code?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         FOLK[c]?.let { return it }
-        return if (c.contains(' ') && c.length > 6) c.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) } else c
+        val words = !FOLK_CODE.matches(c) && c.length > 3 && c.all { it.isLetter() || it == ' ' || it == '-' }
+        return if (words) c.lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) } else c
     }
 
     /** A title for a sample with shares and no class: "Mostly sand". */

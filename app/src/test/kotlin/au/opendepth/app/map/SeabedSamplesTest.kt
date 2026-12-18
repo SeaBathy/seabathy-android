@@ -115,6 +115,9 @@ class SeabedSamplesTest {
         assertEquals("Muddy sandy gravel", SeabedSampleTiles.folkWords("msG"))
         assertEquals("Calcareous sandy gravel", SeabedSampleTiles.folkWords("CALCAREOUS SANDY GRAVEL"))
         assertEquals("xQ", SeabedSampleTiles.folkWords("xQ"))
+        // A one-word class is a word, not a code.
+        assertEquals("Sand", SeabedSampleTiles.folkWords("SAND"))
+        assertEquals("Silt", SeabedSampleTiles.folkWords("Silt"))
         assertNull(SeabedSampleTiles.folkWords(null))
         assertNull(SeabedSampleTiles.folkWords(" "))
     }
@@ -135,6 +138,11 @@ class SeabedSamplesTest {
         assertEquals(SeabedSampleTiles.Kind.GRAVEL, sample(folk = "msG").kind)
         assertEquals(SeabedSampleTiles.Kind.MUD, sample(folk = "Z").kind)
         assertEquals(SeabedSampleTiles.Kind.GRAVEL, sample(folk = "Calcareous sandy gravel").kind)
+        // One word: "Silt" isn't a sand code (its capital S), and "SAND" or "MUD" in capitals still say what they are.
+        assertEquals(SeabedSampleTiles.Kind.MUD, sample(folk = "Silt").kind)
+        assertEquals(SeabedSampleTiles.Kind.SAND, sample(folk = "SAND").kind)
+        assertEquals(SeabedSampleTiles.Kind.MUD, sample(folk = "MUD").kind)
+        assertEquals(SeabedSampleTiles.Kind.GRAVEL, sample(folk = "Gravel").kind)
         assertNull(sample(folk = "xq").kind)
         assertEquals(SeabedSampleTiles.OTHER_COLOUR, SeabedSampleTiles.colourOf(sample(folk = "xq")))
     }

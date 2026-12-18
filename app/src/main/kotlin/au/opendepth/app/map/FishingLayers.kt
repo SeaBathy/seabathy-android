@@ -569,6 +569,11 @@ class FishingLayersController(
         }.isSuccess
     }
 
+    /** The map was tapped again: a seagrass answer still on its way is dropped, so it can't cover the new tap's card. */
+    fun dropSeagrassAnswer() {
+        seagrassRequest.incrementAndGet()
+    }
+
     /** The app is closing: fetching stops and the workers end. */
     fun release() {
         released = true
