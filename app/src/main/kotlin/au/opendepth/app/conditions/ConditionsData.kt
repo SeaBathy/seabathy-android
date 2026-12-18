@@ -417,7 +417,12 @@ class ConditionsArea(
      * be had; [SOURCE_BACKUP_WIND] for the main sea forecast with the backup's wind. Left out, it
      * follows [ForecastGrid.windFromBackup].
      */
-    val source: Int = if (forecast?.windFromBackup == true) SOURCE_BACKUP_WIND else SOURCE_MAIN
+    val source: Int = if (forecast?.windFromBackup == true) SOURCE_BACKUP_WIND else SOURCE_MAIN,
+    /**
+     * The wind outlook past the forecast's end ([WindOutlook]): wind and gusts every 3 hours on a
+     * coarse grid of its own, to about 16 days ahead; null when not downloaded.
+     */
+    val outlook: ForecastGrid? = null
 ) {
     /** The forecast on show is the backup's: coarser, with no gusts, currents or sea temperature. */
     val isBackup: Boolean get() = source == SOURCE_BACKUP && forecast != null
@@ -434,8 +439,9 @@ class ConditionsArea(
     /** A copy with some parts replaced. */
     fun copyWith(
         name: String = this.name, forecast: ForecastGrid? = this.forecast,
-        satellites: Map<SatelliteKind, SatelliteGrid> = this.satellites, belowDepthM: Int = this.belowDepthM
-    ) = ConditionsArea(id, name, south, west, north, east, fetchedMillis, forecast, satellites, belowDepthM, source)
+        satellites: Map<SatelliteKind, SatelliteGrid> = this.satellites, belowDepthM: Int = this.belowDepthM,
+        outlook: ForecastGrid? = this.outlook
+    ) = ConditionsArea(id, name, south, west, north, east, fetchedMillis, forecast, satellites, belowDepthM, source, outlook)
 
     /** The temperature breaks, worked out once from the saved temperature. */
     val breaks: SatelliteGrid? by lazy { satellites[SatelliteKind.SEA_TEMP]?.let(::temperatureBreaks) }

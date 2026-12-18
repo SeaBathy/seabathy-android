@@ -186,6 +186,16 @@ too): one area is up to 256 calls of each. The app is built never to use that up
   It is coarser, with no gusts, currents or sea temperature, and is shown as the backup. When
   only the sea forecast is out (its limit reached, say) the main service's wind is kept, gusts
   and all, and just the waves are the backup's.
+- The wind outlook (Settings > Sea conditions > Wind to 16 days, off by default; `WindOutlook`,
+  `ConditionsClient.windOutlook`) is a separate request on its own 8 x 8 grid: 64 calls of the
+  wind service, 3 variables every 3 hours (`temporal_resolution=hourly_3`) from the forecast's
+  last 3-hour step to 16 days ahead less 3 hours (the service refuses an end past its reach). The
+  span is held to 14 days, as the service counts a request over two weeks for a place as more
+  than one call. It is fetched for My spot and for areas updated by hand, at most twice a day
+  (when missing or over 12 hours old), after the main forecast; a failure waits 1, 2, 4, 8, then
+  12 hours. Automatic ones stop at the automatic day cap like the rest; the alert job never asks
+  for one. It is kept with each forecast update of the same block while it reaches past it.
+  Nothing else reads it: the forecast's end, freshness, alerts and the drift planner are as before.
 
 The wind is asked for over the water (`cell_selection=sea`) on the same points as the sea
 forecast. Left to itself the service answers a point near the shore from a cell on land, up to

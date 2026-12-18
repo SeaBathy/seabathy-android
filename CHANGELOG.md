@@ -108,6 +108,13 @@
   service as water clarity), so the chlorophyll map and its front lines have no cloud holes; the
   card says "Satellite map for <day> (gaps filled)". NOAA's 5-day blend is the backup, and its card
   and credits are as before. No open service has chlorophyll by the hour.
+- **Wind to 16 days.** An optional wind outlook past the forecast's days, to day 16, every 3 hours,
+  on the Wind map (Settings > Sea conditions > Wind to 16 days; off by default). The slider steps
+  hourly through the forecast, then every 3 hours; the card says "Wind outlook: coarser, every 3
+  hours (rough guide)" and the box shows the wind alone there. Wind and gusts only, on a coarser
+  grid (64 points), downloaded for My spot (at most twice a day) and for an area you update by
+  hand, and saved for offline use. Current, waves and swell keep the forecast's days; alerts and
+  the drift planner are unchanged.
 
 ## 1.6.3 — 2026-12-17
 

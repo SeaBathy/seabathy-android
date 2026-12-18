@@ -180,7 +180,8 @@ sea temperature, temperature breaks, chlorophyll, sea level, salinity, or the te
 depth you choose). Data for 200 km round your spot is downloaded and kept up to date, with a
 time slider and Play. Inland, the area goes over the nearest sea instead, and the box shows the
 conditions there. The forecast comes first and shows within seconds (2 days unless you choose up
-to 8); the satellite pictures follow, once a day. Chlorophyll and water clarity come from
+to 8); the satellite pictures follow, once a day. **Wind to 16 days** (off by default) adds a
+coarser wind outlook, every 3 hours, from the forecast's last day to day 16 on the Wind map: a rough guide. Chlorophyll and water clarity come from
 Copernicus Marine's daily maps with the cloud gaps filled in, NOAA's and NASA's blends as backups. The colours stop at the shore, cut along
 OpenStreetMap's coastline, which is saved with the weather. The dot on the box is green when it's the
 latest forecast, amber while it updates, and red when it's out of date: tap it to update.
@@ -371,7 +372,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 <summary><b>Tides and sea conditions</b></summary>
 
 - Tide curves over 1 to 7 days, highs and lows, bite times starred at sunrise, sunset or a turn of the tide, heights above the lowest tide, tide-corrected depths; about 3,000 tide gauges worldwide built in (TICON-4); modelled tides saved offline for up to two years
-- Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days
+- Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days; optionally the wind to 16 days, every 3 hours
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
 - Colour layers with moving flow lines, a time slider and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
 - Labelled temperature lines, graded temperature and chlorophyll front lines, a target temperature band, eddy outlines with each eddy's size and a 7-day eddy forecast (Copernicus Marine ocean model), and sun, moon and solunar times

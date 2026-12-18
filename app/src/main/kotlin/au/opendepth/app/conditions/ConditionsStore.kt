@@ -143,6 +143,8 @@ class ConditionsStore(private val dir: File) {
         private const val EXTENSION = ".sbc"
         private const val MAGIC = 0x53424344 // "SBCD"
         private const val VERSION = 1
+        /** Starts the wind outlook's block at the end of a file ("WIND"). */
+        private const val OUTLOOK_MARK = 0x57494E44
         /** Big buffers: the default 512 bytes made reading an area many small steps (hundreds of ms on a phone). */
         private const val BUFFER = 64 * 1024
 
@@ -162,16 +164,7 @@ class ConditionsStore(private val dir: File) {
 
                 val forecast = area.forecast
                 out.writeBoolean(forecast != null)
-                if (forecast != null) {
-                    writeGrid(out, forecast.grid)
-                    out.writeInt(forecast.times.size)
-                    forecast.times.forEach { out.writeLong(it) }
-                    out.writeInt(forecast.fields.size)
-                    for ((field, values) in forecast.fields) {
-                        out.writeUTF(field.name)
-                        writeFloats(out, values)
-                    }
-                }
+                if (forecast != null) writeForecast(out, forecast)
                 for ((kind, sat) in area.satellites) {
                     out.writeUTF(kind.name)
                     writeGrid(out, sat.grid)
@@ -186,12 +179,20 @@ class ConditionsStore(private val dir: File) {
                 // Who made each picture, where that was recorded (files before this: not known). Left
                 // out when there is none, so a file without pictures ends as before.
                 val sources = area.satellites.mapNotNull { (kind, sat) -> sat.source?.let { kind to it } }
-                if (sources.isNotEmpty()) {
+                val outlook = area.outlook
+                // With the wind outlook after them, the count is always written (0 for none): a
+                // reader takes the next number as the count.
+                if (sources.isNotEmpty() || outlook != null) {
                     out.writeInt(sources.size)
                     for ((kind, source) in sources) {
                         out.writeUTF(kind.name)
                         out.writeUTF(source)
                     }
+                }
+                // The wind outlook, last (files before it: none; older versions stop before it).
+                if (outlook != null) {
+                    out.writeInt(OUTLOOK_MARK)
+                    writeForecast(out, outlook)
                 }
             }
         }
@@ -211,20 +212,7 @@ class ConditionsStore(private val dir: File) {
                 val kindCount = input.readInt()
                 repeat(kindCount) { input.readUTF() }
 
-                val forecast = if (input.readBoolean()) {
-                    val grid = readGrid(input)
-                    val times = LongArray(input.readInt()) { input.readLong() }
-                    val fields = HashMap<ForecastField, FloatArray>()
-                    repeat(input.readInt()) {
-                        val name = input.readUTF()
-                        val values = readFloats(input)
-                        // A field from a newer version is skipped rather than failing the file.
-                        runCatching { ForecastField.valueOf(name) }.getOrNull()?.let { fields[it] = values }
-                    }
-                    ForecastGrid(grid, times, fields)
-                } else {
-                    null
-                }
+                val forecast = if (input.readBoolean()) readForecast(input) else null
                 val satellites = LinkedHashMap<SatelliteKind, SatelliteGrid>()
                 repeat(kindCount) {
                     val kind = SatelliteKind.valueOf(input.readUTF())
@@ -246,12 +234,38 @@ class ConditionsStore(private val dir: File) {
                     }
                 }
                 for (entry in satellites.entries) sources[entry.key.name]?.let { entry.setValue(entry.value.from(it)) }
+                // The wind outlook, when one was saved.
+                val outlook = runCatching { if (input.readInt() == OUTLOOK_MARK) readForecast(input) else null }.getOrNull()
                 // Saved before the backup's wind was marked: the main service's wind always has gusts, the backup's never.
                 if (!windSaid && source == ConditionsArea.SOURCE_MAIN && forecast != null &&
                     forecast.has(ForecastField.WIND_U) && !forecast.has(ForecastField.GUST)
                 ) source = ConditionsArea.SOURCE_BACKUP_WIND
-                ConditionsArea(id, name, south, west, north, east, fetched, forecast, satellites, belowDepth, source)
+                ConditionsArea(id, name, south, west, north, east, fetched, forecast, satellites, belowDepth, source, outlook)
             }
+
+        private fun writeForecast(out: DataOutputStream, forecast: ForecastGrid) {
+            writeGrid(out, forecast.grid)
+            out.writeInt(forecast.times.size)
+            forecast.times.forEach { out.writeLong(it) }
+            out.writeInt(forecast.fields.size)
+            for ((field, values) in forecast.fields) {
+                out.writeUTF(field.name)
+                writeFloats(out, values)
+            }
+        }
+
+        private fun readForecast(input: DataInputStream): ForecastGrid {
+            val grid = readGrid(input)
+            val times = LongArray(input.readInt()) { input.readLong() }
+            val fields = HashMap<ForecastField, FloatArray>()
+            repeat(input.readInt()) {
+                val name = input.readUTF()
+                val values = readFloats(input)
+                // A field from a newer version is skipped rather than failing the file.
+                runCatching { ForecastField.valueOf(name) }.getOrNull()?.let { fields[it] = values }
+            }
+            return ForecastGrid(grid, times, fields)
+        }
 
         private fun writeGrid(out: DataOutputStream, grid: GeoGrid) {
             out.writeInt(grid.rows)

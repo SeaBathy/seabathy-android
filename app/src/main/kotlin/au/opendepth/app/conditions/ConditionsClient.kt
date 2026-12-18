@@ -162,6 +162,33 @@ class ConditionsClient(
     }
 
     /**
+     * The wind outlook ([WindOutlook]) on [grid] (at most [WindOutlook.MAX_POINTS] points), every 3
+     * hours from [fromMillis] to [toMillis] (a [WindOutlook.Window]): wind and gusts only, so each
+     * point is one call. Counted and paced like the forecast; refused before anything is asked
+     * when the hour or the day has no room for all of it (less for an automatic one).
+     */
+    fun windOutlook(grid: GeoGrid, fromMillis: Long, toMillis: Long, userAsked: Boolean = false): ForecastGrid {
+        val window = WindOutlook.Window(fromMillis, toMillis)
+        val points = pointsOf(grid)
+        require(points.size <= WindOutlook.MAX_POINTS) { "the wind outlook is asked on at most ${WindOutlook.MAX_POINTS} points" }
+        budget.check(points.size, userAsked, CallBudget.WEATHER)
+        val jobs = points.chunked(POINTS_PER_REQUEST).map { chunk ->
+            pool.submit<List<PointSeries>> { openMeteo(outlookUrl(chunk, window.startMillis, window.endMillis), chunk.size, ::parseOpenMeteo) }
+        }
+        val weather = try {
+            jobs.flatMap { it.get() }
+        } catch (e: java.util.concurrent.ExecutionException) {
+            jobs.forEach { it.cancel(true) }
+            throw e.cause ?: e
+        }
+        val times = weather.first().times
+        if (times.isEmpty()) throw IOException("Open-Meteo sent no wind outlook")
+        val out = assemble(grid, points, points.map { (lat, lng) -> PointSeries(lat, lng, times, emptyMap()) }, weather)
+        if (!out.has(ForecastField.WIND_U)) throw IOException("Open-Meteo sent no wind outlook")
+        return ForecastGrid(grid, times, out.fields.filterKeys { it in ForecastGrid.WIND_FIELDS })
+    }
+
+    /**
      * Which wind model the service's "best match" is at a place: one of [WIND_MODELS], or null
      * when it's none of them or can't be asked. The service picks by region (the European model
      * round Australia, the American one round the Americas, the German one round Europe), and
@@ -575,6 +602,19 @@ class ConditionsClient(
             "https://marine-api.open-meteo.com/v1/marine?" + coords(points) +
                 "&hourly=$MARINE_VARIABLES&wind_speed_unit=ms&timeformat=unixtime&cell_selection=sea" +
                 "&forecast_hours=${hoursAhead(days)}&past_hours=$PAST_HOURS"
+
+        /**
+         * The wind outlook's request: the three wind values, every 3 hours from [fromMillis] to
+         * [toMillis] (UTC), over the water as [windUrl] asks.
+         */
+        fun outlookUrl(points: List<Pair<Double, Double>>, fromMillis: Long, toMillis: Long): String =
+            "https://api.open-meteo.com/v1/forecast?" + coords(points) +
+                "&hourly=$WIND_VARIABLES&wind_speed_unit=ms&timeformat=unixtime&cell_selection=sea" +
+                "&start_hour=${utcHour(fromMillis)}&end_hour=${utcHour(toMillis)}&temporal_resolution=hourly_3"
+
+        private fun utcHour(millis: Long): String =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm", Locale.US).withZone(java.time.ZoneOffset.UTC)
+                .format(java.time.Instant.ofEpochMilli(millis))
 
         /**
          * The wind over the water. Left to itself the service answers a point near the shore from

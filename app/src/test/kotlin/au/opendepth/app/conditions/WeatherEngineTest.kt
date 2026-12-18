@@ -109,6 +109,23 @@ class WeatherEngineTest {
 
         override fun latestRuns() = RunTimes(run, seaRun ?: run)
         override fun coastline(south: Double, west: Double, north: Double, east: Double) {}
+
+        /** Wind outlooks asked for, and what each was asked for: from, to, and the block. */
+        var outlooks = 0
+        val outlookAsks = mutableListOf<Triple<Long, Long, DoubleArray>>()
+        var outlookFail: (() -> Throwable)? = null
+
+        override fun windOutlook(south: Double, west: Double, north: Double, east: Double, fromMillis: Long, toMillis: Long, userAsked: Boolean): ForecastGrid {
+            outlooks++
+            outlookAsks += Triple(fromMillis, toMillis, doubleArrayOf(south, west, north, east))
+            outlookFail?.let { throw it() }
+            val grid = GeoGrid(DoubleArray(8) { south + (north - south) * it / 7 }, DoubleArray(8) { west + (east - west) * it / 7 })
+            val times = LongArray(((toMillis - fromMillis) / (3 * hour)).toInt() + 1) { fromMillis + it * 3 * hour }
+            val n = times.size * grid.size
+            return ForecastGrid(grid, times, mapOf(
+                ForecastField.WIND_U to FloatArray(n) { 7f }, ForecastField.WIND_V to FloatArray(n) { 0f }, ForecastField.GUST to FloatArray(n) { 9f }
+            ))
+        }
     }
 
     private val net = FakeNet()
@@ -877,6 +894,122 @@ class WeatherEngineTest {
         // Once at the start, then at most once an hour after.
         assertTrue("${modelAsks()} asks", modelAsks() in 2..7)
         assertEquals(1, net.forecasts)
+    }
+
+    // The wind outlook ------------------------------------------------------------------------
+
+    /** At sea off the Gold Coast. */
+    private val goldCoast = -27.95 to 153.6
+
+    private fun withOutlook() {
+        settings = settings.copy(windOutlook = true)
+    }
+
+    @Test
+    fun noWindOutlookWhileTheSettingIsOff() {
+        engine.setSpot(goldCoast)
+        sail(30)
+        assertEquals(0, net.outlooks)
+        assertNull(engine.spotArea!!.outlook)
+    }
+
+    @Test
+    fun theWindOutlookComesAfterTheForecastAndAtMostTwiceADay() {
+        withOutlook()
+        engine.setSpot(goldCoast)
+        assertEquals(1, net.outlooks)
+        val a = engine.spotArea!!
+        val outlook = a.outlook!!
+        // It goes on from the forecast's end, to a step short of 16 days, and no further than two weeks.
+        val (from, to, _) = net.outlookAsks.single()
+        assertTrue(from <= a.forecast!!.endMillis && a.forecast!!.endMillis - from < 3 * hour)
+        assertTrue(to <= now + 16 * 24 * hour - 3 * hour && to - from <= 14 * 24 * hour)
+        assertEquals(to, outlook.endMillis)
+        // The forecast was saved (and shown) first, without it.
+        assertNull(saved.first().outlook)
+        // Two days at sea, GPS fixes all the while: once every 12 hours at most.
+        sail(48)
+        assertTrue("${net.outlooks} outlooks", net.outlooks in 2..5)
+        assertNotNull(engine.spotArea!!.outlook)
+    }
+
+    @Test
+    fun theWindOutlookIsKeptAcrossForecastUpdatesOfTheSameBlock() {
+        withOutlook()
+        net.hoursAhead = 2 * 24 + 13
+        val seaRun = now - hour
+        net.run = seaRun
+        engine.checkRun(force = true)
+        engine.setSpot(goldCoast)
+        val first = engine.spotArea!!.outlook!!
+        // Six hours on, a new wind run alone: the wind is downloaded over the kept sea values.
+        advance(6 * hour)
+        net.run = now
+        net.seaRun = seaRun
+        engine.checkRun(force = true)
+        engine.setSpot(goldCoast)
+        assertEquals(1, net.windOnly)
+        assertTrue(engine.spotArea!!.outlook === first)
+        // And a whole new forecast (the sea models have a new run too), asked for by hand in the same place.
+        advance(hour)
+        net.run = now
+        net.seaRun = now
+        engine.evaluate(userAsked = true)
+        assertEquals(3, net.forecasts)
+        assertTrue(engine.spotArea!!.outlook === first)
+        assertEquals(1, net.outlooks)
+        // It is saved with them: read back from the file, it's there.
+        assertNotNull(ConditionsStore(dir).load(ConditionsFeature.SPOT_ID)!!.outlook)
+    }
+
+    @Test
+    fun theWindOutlookIsDroppedWhenTheBlockMoves() {
+        withOutlook()
+        engine.setSpot(goldCoast)
+        val firstArea = engine.spotArea!!
+        assertNotNull(firstArea.outlook)
+        // Two hours on, the boat is 220 km further north: a new block, and its own outlook.
+        advance(2 * hour)
+        saved.clear()
+        engine.setSpot(goldCoast.first + 2.0 to goldCoast.second)
+        assertEquals(2, net.forecasts)
+        assertNull(saved.first().outlook)
+        val moved = engine.spotArea!!
+        assertFalse(moved.sameBoundsAs(firstArea.south, firstArea.west, firstArea.north, firstArea.east))
+        assertEquals(2, net.outlooks)
+        val block = net.outlookAsks.last().third
+        assertTrue(moved.sameBoundsAs(block[0], block[1], block[2], block[3]))
+        assertNotNull(moved.outlook)
+    }
+
+    @Test
+    fun aFailingWindOutlookIsNotAskedForOverAndOver() {
+        withOutlook()
+        net.outlookFail = { IOException("the wind service is down") }
+        engine.setSpot(goldCoast)
+        assertEquals(1, net.outlooks)
+        // The forecast stands, and the engine is ready for more.
+        assertNotNull(engine.spotArea!!.forecast)
+        assertFalse(engine.busy)
+        sail(24)
+        // An hour, two, four, eight, then every twelve.
+        assertTrue("${net.outlooks} tries", net.outlooks in 3..6)
+        // Back again: it comes at the next try.
+        net.outlookFail = null
+        sail(13)
+        assertNotNull(engine.spotArea!!.outlook)
+    }
+
+    @Test
+    fun turnedOffTheNextSaveLeavesTheWindOutlookOut() {
+        withOutlook()
+        engine.setSpot(goldCoast)
+        assertNotNull(engine.spotArea!!.outlook)
+        settings = settings.copy(windOutlook = false)
+        advance(hour)
+        engine.evaluate(userAsked = true)
+        assertNull(engine.spotArea!!.outlook)
+        assertEquals(1, net.outlooks)
     }
 }
 

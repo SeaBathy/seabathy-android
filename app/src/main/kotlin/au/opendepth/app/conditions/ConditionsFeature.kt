@@ -135,6 +135,8 @@ class ConditionsFeature(
                 override fun coastline(south: Double, west: Double, north: Double, east: Double) {
                     if (coastline.fetch(south, west, north, east) > 0) throw java.io.IOException("some coastline tiles didn't come")
                 }
+                override fun windOutlook(south: Double, west: Double, north: Double, east: Double, fromMillis: Long, toMillis: Long, userAsked: Boolean) =
+                    client.windOutlook(grid(south, west, north, east, WindOutlook.POINTS_PER_SIDE), fromMillis, toMillis, userAsked)
             },
             kv = object : WeatherKeyValues {
                 // Read directly: asked on every GPS fix. (A value saved as another type by an old version: the slow way.)
@@ -144,7 +146,7 @@ class ConditionsFeature(
                     preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
                 }
             },
-            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated, eddyForecast) },
+            settings = { WeatherSettings(days, withSatellite, belowDepthM, keepUpdated, eddyForecast, windOutlook) },
             clock = System::currentTimeMillis,
             online = ::online,
             scope = scope,
@@ -221,6 +223,8 @@ class ConditionsFeature(
     private var frontMode = FrontMode.of(preferences.getString(KEY_FRONTS, null))
     /** Where the eddies are expected to move over the next week, from the ocean model ([EddyForecast]). */
     private var eddyForecast = preferences.getBoolean(KEY_EDDY_FORECAST, false)
+    /** The wind past the forecast's days, every 3 hours to about 16 days ahead ([WindOutlook]). */
+    private var windOutlook = preferences.getBoolean(KEY_WIND_OUTLOOK, false)
     /** The map's lines include eddy forecast paths: the model's credit is shown. */
     private var eddyPathsShown = false
     private var directionStyle = runCatching { DirectionStyle.valueOf(preferences.getString(KEY_STYLE, null)!!) }.getOrDefault(DirectionStyle.FLOW)
@@ -359,10 +363,11 @@ class ConditionsFeature(
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                val forecast = area?.forecast ?: return
+                val times = sliderTimes(area ?: return)
+                if (times.isEmpty()) return
                 setPlaying(false)
                 live = false
-                pickedMillis = forecast.times[progress.coerceIn(0, forecast.times.size - 1)]
+                pickedMillis = times[progress.coerceIn(0, times.size - 1)]
                 redraw()
             }
 
@@ -1375,7 +1380,8 @@ class ConditionsFeature(
                 ConditionsPicture.Sampler { lat, lng -> if (coastal) sat.sampleToShore(lat, lng) else sat.sample(lat, lng) }
             }
             ColourChoice.CURRENT -> f?.let { magnitude(it, ForecastField.CURRENT_U, ForecastField.CURRENT_V, time, KNOTS_PER_MS, coastal) }
-            ColourChoice.WIND -> f?.let { magnitude(it, ForecastField.WIND_U, ForecastField.WIND_V, time, KNOTS_PER_MS, coastal) }
+            // Past the forecast's end, the wind outlook's (coarser, every 3 hours) while it lasts.
+            ColourChoice.WIND -> WindOutlook.windAt(f, a.outlook, time)?.let { magnitude(it, ForecastField.WIND_U, ForecastField.WIND_V, time, KNOTS_PER_MS, coastal) }
             ColourChoice.WAVES -> f?.let { ConditionsPicture.Sampler { lat, lng -> it.sample(ForecastField.WAVE_HEIGHT, lat, lng, time, coastal) } }
             ColourChoice.SWELL -> f?.let { ConditionsPicture.Sampler { lat, lng -> it.sample(ForecastField.SWELL_HEIGHT, lat, lng, time, coastal) } }
             ColourChoice.SEA_TEMP_FORECAST -> f?.let { ConditionsPicture.Sampler { lat, lng -> it.sample(ForecastField.SEA_TEMP, lat, lng, time, coastal) } }
@@ -1410,8 +1416,9 @@ class ConditionsFeature(
 
     /** Moving flow lines for the chosen direction, at [time]; off when not chosen. */
     private fun showFlowLines(a: ConditionsArea, time: Long) {
-        val f = a.forecast
         val choice = flow
+        // The wind's lines go on into the wind outlook, past the forecast's end.
+        val f = if (choice == ArrowChoice.WIND) WindOutlook.windAt(a.forecast, a.outlook, time) else a.forecast
         val fields = choice.fields
         if (!directionStyle.flow || f == null || fields == null) {
             stopFlowLines()
@@ -1425,7 +1432,7 @@ class ConditionsFeature(
         }
         // Following the clock, worked out afresh every 10 minutes (the forecast is hourly), not on every redraw.
         val at = if (live) time / PICTURE_STEP_MS * PICTURE_STEP_MS else time
-        val key = "${a.id}:${a.fetchedMillis}:$choice:$at"
+        val key = "${a.id}:${a.fetchedMillis}:$choice:$at:${a.outlook?.endMillis}"
         if (key == flowGridKey) return
         flowGridKey = key
         flowGridJob?.cancel()
@@ -1469,7 +1476,7 @@ class ConditionsFeature(
 
     /** About a dozen arrows across [region] (the part of the area being drawn), each where there's flow at [time]. */
     private fun arrowGeoJson(a: ConditionsArea, choice: ArrowChoice, time: Long, region: DoubleArray): String {
-        val f = a.forecast ?: return MapLayerIds.EMPTY_GEOJSON
+        val f = (if (choice == ArrowChoice.WIND) WindOutlook.windAt(a.forecast, a.outlook, time) else a.forecast) ?: return MapLayerIds.EMPTY_GEOJSON
         val (u, v) = choice.fields ?: return MapLayerIds.EMPTY_GEOJSON
         val reference = choice.reference
         val sb = StringBuilder("""{"type":"FeatureCollection","features":[""")
@@ -1521,7 +1528,14 @@ class ConditionsFeature(
             setPlaying(false)
             live = true
         }
+        // Off the Wind map, a time picked in the wind outlook goes back to the forecast's last hour.
+        if (usesForecast && !live && !windTimeline() && WindOutlook.pastForecast(forecast, pickedMillis) &&
+            pickedMillis <= (WindOutlook.windEnd(forecast, a.outlook) ?: 0L)
+        ) pickedMillis = forecast.endMillis
         val time = timeMillis
+        // Past the forecast's end on the Wind map: the coarser wind outlook is what shows.
+        val inOutlook = usesForecast && windTimeline() && WindOutlook.pastForecast(forecast, time)
+        val endShown = (if (windTimeline()) WindOutlook.windEnd(forecast, a.outlook) else forecast?.endMillis) ?: 0L
         // "Wind speed", not "Wind speed · wind flow": the lines are the layer's own.
         val ownFlow = colour in OWN_FLOW && flow == ArrowChoice.SAME.resolve(colour)
         val layerName = if (colour == ColourChoice.TEMP_BELOW) "Temperature ${NavFormat(units()).depth(a.belowDepthM.toDouble())} down (model)" else colour.label
@@ -1536,7 +1550,7 @@ class ConditionsFeature(
                 if (withSatellite) "No ${colour.satellite?.label?.lowercase(Locale.US)} saved here: update the area"
                 else "Satellite sea maps are off: turn them on in ⚙, then update"
             colour.forecast && forecast == null -> "No forecast saved for this area"
-            usesForecast && time > forecast.endMillis + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(forecast.endMillis)}: update it"
+            usesForecast && time > endShown + ForecastGrid.HOUR_MS -> "The forecast ran out ${day(endShown)}: update it"
             usesForecast -> clock(time) + zoneTag(time) + (if (live) " (now)" else "") + (satellite?.let { " · $source ${day(it.dateMillis)}" } ?: "") +
                 (frontsDay(a)?.let { " · fronts: satellite $it" } ?: "")
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
@@ -1549,7 +1563,7 @@ class ConditionsFeature(
             else -> ""
         }
         title.text = if (whenText.isEmpty()) "$what — ${a.name}" else "$what\n$whenText"
-        showWarning(cardWarning, a)
+        showWarning(cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS })
 
         // Colour key.
         if (colour == ColourChoice.NONE || (colour.satellite != null && satellite == null) || (colour.forecast && forecast == null)) {
@@ -1573,8 +1587,9 @@ class ConditionsFeature(
         // Time slider, for the forecast.
         if (usesForecast) {
             timeRow.visibility = View.VISIBLE
-            slider.max = forecast.times.size - 1
-            val hour = forecast.times.indexOfFirst { it >= time - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) forecast.times.size - 1 else it }
+            val times = sliderTimes(a)
+            slider.max = times.size - 1
+            val hour = times.indexOfFirst { it >= time - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) times.size - 1 else it }
             slider.progress = hour
             nowButton.alpha = if (live) 0.45f else 1f
         } else {
@@ -1600,16 +1615,33 @@ class ConditionsFeature(
 
     private fun step(hours: Int, wrap: Boolean = false, fromPlay: Boolean = false) {
         if (!fromPlay) setPlaying(false)
-        val forecast = area?.forecast ?: return
+        val times = sliderTimes(area ?: return)
+        if (times.isEmpty()) return
         val now = timeMillis
-        val current = forecast.times.indexOfFirst { it >= now - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) forecast.times.size - 1 else it }
+        val current = times.indexOfFirst { it >= now - ForecastGrid.HOUR_MS / 2 }.let { if (it < 0) times.size - 1 else it }
         var next = current + hours
         // Playing goes round again from the start; stepping stops at the ends.
-        if (wrap && next >= forecast.times.size) next = 0
-        next = next.coerceIn(0, forecast.times.size - 1)
+        if (wrap && next >= times.size) next = 0
+        next = next.coerceIn(0, times.size - 1)
         live = false
-        pickedMillis = forecast.times[next]
+        pickedMillis = times[next]
         redraw()
+    }
+
+    /** The Wind map (or its lines) is on: the slider goes on into the wind outlook. */
+    private fun windTimeline(): Boolean = colour == ColourChoice.WIND || flow == ArrowChoice.WIND
+
+    private var sliderTimesCache: Triple<ForecastGrid?, ForecastGrid?, LongArray>? = null
+
+    /**
+     * The times the slider steps through for [a]: the forecast's hours, and on the Wind map the
+     * wind outlook's 3-hour steps after them ([WindOutlook.sliderTimes]).
+     */
+    private fun sliderTimes(a: ConditionsArea): LongArray {
+        val f = a.forecast ?: return LongArray(0)
+        if (!windTimeline() || a.outlook == null) return f.times
+        sliderTimesCache?.takeIf { it.first === f && it.second === a.outlook }?.let { return it.third }
+        return WindOutlook.sliderTimes(f, a.outlook).also { sliderTimesCache = Triple(f, a.outlook, it) }
     }
 
     private fun setPlaying(value: Boolean) {
@@ -1899,8 +1931,9 @@ class ConditionsFeature(
     }
 
     /** [view] shows a note when [a] is old saved data (offline, or not updated for a while); hidden otherwise. */
-    private fun showWarning(view: TextView, a: ConditionsArea) {
+    private fun showWarning(view: TextView, a: ConditionsArea, extra: String? = null) {
         val note = listOfNotNull(
+            extra,
             when {
                 // The sea forecast is the usual one; the wind is the backup's.
                 a.windFromBackup -> "Backup wind: coarser, with no gusts"
@@ -2273,7 +2306,8 @@ class ConditionsFeature(
         part(
             "HOW FAR TO TRUST IT",
             "A forecast is a model's best estimate, not a measurement. The next day or two are the most reliable, and " +
-                "close to shore the real wind can differ. Check the official marine forecast and warnings before you go."
+                "close to shore the real wind can differ. The wind outlook past the forecast's days (to day 16, when on) is " +
+                "coarser, every 3 hours, and a rough guide only. Check the official marine forecast and warnings before you go."
         )
         panels.showPanel("How the forecast works", body)
     }
@@ -2706,6 +2740,10 @@ class ConditionsFeature(
             val forecastText = s.forecastUntilMillis?.let { until ->
                 if (until < System.currentTimeMillis()) "forecast ran out ${day(until)}" else "forecast to ${day(until)}"
             }
+            // The wind outlook's reach, for the areas read in (the one on the map, and the spot's).
+            val windText = listOfNotNull(area, spotArea).firstOrNull { it.id == s.id }
+                ?.let { WindOutlook.windEnd(it.forecast, it.outlook)?.takeIf { end -> end > (it.forecast?.endMillis ?: Long.MAX_VALUE) } }
+                ?.takeIf { it > System.currentTimeMillis() }?.let { "wind to ${day(it)}" }
             val maps = s.satellites.filter { !it.isModel }
             val satText = when (maps.size) {
                 0 -> null
@@ -2715,6 +2753,7 @@ class ConditionsFeature(
             val detail = listOfNotNull(
                 if (active && shown) "Showing" else null,
                 forecastText,
+                windText,
                 satText,
                 "got ${format.clock(s.fetchedMillis)}",
                 String.format(Locale.US, "%.0f KB", s.bytes / 1024.0)
@@ -2735,6 +2774,20 @@ class ConditionsFeature(
                 preferences.edit().putInt(KEY_DAYS, days).apply()
                 // Downloads use it from the next one: say how to get the extra days now.
                 if (more) callbacks.toast("Saved: tap Update now to get ${dayText(days)} straight away")
+                refreshDialog()
+            }
+        })
+        panels.addRow(body, panels.row("Wind to 16 days", if (windOutlook) WIND_OUTLOOK_ON else "Off") {
+            panels.showChoicePanel("Wind to 16 days", listOf("Off", WIND_OUTLOOK_ON), if (windOutlook) 1 else 0) { i ->
+                val on = i == 1
+                if (on == windOutlook) return@showChoicePanel
+                windOutlook = on
+                preferences.edit().putBoolean(KEY_WIND_OUTLOOK, on).apply()
+                // The spot's comes at its next look; an area of its own with Update now.
+                if (on) {
+                    callbacks.toast("Saved: the wind outlook comes with the next update, or tap Update now")
+                    engine.evaluate()
+                }
                 refreshDialog()
             }
         })
@@ -3337,6 +3390,11 @@ class ConditionsFeature(
         private const val KEY_BAND = "conditions_target_band"
         private const val KEY_EDDIES = "conditions_eddies"
         private const val KEY_EDDY_FORECAST = "conditions_eddy_forecast"
+        /** The wind outlook to 16 days ([WindOutlook]): off unless turned on. */
+        const val KEY_WIND_OUTLOOK = "conditions_wind_outlook"
+        private const val WIND_OUTLOOK_ON = "On: wind only after the forecast's days, every 3 hours, to day 16"
+        /** On the card while the Wind map shows the wind outlook. */
+        private const val OUTLOOK_NOTE = "Wind outlook: coarser, every 3 hours (rough guide)"
         private const val EDDY_FORECAST_ON = "Where eddies move, next 7 days"
         private const val KEY_FRONTS = "conditions_fronts"
 
@@ -3540,18 +3598,17 @@ class ConditionsFeature(
             val isSea = sea ?: a.isSea(lat, lng)
             val masked = sea != null || a.satellites.containsKey(SatelliteKind.SEA_TEMP)
             val f = a.forecast?.takeIf { !masked || isSea != false }
+            // Past the forecast's end, in the wind outlook: the wind is all there is to say (and the sun and moon).
+            val outlook = if (f != null && WindOutlook.pastForecast(f, time)) WindOutlook.windAt(f, a.outlook, time) else null
+            if (outlook != null) {
+                windValue(outlook, lat, lng, time, format, masked)?.let { out += it }
+                return out + skyValues(lat, lng, time)
+            }
             if (f != null) {
                 f.vector(ForecastField.CURRENT_U, ForecastField.CURRENT_V, lat, lng, time, masked)?.let {
                     out += Value(it.towardsDegrees, "Current ${format.current(it.speed * KNOTS_PER_MS)} to ${compass(it.towardsDegrees)}")
                 }
-                f.vector(ForecastField.WIND_U, ForecastField.WIND_V, lat, lng, time, masked)?.let { wind ->
-                    val gust = f.sample(ForecastField.GUST, lat, lng, time, masked)
-                    out += Value(
-                        wind.towardsDegrees,
-                        "Wind ${format.wind(wind.speed * KNOTS_PER_MS)} from ${compass(wind.fromDegrees)}" +
-                            if (gust.isFinite() && gust > wind.speed * 1.15) ", gusts ${format.wind(gust * KNOTS_PER_MS)}" else ""
-                    )
-                }
+                windValue(f, lat, lng, time, format, masked)?.let { out += it }
                 wave(f, "Waves", ForecastField.WAVE_HEIGHT, ForecastField.WAVE_PERIOD, ForecastField.WAVE_U, ForecastField.WAVE_V, lat, lng, time, format, masked)?.let { out += it }
                 wave(f, "Swell", ForecastField.SWELL_HEIGHT, ForecastField.SWELL_PERIOD, ForecastField.SWELL_U, ForecastField.SWELL_V, lat, lng, time, format, masked)?.let { out += it }
             }
@@ -3589,6 +3646,17 @@ class ConditionsFeature(
 
             out += skyValues(lat, lng, time)
             return out
+        }
+
+        /** The Wind line from [f] (the forecast, or the wind outlook past its end). */
+        private fun windValue(f: ForecastGrid, lat: Double, lng: Double, time: Long, format: NavFormat, masked: Boolean): Value? {
+            val wind = f.vector(ForecastField.WIND_U, ForecastField.WIND_V, lat, lng, time, masked) ?: return null
+            val gust = f.sample(ForecastField.GUST, lat, lng, time, masked)
+            return Value(
+                wind.towardsDegrees,
+                "Wind ${format.wind(wind.speed * KNOTS_PER_MS)} from ${compass(wind.fromDegrees)}" +
+                    if (gust.isFinite() && gust > wind.speed * 1.15) ", gusts ${format.wind(gust * KNOTS_PER_MS)}" else ""
+            )
         }
 
         /** The sun, moon and solunar lines: worked out here, not downloaded. */

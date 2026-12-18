@@ -520,7 +520,9 @@ object ConditionsAlerts {
                         id = areaId(place), name = place.name, south = b[0], west = b[1], north = b[2], east = b[3],
                         fetchedMillis = System.currentTimeMillis(), forecast = forecast,
                         satellites = old?.satellites.orEmpty(),
-                        belowDepthM = old?.belowDepthM ?: ConditionsArea.DEFAULT_BELOW_DEPTH_M
+                        belowDepthM = old?.belowDepthM ?: ConditionsArea.DEFAULT_BELOW_DEPTH_M,
+                        // A wind outlook saved here by hand is kept (this job never downloads one).
+                        outlook = WindOutlook.keep(old?.takeIf { it.sameBoundsAs(b[0], b[1], b[2], b[3]) }?.outlook, forecast.endMillis)
                     )
                 )
                 DiagnosticLog.log("Alerts", "saved $days days of forecast round ${place.name}")

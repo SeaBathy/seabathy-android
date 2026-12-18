@@ -345,4 +345,62 @@ class ForecastRequestTest {
         assertTrue(runCatching { c.forecast(big, 2) }.exceptionOrNull() is LimitReachedException)
         assertEquals(0, asked.size)
     }
+
+    // The wind outlook (days past the forecast to 16) ------------------------------------------
+
+    private val goldCoast = GeoGrid(DoubleArray(8) { -28.3 + it * 0.1 }, DoubleArray(8) { 153.4 + it * 0.1 })
+
+    @Test
+    fun `the wind outlook asks for the three wind values every 3 hours between two times`() {
+        val from = start + 2 * 24 * hour
+        val to = from + 13 * 24 * hour
+        val url = ConditionsClient.outlookUrl(listOf(-27.95 to 153.45), from, to)
+        assertTrue(url, url.startsWith("https://api.open-meteo.com/v1/forecast?"))
+        assertTrue(url, "hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&" in url)
+        assertTrue(url, "temporal_resolution=hourly_3" in url && "cell_selection=sea" in url && "wind_speed_unit=ms" in url)
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm").withZone(java.time.ZoneOffset.UTC)
+        assertTrue(url, "start_hour=${fmt.format(java.time.Instant.ofEpochMilli(from))}" in url)
+        assertTrue(url, "end_hour=${fmt.format(java.time.Instant.ofEpochMilli(to))}" in url)
+        // Not the main forecast's own hours.
+        assertFalse(url, "forecast_hours" in url || "past_hours" in url)
+    }
+
+    @Test
+    fun `the wind outlook is 64 calls of the wind service and nothing of the sea's`() {
+        val c = client(::answer)
+        val from = start + 2 * 24 * hour
+        val outlook = c.windOutlook(goldCoast, from, from + 10 * 24 * hour)
+        assertEquals(64, budget.used(hour, CallBudget.WEATHER))
+        assertEquals(0, budget.used(hour, CallBudget.MARINE))
+        assertTrue(asked.toString(), asked.all(::wind) && asked.all { "temporal_resolution=hourly_3" in it })
+        // Wind and gusts only.
+        assertEquals(ForecastGrid.WIND_FIELDS, outlook.fields.keys)
+        assertEquals(64, outlook.grid.size)
+    }
+
+    @Test
+    fun `the wind outlook is held to 8 points a side and two weeks`() {
+        val c = client(::answer)
+        val nine = GeoGrid(DoubleArray(9) { -28.3 + it * 0.1 }, DoubleArray(9) { 153.4 + it * 0.1 })
+        assertTrue(runCatching { c.windOutlook(nine, start, start + 24 * hour) }.exceptionOrNull() is IllegalArgumentException)
+        // Over two weeks the service counts each point as more than one call.
+        assertTrue(runCatching { c.windOutlook(goldCoast, start, start + 15 * 24 * hour) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, asked.size)
+    }
+
+    @Test
+    fun `an automatic wind outlook stops at the automatic day cap, one asked for by hand still goes`() {
+        // The wind service's automatic share of the day all but spent.
+        repeat(60) {
+            budget.count(99, CallBudget.WEATHER)
+            now.addAndGet(20 * 60_000L)
+        }
+        assertTrue(budget.used(CallBudget.DAY_MS, CallBudget.WEATHER) + 64 > CallBudget.DAY_AUTO_CAP)
+        val c = client(::answer)
+        val from = now.get() / hour * hour
+        assertTrue(runCatching { c.windOutlook(goldCoast, from, from + 10 * 24 * hour) }.exceptionOrNull() is LimitReachedException)
+        assertEquals(0, asked.size)
+        c.windOutlook(goldCoast, from, from + 10 * 24 * hour, userAsked = true)
+        assertEquals(2, asked.size)
+    }
 }
