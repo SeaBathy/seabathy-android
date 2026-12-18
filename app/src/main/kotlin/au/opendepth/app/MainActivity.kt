@@ -1190,6 +1190,8 @@ class MainActivity : AppCompatActivity() {
                     onShowWaypointClustersChanged = { on ->
                         settingsRepository.saveWaypointClusters(on)
                         waypointOverlay.setClustering(on)
+                        // Zoomed out, which waypoints stand alone (and get sea readings) just changed.
+                        if (::conditions.isInitialized) conditions.marksChanged()
                     },
                     onNavigationSettings = navFeature::showNavSettings,
                     onRoutes = navFeature::showRoutes,
