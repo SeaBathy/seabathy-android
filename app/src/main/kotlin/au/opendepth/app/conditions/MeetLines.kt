@@ -26,8 +26,8 @@ enum class MeetMode(val label: String) {
  *
  * Over a forecast map (it has the time bar) the lines are the bar's day's (UTC), so they change
  * once at a day's end and not at each hour; over a satellite map, today's. From the ocean model's
- * saved daily currents; an area without them (not fetched yet, or its server down) has the
- * forecast's own hourly currents stand in for days far enough into it ([Convergence.forecastWindow]).
+ * saved daily currents; a day they don't reach (not fetched yet, its server down, or saved long ago)
+ * has the forecast's own hourly currents stand in where they go back far enough ([Convergence.forecastWindow]).
  */
 class MeetLines(private val cache: Convergence.Cache = Convergence.Cache()) {
 
@@ -51,11 +51,17 @@ class MeetLines(private val cache: Convergence.Cache = Convergence.Cache()) {
      */
     fun source(a: ConditionsArea, day: Long?): Boolean? {
         if (day == null) return null
-        val m = model(a)
-        if (m != null) return true.takeIf { Convergence.covers(m, day) }
+        if (modelFor(a, day) != null) return true
         val f = a.forecast ?: return null
         return false.takeIf { Convergence.forecastWindow(f, day) != null }
     }
+
+    /**
+     * [a]'s model currents when they reach [day]'s three days. Ones that don't (saved long ago, the
+     * setting off for a while, or a day past their last) leave it to the forecast's, as when none are saved.
+     */
+    private fun modelFor(a: ConditionsArea, day: Long): Convergence.DailyCurrents? =
+        model(a)?.takeIf { Convergence.covers(it, day) }
 
     /**
      * [a]'s lines for [day] as the map's features ([Convergence.features]), the day's noon worded by
@@ -63,7 +69,7 @@ class MeetLines(private val cache: Convergence.Cache = Convergence.Cache()) {
      */
     fun features(a: ConditionsArea, day: Long?, dayText: (Long) -> String): List<String> {
         if (day == null) return emptyList()
-        val m = model(a)
+        val m = modelFor(a, day)
         val f = a.forecast
         val key = when {
             m != null -> Convergence.cacheKey(a.id, a.south, a.west, a.north, a.east, m.firstNoon, m.lastNoon, true, day)

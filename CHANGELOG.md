@@ -159,8 +159,8 @@
   current map or on every sea map; over a forecast map they are of the time bar's day and change
   once a day, over the others today's. The card says "currents meet: model, <day>", the lines go
   into the chartplotter export, and the model's currents (two small downloads a day, only while
-  this is on) are kept for offline. Without them saved, the forecast's own currents stand in from 2
-  days ahead. A guide only.
+  this is on) are kept for offline. For a day without them saved, the forecast's own currents stand
+  in, from about when it was downloaded. A guide only.
 
 ## 1.6.3 — 2026-12-17
 

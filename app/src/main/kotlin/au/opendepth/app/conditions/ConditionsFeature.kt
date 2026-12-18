@@ -1693,7 +1693,9 @@ class ConditionsFeature(
         }
         // Where the currents meet, when drawn: of the bar's day over a forecast map, today's over the others.
         val meetDay = meetLines.dayFor(meetMode, colour, time, System.currentTimeMillis())
-        val meetNote = meetLines.source(a, meetDay)?.let { " · currents meet: model, ${day(Convergence.noonOf(meetDay!!))}" }.orEmpty()
+        val meetNote = meetLines.source(a, meetDay)?.let { model ->
+            " · currents meet: ${if (model) "model" else "forecast"}, ${day(Convergence.noonOf(meetDay!!))}"
+        }.orEmpty()
         title.text = when {
             // A forecast's lines over a satellite (or model) picture: both times, the picture's day and the bar's hour.
             usesForecast && satellite != null && linesName != null && time <= endShown + ForecastGrid.HOUR_MS ->
@@ -2494,8 +2496,8 @@ class ConditionsFeature(
                 "No open service gives chlorophyll hour by hour: one map a day is the most there is. Where currents meet, " +
                 "when on, follows the surface water back 3 days through the same ocean model's daily currents and draws " +
                 "lime dashed lines where it has been drawn together: of the time bar's day on forecast maps (changing once " +
-                "a day), today's on the others. Without the model's currents saved, the forecast's own currents stand in " +
-                "from 2 days ahead. A guide only."
+                "a day), today's on the others. For a day without the model's currents saved, the forecast's own currents " +
+                "stand in, from about when it was downloaded on. A guide only."
         )
         part(
             "DIRECTION",

@@ -34,7 +34,7 @@ class MeetLinesTest {
         return (perKm * x).toFloat() to (-perKm * 40.0 * tanh(y / 40.0)).toFloat()
     }
 
-    private fun modelPair(): Map<SatelliteKind, SatelliteGrid> {
+    private fun modelPair(start: Long = today - 3 * day + day / 2): Map<SatelliteKind, SatelliteGrid> {
         val grid = CopernicusTiles.gridOver(south - 1, west - 1, north + 1, east + 1, 1.0 / 12, 120)
         val days = 11
         val u = FloatArray(grid.size * days)
@@ -44,7 +44,6 @@ class MeetLinesTest {
             u[k * grid.size + grid.index(r, c)] = e
             v[k * grid.size + grid.index(r, c)] = n
         }
-        val start = today - 3 * day + day / 2
         return mapOf(
             SatelliteKind.MODEL_CURRENT_U to SatelliteGrid(SatelliteKind.MODEL_CURRENT_U, grid, start, u, SatelliteGrid.COPERNICUS, days),
             SatelliteKind.MODEL_CURRENT_V to SatelliteGrid(SatelliteKind.MODEL_CURRENT_V, grid, start, v, SatelliteGrid.COPERNICUS, days)
@@ -119,6 +118,20 @@ class MeetLinesTest {
     }
 
     @Test
+    fun `model currents that don't reach the day leave it to the forecast's`() {
+        val m = MeetLines()
+        // Saved three weeks ago (the setting off since): they end well before today.
+        val a = area(modelPair(today - 21 * day + day / 2))
+        assertNull(m.source(a, now))
+        assertEquals(false, m.source(a, now + 3 * day))
+        val f = m.features(a, now + 3 * day) { "21 Dec" }
+        assertTrue(f.isNotEmpty())
+        assertTrue(f.all { "\"from\":\"forecast\"" in it })
+        // Fresh ones are used wherever they reach.
+        assertEquals(true, m.source(area(modelPair()), now + 3 * day))
+    }
+
+    @Test
     fun `the plotter export names them as the model's lines of their day`() {
         val d = Convergence.Day(listOf(Convergence.Line(doubleArrayOf(153.7, -28.0, 153.9, -28.05), true),
             Convergence.Line(doubleArrayOf(153.8, -27.9, 154.0, -27.8), false)), today + day / 2, true)
@@ -127,5 +140,9 @@ class MeetLinesTest {
         assertEquals(listOf("Currents meet (model, 18 Dec)", "Currents meet (model, 18 Dec)"), lines.map { it.name })
         assertEquals(153.7, lines[0].points[0], 1e-4)
         assertTrue(points.isEmpty())
+        // The forecast's standing in: named so.
+        val fromForecast = Convergence.Day(d.lines, d.noonMillis, false)
+        val (named, _) = PlotterLines.seaLines(Contours.geoJson(emptyList(), extra = Convergence.features(fromForecast, "21 Dec")), "°C")
+        assertEquals("Currents meet (forecast, 21 Dec)", named[0].name)
     }
 }

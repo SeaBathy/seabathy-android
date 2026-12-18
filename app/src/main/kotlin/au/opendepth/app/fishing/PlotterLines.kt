@@ -79,7 +79,7 @@ object PlotterLines {
      * the target band's edges "Band edge 21.5 °C", eddy outlines "Warm eddy
      * edge +20 cm", fronts "Temperature front 1.4 °C (major)", "Chlorophyll
      * front (medium)", eddy forecast paths "Warm eddy path (forecast to 25 Dec)", where the
-     * currents meet "Currents meet (model, 19 Dec)"; eddy middles
+     * currents meet "Currents meet (model, 19 Dec)" (or "forecast"); eddy middles
      * and the forecast's marked days ("Warm eddy +7 d") as points. [temperatureLabel] is "°C" or "°F".
      */
     fun seaLines(geoJson: String, temperatureLabel: String): Pair<List<SeaLine>, List<SeaPoint>> {
@@ -104,7 +104,9 @@ object PlotterLines {
                         in FRONT_GRADES -> frontName(kind, label, temperatureLabel)
                         "meet1", "meet2" -> {
                             val day = properties.get("day")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().trim()
-                            "Currents meet (model" + (if (day.isEmpty()) "" else ", $day") + ")"
+                            // From the ocean model's currents, or the forecast's standing in for them.
+                            val from = if (properties.get("from")?.takeIf { it.isJsonPrimitive }?.asString == "forecast") "forecast" else "model"
+                            "Currents meet ($from" + (if (day.isEmpty()) "" else ", $day") + ")"
                         }
                         "path_warm", "path_warm_light", "path_cold", "path_cold_light" -> {
                             val until = properties.get("until")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().trim()
