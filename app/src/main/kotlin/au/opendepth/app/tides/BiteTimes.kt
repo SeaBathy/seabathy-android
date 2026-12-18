@@ -54,7 +54,9 @@ object BiteTimes {
      * The windows of [day], in time order, starred by its sunrise and sunset and by the highs
      * and lows in [extremes] (none: Manual or Off tides, so only the sun counts). Only windows
      * centred from [fromMillis] until [untilMillis] are kept: a day's own, when [day] was worked
-     * out over more than that day.
+     * out over more than that day. [sunrises] and [sunsets] are the day's own unless given: pass
+     * the days either side too, as a window near midnight can meet the next day's sunrise or the
+     * last day's sunset (times shown in a zone far from here, or far north or south).
      */
     fun forDay(
         day: Astro.Day,
@@ -63,7 +65,9 @@ object BiteTimes {
         minorHalfMs: Long = MINOR_HALF_MS,
         lightPadMs: Long = LIGHT_PAD_MS,
         fromMillis: Long = Long.MIN_VALUE,
-        untilMillis: Long = Long.MAX_VALUE
+        untilMillis: Long = Long.MAX_VALUE,
+        sunrises: List<Long> = listOfNotNull(day.sunrise),
+        sunsets: List<Long> = listOfNotNull(day.sunset)
     ): List<Window> {
         val centres = day.majors.map { it to true } + day.minors.map { it to false }
         return centres
@@ -74,8 +78,8 @@ object BiteTimes {
                 val end = centre + half
                 val reasons = buildList {
                     // Polar days and nights have no sunrise or sunset: no star from the sun.
-                    if (day.sunrise?.let { meets(start, end, it, lightPadMs) } == true) add(Reason.Sunrise)
-                    if (day.sunset?.let { meets(start, end, it, lightPadMs) } == true) add(Reason.Sunset)
+                    if (sunrises.any { meets(start, end, it, lightPadMs) }) add(Reason.Sunrise)
+                    if (sunsets.any { meets(start, end, it, lightPadMs) }) add(Reason.Sunset)
                     extremes.filter { it.timeMillis >= start - lightPadMs && it.timeMillis <= end + lightPadMs }
                         .sortedBy { it.timeMillis }
                         .forEach { add(if (it.isHigh) Reason.High(it.timeMillis) else Reason.Low(it.timeMillis)) }
@@ -161,15 +165,23 @@ object BiteTimes {
             extremes: List<TideExtreme>
         ): List<Window> {
             if (toMillis <= fromMillis) return emptyList()
-            val out = mutableListOf<Window>()
+            val skies = mutableListOf<Triple<Long, Long, Astro.Day>>()
             // From the day before: its last window can run past midnight.
             var dayStart = DisplayTime.startOfDay(fromMillis, -1, zone)
             while (dayStart < toMillis + MAJOR_HALF_MS) {
                 val dayEnd = DisplayTime.startOfDay(dayStart, 1, zone)
-                out += forDay(astro(dayStart, dayEnd, lat, lng), extremes, fromMillis = dayStart, untilMillis = dayEnd)
+                skies += Triple(dayStart, dayEnd, astro(dayStart, dayEnd, lat, lng))
                 dayStart = dayEnd
             }
-            return out.filter { it.endMillis > fromMillis && it.startMillis < toMillis }.sortedBy { it.startMillis }
+            // Every sunrise and sunset, the day after the last's too: a window near midnight can
+            // meet the one in the day next to its own.
+            val suns = skies.map { it.third } + astro(dayStart, DisplayTime.startOfDay(dayStart, 1, zone), lat, lng)
+            val sunrises = suns.mapNotNull { it.sunrise }
+            val sunsets = suns.mapNotNull { it.sunset }
+            return skies
+                .flatMap { (start, end, sky) -> forDay(sky, extremes, fromMillis = start, untilMillis = end, sunrises = sunrises, sunsets = sunsets) }
+                .filter { it.endMillis > fromMillis && it.startMillis < toMillis }
+                .sortedBy { it.startMillis }
         }
     }
 

@@ -151,6 +151,35 @@ class BiteTimesTest {
     }
 
     @Test
+    fun `a window just after midnight is starred by the day before's sunrise`() {
+        // Perth with times in UTC: winter sunrise is about 23:15 UTC, so a window just after
+        // midnight meets the sunrise of the day before its own.
+        val zone = ZoneOffset.UTC
+        val lat = -31.95
+        val lng = 115.86
+        val from = ZonedDateTime.of(2026, 6, 1, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val to = DisplayTime.startOfDay(from, 60, zone)
+        val windows = BiteTimes.Days().windows(from, to, lat, lng, zone, emptyList())
+        val skies = (-1..61).map { k ->
+            val start = DisplayTime.startOfDay(from, k, zone)
+            Astro.day(start, lat, lng, DisplayTime.startOfDay(from, k + 1, zone) - start)
+        }
+        val sunrises = skies.mapNotNull { it.sunrise }
+        val sunsets = skies.mapNotNull { it.sunset }
+        val pad = BiteTimes.LIGHT_PAD_MS
+        fun meets(w: BiteTimes.Window, t: Long) = w.startMillis <= t + pad && w.endMillis >= t - pad
+        var fromOtherDay = 0
+        for (w in windows) {
+            val rise = sunrises.filter { meets(w, it) }
+            assertEquals(Instant.ofEpochMilli(w.centreMillis).toString(), rise.isNotEmpty(), BiteTimes.Reason.Sunrise in w.reasons)
+            assertEquals(sunsets.any { meets(w, it) }, BiteTimes.Reason.Sunset in w.reasons)
+            val ownDay = DisplayTime.startOfDay(w.centreMillis, 0, zone)
+            if (rise.any { it < ownDay }) fromOtherDay++
+        }
+        assertTrue("no window met the day before's sunrise", fromOtherDay > 0)
+    }
+
+    @Test
     fun `windows over a stretch are sorted, touch it and are starred by its tides`() {
         val zone = ZoneId.of("Australia/Brisbane")
         val from = ZonedDateTime.of(2026, 3, 10, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
