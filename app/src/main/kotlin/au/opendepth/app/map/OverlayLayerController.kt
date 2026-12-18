@@ -514,6 +514,9 @@ class OverlayLayerController(
     /** The least zoom a layer draws at (an MBTiles pack's minzoom), when it has one. */
     fun minZoomOf(id: String): Double? = layerMinZoom[id]
 
+    /** The deepest zoom an MBTiles pack holds, once it has been read (the offline test's list). */
+    fun packMaxZoomOf(id: String): Int? = mbtilesMetadata[id]?.maxZoom
+
     /**
      * The raster layers that can cover the 3D terrain, top of the stack
      * first: offline MBTiles packs, read straight from the file, and XYZ

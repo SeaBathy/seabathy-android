@@ -431,6 +431,7 @@ public final class World {
     };
 
     private static HttpURLConnection open(String url, int readMs) throws IOException {
+        au.opendepth.app.util.NetworkGate.check(url);
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         con.setConnectTimeout(30_000);
         con.setReadTimeout(readMs);

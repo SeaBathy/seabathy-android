@@ -64,7 +64,9 @@ object AppBackup {
     private val SKIP = setOf(
         "overlay_layers_v2", "mbt_layers", "conditions_preview", KEY_FOLDER, KEY_LAST,
         "anchor_lat", "anchor_lng", "anchor_radius_m", "anchor_set_millis",
-        "nav_active_points", "nav_active_target", "nav_active_name"
+        "nav_active_points", "nav_active_target", "nav_active_name",
+        // The offline test is this phone's, for now: a restore never turns it on.
+        au.opendepth.app.util.NetworkGate.KEY_UNTIL
     )
 
     /** What a backup holds; [catches] is 0 for a backup made before the catch log (or by SeaBathy Desktop). */

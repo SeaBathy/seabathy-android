@@ -172,7 +172,7 @@ class TideStore(context: Context) {
 
     private val cacheDir = File(context.filesDir, CACHE_DIR).apply { mkdirs() }
     private val client by lazy {
-        OkHttpClient.Builder().dns(au.opendepth.app.util.FallbackDns).connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor).dns(au.opendepth.app.util.FallbackDns).connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
     }
     private val assets = context.applicationContext.assets
 
@@ -376,6 +376,16 @@ class TideStore(context: Context) {
     }
 
     fun storedBytes(key: String): Long = file(key).length() + savedFile(key).length()
+
+    /** Where a place's saved tides are for and when they run out (lat, lng, until); null if none are saved. Off the main thread. */
+    fun savedSpot(key: String): Triple<Double, Double, Long>? =
+        saved[key]?.let { Triple(it.requestLat, it.requestLng, it.untilMillis) }
+            ?: runCatching {
+                val file = savedFile(key)
+                if (!file.isFile) return@runCatching null
+                val o = JsonParser.parseString(file.readText()).asJsonObject
+                Triple(o.get("requestLat").asDouble, o.get("requestLng").asDouble, o.get("until").asLong)
+            }.getOrNull()
 
     /** When a place's saved tides run out, without loading them all; null if none are saved. */
     fun savedUntil(key: String): Long? = saved[key]?.untilMillis

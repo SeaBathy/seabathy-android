@@ -446,6 +446,7 @@ object HighDetailDepths {
         val saved = savedCatalogue(context)
         var best = localCatalogue(context)
         runCatching {
+            au.opendepth.app.util.NetworkGate.check(Surveys.URL)
             val con = URL(Surveys.URL).openConnection() as HttpURLConnection
             con.connectTimeout = 15_000
             con.readTimeout = 30_000

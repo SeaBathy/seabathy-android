@@ -847,6 +847,15 @@ class ConditionsFeature(
         updateBox()
     }
 
+    /** The offline test went on: the next look at the connection asks again rather than trusting the last answer. */
+    fun onConnectivityLost() {
+        onlineAt = 0L
+        updateBox()
+    }
+
+    /** The saved sea conditions areas, for the offline test's outlines. Reads the files the first time: off the main thread. */
+    suspend fun savedAreas(): List<ConditionsStore.Summary> = withContext(Dispatchers.IO) { store.summaries() }
+
     /** Seen offline since the last check; cleared when back online. */
     private var wasOffline = false
 

@@ -47,8 +47,9 @@ class OfflineTileDownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
+        // The offline test counts as no signal: the download waits, as it would at sea.
         runner = TileDownloadRunner(offlineDownloadsDir(this), isOnline = {
-            connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            !au.opendepth.app.util.NetworkGate.offlineTest && connectivity.getNetworkCapabilities(connectivity.activeNetwork)
                 ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         })
         notificationManager = getSystemService(NotificationManager::class.java)

@@ -62,6 +62,16 @@ object MapLayerIds {
     const val WAYPOINT_CLUSTER = "waypoint-overlay-cluster"
     const val WAYPOINT_CLUSTER_COUNT = "waypoint-overlay-cluster-count"
 
+    /**
+     * The offline test's outlines of what is saved ([SavedAreasOutline]): dashed lines, their
+     * labels and the tide places' dots. Above the user's layers and the sea colours, under the
+     * tracks, route, waypoints and boat.
+     */
+    const val OFFLINE_TEST_SOURCE = "offline-test-src"
+    const val OFFLINE_TEST_LINE = "offline-test-line"
+    const val OFFLINE_TEST_POINT = "offline-test-point"
+    const val OFFLINE_TEST_LABEL = "offline-test-label"
+
     fun sourceFor(layerId: String): String = "$layerId-src"
 
     fun layerFor(layerId: String): String = "$layerId-layer"

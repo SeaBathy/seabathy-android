@@ -21,7 +21,7 @@ object FallbackDns : Dns {
     private val found = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
 
     private val overHttps: Dns by lazy {
-        val bootstrap = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+        val bootstrap = OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor).connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
         DnsOverHttps.Builder()
             .client(bootstrap)
             .url("https://cloudflare-dns.com/dns-query".toHttpUrl())

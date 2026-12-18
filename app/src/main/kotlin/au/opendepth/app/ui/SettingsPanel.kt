@@ -85,7 +85,11 @@ class SettingsPanel(
         /** The zone times are shown in was changed to the id given ([DisplayTime.PHONE], UTC or a zone). */
         val onDisplayTimeZoneChanged: ((String) -> Unit)? = null,
         /** Where the depth data is sharp (Depths page). */
-        val detailMap: au.opendepth.app.map.DetailMapLayer? = null
+        val detailMap: au.opendepth.app.map.DetailMapLayer? = null,
+        /** The offline test is on (no internet used). */
+        val offlineTestOn: () -> Boolean = { false },
+        /** Turns the offline test on (after asking) or off. */
+        val onOfflineTest: (() -> Unit)? = null
     )
 
     /**
@@ -387,6 +391,16 @@ class SettingsPanel(
                     dataSourceDialog.show(callbacks.dataSources)
                 }
             )
+            callbacks.onOfflineTest?.let { toggle ->
+                panels.addRow(body, panels.row(
+                    "Offline test",
+                    if (callbacks.offlineTestOn()) "On: no internet used. Tap to turn off"
+                    else "Act as if there's no signal, to check your downloads before you go"
+                ) {
+                    closeAll()
+                    toggle()
+                })
+            }
         }
 
         fun boat(body: android.widget.LinearLayout) {

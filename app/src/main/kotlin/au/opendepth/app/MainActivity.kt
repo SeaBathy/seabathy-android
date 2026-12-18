@@ -825,7 +825,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** True when the phone's network has been checked to reach the internet. */
-    private fun hasWorkingInternet(): Boolean = runCatching {
+    private fun hasWorkingInternet(): Boolean = !au.opendepth.app.util.NetworkGate.offlineTest && runCatching {
         val manager = getSystemService(android.net.ConnectivityManager::class.java)
         val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
         caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -849,7 +849,8 @@ class MainActivity : AppCompatActivity() {
                 val newConnection = validated && (!lastValidated || network != lastNetwork)
                 lastValidated = validated
                 lastNetwork = network
-                if (!validated) return
+                // The offline test acts as no signal: Android's reports don't bring the basemap back.
+                if (!validated || au.opendepth.app.util.NetworkGate.offlineTest) return
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
                     styleCoordinator.onConnectivityRestored(newConnection = newConnection)
@@ -962,6 +963,8 @@ class MainActivity : AppCompatActivity() {
         fishing.install()
         // Just above the user's layers, under the fishing areas installed before it.
         detailMap.install()
+        // Over the user's layers and sea colours, under the tracks, route and waypoints.
+        offlineTest.onStyleInstalled()
         showPendingAlertPlace()
         // The new style starts with no boat on it: put back where the GPS last had it.
         gpsController.onStyleInstalled()
@@ -1274,6 +1277,8 @@ class MainActivity : AppCompatActivity() {
                     zones = zones,
                     fishing = fishing,
                     detailMap = detailMap,
+                    offlineTestOn = { offlineTest.isOn },
+                    onOfflineTest = { sidePanel.close(); offlineTest.toggle() },
                     confirmZones = ::confirmZones,
                     onZonesChanged = ::zonesChanged,
                     onShowNavMarksChanged = { wanted, done ->
@@ -1870,6 +1875,27 @@ class MainActivity : AppCompatActivity() {
     /** Where the depth data is sharp: in the seabed box pickers and Settings → Depths. */
     private lateinit var detailMap: au.opendepth.app.map.DetailMapLayer
     private var noTake: au.opendepth.app.map.NoTakeZones? = null
+
+    /** Settings → Online and offline maps → Offline test: made at the first style, when everything it reads is ready. */
+    private val offlineTestLazy = lazy {
+        au.opendepth.app.ui.OfflineTest(this, preferences, mapHolder, scope, views.topBar, overlays, conditions, navFeature.tides,
+            object : au.opendepth.app.ui.OfflineTest.Callbacks {
+                override fun wentOffline() {
+                    styleCoordinator.rebuild()
+                    conditions.onConnectivityLost()
+                }
+                override fun cameBack() {
+                    au.opendepth.app.map.LocalTileConnectivity.onInternetRegained()
+                    styleCoordinator.onConnectivityRestored(newConnection = true)
+                    conditions.onConnectivityRestored()
+                    fishing.onConnectivityRestored()
+                }
+                override fun crosshair() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
+                override fun boat() = gpsController.last?.let { it.latitude to it.longitude }
+                override fun toast(message: String) = toastLong(message)
+            })
+    }
+    private val offlineTest by offlineTestLazy
     private var noTakeLoading = false
     /** The no-take zone the boat was last in, so the warning comes once on the way in. */
     private var inNoTake: String? = null
@@ -2697,6 +2723,7 @@ class MainActivity : AppCompatActivity() {
         downloadPrompts.onResume()
         navFeature.onResume()
         if (!terrain3d.isOpen) conditions.onResume()
+        if (offlineTestLazy.isInitialized()) offlineTest.onResume()
     }
 
 
@@ -2747,6 +2774,7 @@ class MainActivity : AppCompatActivity() {
         if (::catchLog.isInitialized) catchLog.release()
         if (::fishing.isInitialized) fishing.release()
         if (::detailMap.isInitialized) detailMap.release()
+        if (offlineTestLazy.isInitialized()) offlineTest.release()
         // 3D closes first: closing it resumes the sea conditions' timer, which release() then stops.
         terrain3d.close()
         conditions.release()

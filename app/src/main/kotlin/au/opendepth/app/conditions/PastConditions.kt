@@ -110,6 +110,7 @@ object PastConditions {
     }
 
     private fun get(url: String): String {
+        au.opendepth.app.util.NetworkGate.check(url)
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 20_000

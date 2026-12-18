@@ -7,7 +7,9 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.util.NetworkGate
 import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,6 +32,9 @@ object LocalTileConnectivity {
     fun install(context: Context) {
         MapLibre.setConnected(true)
         if (!installed.compareAndSet(false, true)) return
+        // Once: MapLibre's own requests go through the offline test's gate (127.0.0.1 still answers).
+        runCatching { HttpRequestUtil.setOkHttpClient(NetworkGate.mapLibreClient()) }
+            .onFailure { DiagnosticLog.logError(TAG, "could not give MapLibre its client", it) }
 
         val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
         val edge = InternetEdgeDetector(initial = manager.hasInternet())
@@ -50,7 +55,8 @@ object LocalTileConnectivity {
         if (edge.update(hasInternet)) mainHandler.post(::onInternetRegained)
     }
 
-    private fun onInternetRegained() {
+    /** Also when the offline test ends: remote tiles refused during it are asked for again. */
+    internal fun onInternetRegained() {
         DiagnosticLog.log(TAG, "internet regained: pulsing MapLibre connectivity to retry remote requests")
         MapLibre.setConnected(false)
         MapLibre.setConnected(true)

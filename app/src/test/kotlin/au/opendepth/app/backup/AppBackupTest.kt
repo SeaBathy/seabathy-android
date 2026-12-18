@@ -133,6 +133,29 @@ class AppBackupTest {
         assertEquals(1, AppBackup.FORMAT)
     }
 
+    @Test
+    fun theOfflineTestIsNeverBackedUpOrRestored() {
+        val key = au.opendepth.app.util.NetworkGate.KEY_UNTIL
+        val from = MemoryPrefs()
+        from.edit().putLong(key, 9_000_000_000_000L).putString("wpts", "[]").commit()
+        val oldFiles = temp.newFolder("old")
+        val bytes = ByteArrayOutputStream().also { AppBackup.write(from, oldFiles, it, "test", 1_000L) }.toByteArray()
+        val manifest = java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
+            generateSequence { z.nextEntry }.first { it.name == AppBackup.MANIFEST }
+            z.readBytes().decodeToString()
+        }
+        assertFalse(manifest, manifest.contains(key))
+
+        // A backup that has it anyway (edited by hand) doesn't turn the test on.
+        val forged = zip(AppBackup.MANIFEST to """{"format":1,"app":"android","created":1,"settings":{"$key":{"t":"l","v":9000000000000}}}""")
+        val newFiles = temp.newFolder("new")
+        AppBackup.stage(ByteArrayInputStream(forged), newFiles)!!
+        assertTrue(AppBackup.commitStaged(newFiles))
+        val to = MemoryPrefs()
+        assertTrue(AppBackup.applyPending(to, newFiles))
+        assertFalse(to.contains(key))
+    }
+
     private fun zip(vararg entries: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
         ZipOutputStream(out).use { z -> entries.forEach { (n, t) -> z.putNextEntry(ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() } }
     }.toByteArray()

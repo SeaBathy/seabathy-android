@@ -131,6 +131,14 @@
   the time bar with them, and the card names both times ("Sea temperature, satellite 16 Dec ·
   current flow Tue 14:00"). The box outlines the line of what is over the colours and, with tides
   on the chart, adds a Tide line for the time on the bar (shown only: depths keep the tide now).
+- **Offline test.** Settings > Online and offline maps > Offline test makes SeaBathy act as if there
+  is no signal and outlines what is saved, to check downloads before a trip. A bar under the top
+  bar says it is on; map packs, depth layers and charts are outlined in white, saved sea conditions
+  in cyan and saved tide places (with the 50 km their tides are used over) in amber. **What's
+  saved** lists them with their end dates and what is missing at the crosshair and the boat ("no
+  saved map tiles above zoom 12, no sea conditions"). Nothing leaves the phone while it is on (the
+  download and alert checks wait too); it ends when turned off, or by itself after 12 hours, and is
+  never part of a backup.
 
 ## 1.6.3 — 2026-12-17
 

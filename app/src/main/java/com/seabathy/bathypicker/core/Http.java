@@ -41,6 +41,7 @@ public final class Http {
             HttpURLConnection con = null;
             boolean ok = false;
             try {
+                au.opendepth.app.util.NetworkGate.check(url);
                 con = (HttpURLConnection) new URL(url).openConnection();
                 con.setConnectTimeout(30_000);
                 con.setReadTimeout(120_000);

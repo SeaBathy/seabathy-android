@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class TileFetchClient {
 
     private val lazyClient = lazy {
-        OkHttpClient.Builder()
+        OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             // A redirect may upgrade an http:// source to https, but never

@@ -259,6 +259,20 @@ class TideFeature(
     }
 
     /**
+     * The saved tides still running, at each saved place and the boat's (the offline test
+     * outlines them). Reads the saved files, off the main thread.
+     */
+    suspend fun savedTideSpots(now: Long = System.currentTimeMillis()): List<au.opendepth.app.map.SavedAreasOutline.TideSpot> {
+        val named = places.all.map { it.id to it.name } + (TideStore.FOLLOW_KEY to "Saved tides")
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            named.mapNotNull { (key, name) ->
+                store.savedSpot(key)?.takeIf { it.third > now }
+                    ?.let { (lat, lng, until) -> au.opendepth.app.map.SavedAreasOutline.TideSpot(name, lat, lng, until) }
+            }
+        }
+    }
+
+    /**
      * True when a manual tide is set to correct depths but isn't added where the boat is: the
      * survey is from mean sea level and chart datum isn't known for here (typed in Settings).
      */

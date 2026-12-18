@@ -495,7 +495,7 @@ class FishingLayersController(
         private const val HALO = "#0B1622"
 
         private val client by lazy {
-            OkHttpClient.Builder().dns(au.opendepth.app.util.FallbackDns)
+            OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor).dns(au.opendepth.app.util.FallbackDns)
                 .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         }
 

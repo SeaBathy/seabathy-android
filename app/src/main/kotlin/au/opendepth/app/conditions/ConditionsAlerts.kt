@@ -449,6 +449,7 @@ object ConditionsAlerts {
     // Saving the forecast for the app ------------------------------------------------------
 
     private fun onUnmeteredNetwork(context: Context): Boolean {
+        if (au.opendepth.app.util.NetworkGate.offlineTest) return false
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
@@ -639,6 +640,11 @@ object ConditionsAlerts {
         override suspend fun doWork(): Result {
             val prefs = applicationContext.getSharedPreferences(MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE)
             if (!load(prefs).enabled) return Result.success()
+            // The offline test is on: as with no signal, nothing is fetched; the next check tries.
+            if (au.opendepth.app.util.NetworkGate.offlineTest) {
+                DiagnosticLog.log("Alerts", "check skipped: offline test on")
+                return Result.success()
+            }
             return runCatching {
                 val now = System.currentTimeMillis()
                 val (rules, results) = check(prefs, now) ?: return Result.success()

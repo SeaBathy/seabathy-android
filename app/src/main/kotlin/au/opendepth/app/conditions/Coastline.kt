@@ -333,7 +333,7 @@ class Coastline(context: Context) {
         @Volatile private var template: String? = null
 
         private val client by lazy {
-            OkHttpClient.Builder().dns(au.opendepth.app.util.FallbackDns).connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+            OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor).dns(au.opendepth.app.util.FallbackDns).connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         }
 
         private fun download(url: String): ByteArray =

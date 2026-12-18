@@ -138,6 +138,11 @@ signal, and the finished pack appears under your layers. **BUILT-IN** lists the 
 maps that come with the app (Sentinel-2 cloudless, AIMS clear water and low tide, DEA low and
 high tide, USGS), each with where it covers, to download without adding it as a layer first.
 Saved satellite shows on land and under the depth colours.
+
+Before a trip, **Settings** → **Online and offline maps** → **Offline test** makes SeaBathy act as
+if there is no signal: what is saved (map packs, depth layers, sea conditions, tides) is outlined
+on the chart, and **What's saved** lists it with what is missing at the crosshair and the boat. It
+turns itself off after 12 hours.
 </details>
 
 <details>

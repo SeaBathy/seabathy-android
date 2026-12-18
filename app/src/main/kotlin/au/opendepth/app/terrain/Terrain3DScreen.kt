@@ -127,7 +127,7 @@ class Terrain3DScreen(
     @Volatile private var lastNoSignalAt = 0L
     /** An ordinary HTTP cache, kept for as long as each server says. */
     private val tileClient by lazy {
-        OkHttpClient.Builder()
+        OkHttpClient.Builder().addInterceptor(au.opendepth.app.util.NetworkGate.interceptor)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             // A slow, endless reply must not hold a WebView request thread for ever.
