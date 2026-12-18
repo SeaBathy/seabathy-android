@@ -162,6 +162,13 @@ class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = Di
 
     fun wind(knots: Double?): String = units.wind.format(knots)
 
+    /** The wind to the whole unit, for short labels on the chart: "12 kn", "4 Bft". */
+    fun windWhole(knots: Double?): String = when {
+        knots == null || !knots.isFinite() -> "—"
+        units.wind == SeaSpeedUnit.BEAUFORT -> units.wind.format(knots)
+        else -> "${(knots * units.wind.perKnot).roundToInt()} ${units.wind.label}"
+    }
+
     fun current(knots: Double?): String = units.current.format(knots)
 
     /** A wave or swell height, in metres. */

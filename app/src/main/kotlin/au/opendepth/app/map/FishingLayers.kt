@@ -311,6 +311,31 @@ class FishingLayersController(
         return null
     }
 
+    /**
+     * The wrecks and artificial reefs drawn inside [screen], for the sea readings at marks; none
+     * while their layers are off (the map is asked for what it draws, so the thousands of wrecks
+     * are never gone through here). Wrecks that may be kilometres out or were never found are left
+     * out: a reading there would look more exact than the wreck's position is. Main thread.
+     */
+    fun marksInView(screen: RectF): List<au.opendepth.app.conditions.MarkReadings.Mark> {
+        if (!wrecks && !reefs) return emptyList()
+        val map = mapHolder.map ?: return emptyList()
+        val out = ArrayList<au.opendepth.app.conditions.MarkReadings.Mark>()
+        fun add(layer: String, kind: au.opendepth.app.conditions.MarkReadings.Kind, keep: (JsonObject) -> Boolean = { true }) {
+            for (f in runCatching { map.queryRenderedFeatures(screen, layer) }.getOrNull().orEmpty()) {
+                val p = f.geometry() as? org.maplibre.geojson.Point ?: continue
+                if (!keep(props(f))) continue
+                val id = f.id() ?: String.format(java.util.Locale.US, "%s:%.5f,%.5f", kind.name.lowercase(java.util.Locale.US), p.latitude(), p.longitude())
+                out += au.opendepth.app.conditions.MarkReadings.Mark(id, p.latitude(), p.longitude(), kind)
+            }
+        }
+        if (wrecks) add(WRECKS, au.opendepth.app.conditions.MarkReadings.Kind.WRECK) { p ->
+            !FishingInfo.roughPosition(p.get("a")?.takeIf { it.isJsonPrimitive }?.asString)
+        }
+        if (reefs) add(REEF_POINTS, au.opendepth.app.conditions.MarkReadings.Kind.REEF)
+        return out
+    }
+
     /** The smallest closure under the finger (the most particular), or null. */
     private fun closureAt(point: PointF): org.maplibre.geojson.Feature? {
         if (!closures) return null
@@ -556,6 +581,9 @@ object FishingInfo {
         "f", "g", "ae" -> null
         else -> "Its position may be out."
     }
+
+    /** A wreck whose position may be out by 10 km or more, or that was never found ([code] as built): too rough for a reading there. */
+    fun roughPosition(code: String?): Boolean = code == "p1" || code == "nf"
 
     /**
      * The web page with the wreck's history: the WA Museum's record for its wrecks ("w"), else the

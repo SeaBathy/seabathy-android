@@ -616,6 +616,12 @@ class MainActivity : AppCompatActivity() {
                 override fun lastKnownPosition() = lastKnownPhonePosition()
                 override fun startGps() = startGpsAsked()
                 override fun isNavigating() = navFeature.isNavigating
+                override fun marksInView(): List<au.opendepth.app.conditions.MarkReadings.Mark> {
+                    val b = mapHolder.map?.projection?.visibleRegion?.latLngBounds ?: return emptyList()
+                    val screen = android.graphics.RectF(0f, 0f, views.mapView.width.toFloat(), views.mapView.height.toFloat())
+                    return au.opendepth.app.conditions.MarkReadings.waypointsIn(waypointStore.all, b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast) +
+                        (if (::fishing.isInitialized) fishing.marksInView(screen) else emptyList())
+                }
             }
         )
         sidePanel = SidePanel(views)
@@ -1452,6 +1458,7 @@ class MainActivity : AppCompatActivity() {
         refreshWaypointPanel()
         waypointStore.save()
         if (terrain3d.isOpen) terrain3d.updateWaypoints(waypointStore.all)
+        if (::conditions.isInitialized) conditions.marksChanged()
     }
 
     private fun showWaypointEditor(
@@ -1769,6 +1776,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun zonesChanged() {
         styleCoordinator.refreshAttribution()
+        // The wrecks or artificial reefs may have been turned on or off: their readings at marks too.
+        if (::conditions.isInitialized) conditions.marksChanged()
     }
 
     /** Turning zones on: the first-launch agreement (SafetyTerms) already covers it. */

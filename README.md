@@ -174,7 +174,9 @@ latest forecast, amber while it updates, and red when it's out of date: tap it t
 
 The values box shows the readings at the boat, or at the crosshair while a layer is on: surface
 temperature and chlorophyll, then the temperature at your chosen depth, then salinity and sea
-level. Tap a line to show that layer on the map. **Save the area on screen** keeps another fishing
+level. Tap a line to show that layer on the map. Zoomed in, your waypoints, wrecks and artificial
+reefs on screen each show the sea temperature, current and wind for the time on the slider (**Readings
+at marks**, on by default). **Save the area on screen** keeps another fishing
 ground, up to about 500 km across. Temperature breaks are where warm and cold water meet, often
 where fish gather.
 </details>
@@ -329,7 +331,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Tide curves over 1 to 7 days, highs and lows, bite times starred at sunrise, sunset or a turn of the tide, heights above the lowest tide, tide-corrected depths; about 3,000 tide gauges worldwide built in (TICON-4); modelled tides saved offline for up to two years
 - Currents (with the tide's flow), waves, swell and wind, hourly for up to 8 days
 - Satellite sea temperature, temperature breaks, chlorophyll, sea level and salinity; temperature at a depth you choose (10 to 300 m)
-- Colour layers with moving flow lines, a time slider and values at the crosshair
+- Colour layers with moving flow lines, a time slider and values at the crosshair; sea temperature, current and wind shown over your waypoints, wrecks and artificial reefs
 - Labelled temperature lines, a target temperature band, eddy outlines, and sun, moon and solunar times
 - Good-weather alerts for up to three places, with wind, gust and wave limits, hours and days
 - Times in this phone's time zone, UTC or any zone you choose

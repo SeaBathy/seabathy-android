@@ -95,6 +95,8 @@ class ConditionsFeature(
         fun startGps()
         /** Navigating a route: the navigation display has the top of the chart. */
         fun isNavigating(): Boolean
+        /** The waypoints, wrecks and artificial reefs on screen, for the readings at marks. Main thread. */
+        fun marksInView(): List<MarkReadings.Mark> = emptyList()
     }
 
     private val store = ConditionsStore(File(activity.filesDir, "conditions"))
@@ -217,6 +219,8 @@ class ConditionsFeature(
     private var eddyMode = runCatching { EddyMode.valueOf(preferences.getString(KEY_EDDIES, null)!!) }.getOrDefault(EddyMode.WITH_SEA_LEVEL)
     private var directionStyle = runCatching { DirectionStyle.valueOf(preferences.getString(KEY_STYLE, null)!!) }.getOrDefault(DirectionStyle.FLOW)
     private var boxShown = preferences.getBoolean(KEY_BOX, true)
+    /** Sea temperature, current and wind over the marks on screen. */
+    private var markReadings = preferences.getBoolean(KEY_MARK_READINGS, true)
 
     // The spot: where the box reads conditions, and what is kept downloaded.
     private var followGps = preferences.getBoolean(KEY_SPOT_GPS, true)
@@ -295,6 +299,13 @@ class ConditionsFeature(
 
     /** The arrows' GeoJSON on the map (null when not known): not given to the map again unchanged. */
     private var shownArrows: String? = null
+
+    /** The readings at marks on the map (null when not known), likewise; and their own update when the picture isn't drawn. */
+    private var shownMarks: String? = null
+    private var marksJob: Job? = null
+    /** Counts each look at the marks, so a slower, older one never replaces a newer one's lines. */
+    private var marksAsked = 0
+    private val marksRefresh = Runnable { refreshMarkLabels() }
 
     /** When the box was last filled during a move (uptime), see [BOX_MOVE_MS]. */
     private var boxMovedAt = 0L
@@ -663,6 +674,28 @@ class ConditionsFeature(
     /** Read only, for the drift planner: the saved area (on show, or round the spot) covering a point, or null. */
     fun areaCovering(lat: Double, lng: Double): ConditionsArea? = listOfNotNull(area, spotArea).firstOrNull { it.contains(lat, lng) }
 
+    /**
+     * Read only: the sea at a point and time, as the values box reads it, from the saved area
+     * covering the point; null when none does. Off the main thread: the coastline there may be
+     * read from the phone's storage the first time.
+     */
+    fun readingsAt(lat: Double, lng: Double, time: Long): SeaReading? {
+        val a = areaCovering(lat, lng) ?: return null
+        return SeaReadings.at(a, lat, lng, time, coastline.isSea(lat, lng))
+    }
+
+    /**
+     * Waypoints were added, moved or removed, or the wrecks or artificial reefs turned on or off:
+     * the readings at marks are looked at again. The map draws a layer just turned on a moment
+     * later (the first time, once its file is read), so they are looked at once more after that.
+     */
+    fun marksChanged() {
+        if (released) return
+        ticker.removeCallbacks(marksRefresh)
+        ticker.postDelayed(marksRefresh, MARKS_CHANGED_MS)
+        ticker.postDelayed(marksRefresh, MARKS_CHANGED_LATE_MS)
+    }
+
     /** Read only, for the plotter export: the area on show, what its colours show, and the lines drawn over it (GeoJSON); null when hidden. */
     fun shownForExport(): Triple<ConditionsArea, ColourChoice, String?>? = area?.takeIf { shown }?.let { Triple(it, colour, shownContours) }
 
@@ -750,6 +783,7 @@ class ConditionsFeature(
         // those can wait hours, and would keep the closed screen in memory all that time.
         ticker.removeCallbacksAndMessages(null)
         drawJob?.cancel()
+        marksJob?.cancel()
     }
 
     /** The style was rebuilt: everything custom is gone, so put the layers back. */
@@ -776,9 +810,11 @@ class ConditionsFeature(
             }
         }.onFailure { DiagnosticLog.logError(TAG, "installing arrow layer FAILED", it) }
         installContourLayers(style)
+        installMarkLabels(style)
         // A new style starts with an empty source.
         shownContours = null
         shownArrows = null
+        shownMarks = null
         // A new style has none of the layers: put the picture back (drawn
         // before, or saved last time) rather than drawing it again.
         val a = area
@@ -791,9 +827,9 @@ class ConditionsFeature(
     private val cameraSettled = Runnable {
         updateBox()
         showNewestHere()
-        // Zoomed in or out, or moved on.
+        // Zoomed in or out, or moved on: a new picture (with the readings at marks), or just the marks now on screen.
         val a = area
-        if (shown && a != null && lastRegion?.let { regionKey(it) } != regionKey(pictureRegion(a))) redraw()
+        if (shown && a != null && lastRegion?.let { regionKey(it) } != regionKey(pictureRegion(a))) redraw() else refreshMarkLabels()
     }
 
     private fun listenToCamera() {
@@ -865,6 +901,7 @@ class ConditionsFeature(
 
     private fun clearMap() {
         drawJob?.cancel()
+        marksJob?.cancel()
         setPlaying(false)
         card.visibility = View.GONE
         stopFlowLines()
@@ -875,9 +912,11 @@ class ConditionsFeature(
             style.getSource(IMAGE_SOURCE)?.let { style.removeSource(it) }
             style.getSourceAs<GeoJsonSource>(ARROW_SOURCE)?.setGeoJson(MapLayerIds.EMPTY_GEOJSON)
             style.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(MapLayerIds.EMPTY_GEOJSON)
+            style.getSourceAs<GeoJsonSource>(MARKS_SOURCE)?.setGeoJson(MapLayerIds.EMPTY_GEOJSON)
         }
         shownContours = null
         shownArrows = null
+        shownMarks = null
         lastPictureKey = null
     }
 
@@ -916,7 +955,12 @@ class ConditionsFeature(
         drawingKey = key
         drawingArrows = arrowChoice
         drawingStyle = directionStyle
+        // The marks on screen now (asked of the map here, on the main thread), read for the same time as the arrows.
+        val marks = markCandidates()
+        val markFormat = NavFormat(u)
+        val marksTicket = ++marksAsked
         drawJob?.cancel()
+        marksJob?.cancel()
         drawJob = scope.launch {
             val satellite = choice.satellite?.let { a.satellites[it] }
             val picture = if (choice == ColourChoice.NONE || (choice.satellite != null && satellite == null) || (choice.forecast && a.forecast == null)) {
@@ -940,6 +984,7 @@ class ConditionsFeature(
                 }
             }
             val arrowJson = if (directionStyle.arrows) withContext(work) { arrowGeoJson(a, arrowChoice, time, region) } else MapLayerIds.EMPTY_GEOJSON
+            val marksJson = withContext(work) { markJson(a, marks, time, markFormat) }
             // The lines don't change with the forecast time: worked out once per area and settings.
             val linesKey = "${a.id}:${a.fetchedMillis}:$choice:$contourKey"
             val contourJson = contourCache?.takeIf { it.first == linesKey }?.second ?: withContext(work) {
@@ -956,8 +1001,82 @@ class ConditionsFeature(
                 mapHolder.style?.getSourceAs<GeoJsonSource>(CONTOUR_SOURCE)?.setGeoJson(contourJson)
                 shownContours = contourJson
             }
+            showMarks(marksJson, marksTicket)
             if (picture != null && isWhole(a, region)) savePreview(a, choice, picture)
         }
+    }
+
+    // Readings at marks -------------------------------------------------------------------
+
+    /** The marks on screen and the middle of the chart, as the map has them now. */
+    private class MarkQuery(val marks: List<MarkReadings.Mark>, val lat: Double, val lng: Double)
+
+    /** What to read the marks at: null when the readings are off or the chart is zoomed out too far for them. Main thread. */
+    private fun markCandidates(): MarkQuery? {
+        if (!markReadings) return null
+        val camera = mapHolder.map?.cameraPosition ?: return null
+        val target = camera.target ?: return null
+        if (camera.zoom < MarkReadings.MIN_ZOOM) return null
+        val marks = runCatching { callbacks.marksInView() }
+            .onFailure { DiagnosticLog.logError(TAG, "marks on screen FAILED", it) }.getOrDefault(emptyList())
+        return MarkQuery(marks, target.latitude, target.longitude)
+    }
+
+    /** The readings at [q]'s marks at [time] from [a], as the map's GeoJSON. On the drawing thread. */
+    private fun markJson(a: ConditionsArea, q: MarkQuery?, time: Long, format: NavFormat): String {
+        if (q == null || q.marks.isEmpty()) return MapLayerIds.EMPTY_GEOJSON
+        return runCatching {
+            // The shore the values box goes by, so a mark's line and the box over it agree.
+            MarkReadings.geoJson(MarkReadings.labels(q.marks, a, time, format, q.lat, q.lng, seaAt = coastline::isSea))
+        }.onFailure { DiagnosticLog.logError(TAG, "readings at marks FAILED", it) }.getOrDefault(MapLayerIds.EMPTY_GEOJSON)
+    }
+
+    /** The readings at marks for what's on screen now, without drawing the picture again. */
+    private fun refreshMarkLabels() {
+        val a = area
+        if (!shown || a == null || released) return
+        val q = markCandidates()
+        val time = timeMillis
+        val format = NavFormat(units())
+        val ticket = ++marksAsked
+        marksJob?.cancel()
+        marksJob = scope.launch {
+            val json = withContext(work) { markJson(a, q, time, format) }
+            showMarks(json, ticket)
+        }
+    }
+
+    /** Gives the map the readings at marks for look [ticket], when they changed and no newer look has been asked for. */
+    private fun showMarks(json: String, ticket: Int) {
+        if (ticket != marksAsked || json == shownMarks) return
+        val source = mapHolder.style?.getSourceAs<GeoJsonSource>(MARKS_SOURCE) ?: return
+        runCatching { source.setGeoJson(json) }.onFailure { DiagnosticLog.logError(TAG, "showing the readings at marks FAILED", it) }
+        shownMarks = json
+    }
+
+    /**
+     * The readings' layer: just above the arrows, under the waypoints', wrecks' and reefs' own
+     * names, which are higher and so win where they would cross. The line sits above its mark,
+     * the names below.
+     */
+    private fun installMarkLabels(style: org.maplibre.android.maps.Style) {
+        runCatching {
+            if (style.getSource(MARKS_SOURCE) == null) style.addSource(GeoJsonSource(MARKS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+            if (style.getLayer(MARK_LABEL_LAYER) != null) return@runCatching
+            val layer = SymbolLayer(MARK_LABEL_LAYER, MARKS_SOURCE).withProperties(
+                PropertyFactory.textField(Expression.get("label")),
+                PropertyFactory.textFont(arrayOf(MapStyleFactory.labelFont(style))),
+                PropertyFactory.textSize(10.5f),
+                PropertyFactory.textColor("#FFFFFF"),
+                PropertyFactory.textHaloColor("#0B1622"),
+                PropertyFactory.textHaloWidth(1.3f),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_BOTTOM),
+                PropertyFactory.textOffset(arrayOf(0f, -1.1f)),
+                PropertyFactory.textAllowOverlap(false)
+            ).apply { minZoom = MarkReadings.MIN_ZOOM.toFloat() }
+            if (style.getLayer(ARROW_LAYER) != null) style.addLayerAbove(layer, ARROW_LAYER)
+            else style.addLayerAbove(layer, MapLayerIds.OVERLAY_ANCHOR)
+        }.onFailure { DiagnosticLog.logError(TAG, "installing the readings at marks FAILED", it) }
     }
 
     private fun showPicture(a: ConditionsArea, bitmap: Bitmap?, key: String, region: DoubleArray? = null) {
@@ -2450,6 +2569,12 @@ class ConditionsFeature(
             updateBox()
             refreshDialog()
         })
+        panels.addRow(body, panels.row("Readings at marks", if (markReadings) "On: sea temperature, current and wind at waypoints, wrecks and artificial reefs on screen (zoomed in)" else "Off") {
+            markReadings = !markReadings
+            preferences.edit().putBoolean(KEY_MARK_READINGS, markReadings).apply()
+            if (markReadings) refreshMarkLabels() else showMarks(MapLayerIds.EMPTY_GEOJSON, ++marksAsked)
+            refreshDialog()
+        })
         panels.addRow(body, panels.row("Sea temperature colours", temperatureRangeLabel()) { pickTemperatureRange() })
         panels.addRow(body, panels.row("Temperature lines", contourStepLabel()) { pickContourStep() })
         panels.addRow(body, panels.row("Target temperature band", targetBandLabel()) { pickTargetBand() })
@@ -3005,6 +3130,12 @@ class ConditionsFeature(
         private const val KEY_SATELLITE = "conditions_satellite"
         private const val KEY_STYLE = "conditions_direction_style"
         private const val KEY_BOX = "conditions_box"
+        const val KEY_MARK_READINGS = "conditions_mark_readings"
+        private const val MARKS_SOURCE = "conditions-marks-src"
+        private const val MARK_LABEL_LAYER = "conditions-mark-labels"
+        /** After a change to the marks, they're looked at again this soon, and once more later for a layer still being drawn. */
+        private const val MARKS_CHANGED_MS = 400L
+        private const val MARKS_CHANGED_LATE_MS = 2_500L
         private const val KEY_SPOT_GPS = "conditions_spot_gps"
         private const val KEY_SPOT = "conditions_spot"
         private const val KEY_AUTO = "conditions_keep_updated"

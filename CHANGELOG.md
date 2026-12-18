@@ -15,6 +15,13 @@
 - **Contours every 0.5 m** (or 0.5 fathom, 1 foot) in the Contours dialog, labelled 2.5 m, 3 m
   and so on, with a bold line every 2.5 m. Zoomed out over more than 30 m of water they widen to a
   line every metre. Auto is unchanged.
+- **Sea readings at your marks.** With sea conditions shown, waypoints, wrecks and artificial reefs
+  on screen show sea temperature, current and wind for the time on the slider ("24.1 °C · 0.8 kn NE ·
+  wind 12 kn SE"), changing as you step or play through the forecast. Zoomed in, up to 30 marks
+  nearest the middle of the chart, read from the sea conditions already saved: nothing extra is
+  downloaded. The satellite's sea temperature is used where saved, else the forecast's. Marks on
+  land and wrecks whose position may be kilometres out get none. Turn them off in Sea conditions >
+  On the map > Readings at marks.
 
 ## 1.6.3 — 2026-12-17
 
