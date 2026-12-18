@@ -2922,7 +2922,7 @@ class ConditionsFeature(
                 PropertyFactory.lineWidth(width(2.4f, "front1" to 4.4f, "chl1" to 4.4f, "front2" to 3.4f, "chl2" to 3.4f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
-            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.TEMP_FRONTS))))
+            ).withFilter(Expression.all(isLine, kindIn(ContourKinds.FRONTS))))
             add(LineLayer(FRONT_LINE_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.lineColor(Expression.color(FRONT_COLOUR)),
                 PropertyFactory.lineWidth(width(1.2f, "front1" to 3f, "front2" to 2f)),
