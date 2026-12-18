@@ -48,7 +48,8 @@ object WindOutlook {
      * that adds less than [MIN_SPAN_MS].
      */
     fun window(forecastEndMillis: Long, nowMillis: Long): Window? {
-        val start = Math.floorDiv(forecastEndMillis, STEP_MS) * STEP_MS
+        // A forecast that has run out: from now, not hours that are already past.
+        val start = Math.floorDiv(maxOf(forecastEndMillis, nowMillis / HOUR * HOUR), STEP_MS) * STEP_MS
         val reach = Math.floorDiv(nowMillis / HOUR * HOUR + REACH_DAYS * DAY - STEP_MS, STEP_MS) * STEP_MS
         val end = min(reach, start + MAX_SPAN_DAYS * DAY)
         if (end - forecastEndMillis < MIN_SPAN_MS) return null

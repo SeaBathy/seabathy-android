@@ -71,6 +71,13 @@ class WindOutlookTest {
         assertNull(WindOutlook.window(now + 16 * day - 6 * hour, now))
     }
 
+    @Test
+    fun `a forecast that has run out is followed from now, not from hours already past`() {
+        val w = WindOutlook.window(now - 20 * day, now + 17 * 60_000L)!!
+        assertEquals(now, w.startMillis)
+        assertTrue(w.endMillis > now + 13 * day)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `a window over two weeks is refused`() {
         WindOutlook.Window(now, now + 15 * day)
