@@ -148,12 +148,13 @@ class BackupFeature(
      */
     private fun confirmRestore(summary: AppBackup.Summary) {
         fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
+        val catches = if (summary.catches == 1) "1 catch" else "${summary.catches} catches"
         val what = count(summary.waypoints, "waypoint") + ", " + count(summary.routes, "route") +
-            (if (summary.app == "android") ", " + count(summary.tracks, "track") + ", " + count(summary.photos, "photo") else "")
+            (if (summary.app == "android") ", " + count(summary.tracks, "track") + ", " + count(summary.photos, "photo") + ", " + catches else "")
         val restored = if (summary.app == "desktop") {
             "A SeaBathy Desktop backup from ${day(summary.createdMillis)}: $what. They are added to the ones on this phone. The app restarts."
         } else {
-            "From ${day(summary.createdMillis)}: $what, and settings. This replaces the waypoints, routes, tracks and settings on this phone. The app restarts."
+            "From ${day(summary.createdMillis)}: $what, and settings. This replaces the waypoints, routes, tracks, catches and settings on this phone. The app restarts."
         }
         // The live anchor isn't in backups: a set anchor is kept through the restore.
         val anchorSet = runCatching { AnchorMonitor.isWatching(activity) }.getOrDefault(false)

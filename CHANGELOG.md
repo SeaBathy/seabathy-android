@@ -57,6 +57,12 @@
   show as one numbered circle; tap it to zoom in. Turn that off in Settings > Map display > Group
   close waypoints when zoomed out. GPX keeps the group as each waypoint's type, and a KML folder's
   name becomes the group on import.
+- **Catch log.** A Catch button logs a catch at the boat (long-press: the crosshair) with sea
+  temperature, current, wind, tide, moon, bite time and charted depth; species, kept or released,
+  notes and a photo; catches show on the chart, in a list, in backups and as GPX. Not shown in 3D yet.
+  The values are read from the sea conditions, tides and depths already on the phone: nothing is
+  downloaded. Settings > Boat and navigation > Catch log lists them by species and turns the button
+  and the chart symbols on or off.
 
 ## 1.6.3 — 2026-12-17
 

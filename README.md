@@ -217,6 +217,12 @@ Group close waypoints when zoomed out).
 swell, current, sea temperature, sun and moon there. Forgot to drop a mark? **Waypoint from a
 photo** (Layers drawer or Settings) makes one where a gallery photo was taken, from its GPS tags (or where you are, or at
 the crosshair, if it has none), with the tide, sun and moon then, and the wind and sea that hour from Open-Meteo's archive.
+
+**Catch log:** tap **Catch** under the top bar when you land a fish: it is logged at the boat (press
+and hold to log it at the crosshair) with the sea temperature, current, wind, tide, moon, bite time
+and charted depth there, read from what is already on the phone. Add the species, kept or released,
+notes and a photo. Catches show on the chart (not in 3D yet); Settings → Boat & navigation → **Catch
+log** lists them by species and shares them as GPX.
 </details>
 
 <details>
@@ -254,7 +260,7 @@ themselves 2 days after they run out.
 <details>
 <summary><b>Backup and restore</b></summary>
 
-**Settings** → **Backup and restore** saves your waypoints and their photos, routes, tracks and
+**Settings** → **Backup and restore** saves your waypoints and their photos, routes, tracks, catches and
 settings in one file. Turn on the daily backup and pick a folder (Google Drive, OneDrive, an SD
 card…) to keep the newest five there. A SeaBathy Desktop backup adds its waypoints and routes.
 </details>
@@ -340,6 +346,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Boat profile: cruise speed, fuel burn, tank and reserve, draft and safety margin; true or magnetic bearings; course-up; night red filter
 - Anchor alarm with a swing circle, working with the screen off (an aid only, it can fail)
 - Track recording with the screen off, with pause and resume; tracks shown on the chart (coloured by speed if you like) or shared as GPX
+- A catch log: one tap logs a catch with the sea, tide, moon, bite time and depth then; species, kept or released, notes and a photo; on the chart, in a list and as GPX
 </details>
 
 <details>
@@ -377,7 +384,7 @@ Simrad, Lowrance and B&G are trademarks of their owners; SeaBathy is not affilia
 SeaBathy has no accounts, ads or analytics, and sends nothing to this project. When you use
 an online map or data service, your phone asks that service directly, so it sees your IP
 address and the area or position asked about (tides and sea conditions can follow the GPS
-position on their own when set to). Surveys, waypoints and tracks stay on your phone. The
+position on their own when set to). Surveys, waypoints, catches and tracks stay on your phone. The
 debug log is only shared if you share it.
 
 **Offline downloads:** the built-in offline source is Sentinel-2 cloudless, whose licence

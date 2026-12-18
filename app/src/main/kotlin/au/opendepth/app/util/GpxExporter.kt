@@ -1,8 +1,11 @@
 package au.opendepth.app.util
 
 import au.opendepth.app.data.WaypointGroups
+import au.opendepth.app.fishing.CatchRecords
+import au.opendepth.app.model.Catch
 import au.opendepth.app.model.RoutePoint
 import au.opendepth.app.model.Waypoint
+import au.opendepth.app.nav.NavFormat
 import au.opendepth.app.track.TrackMath
 import au.opendepth.app.track.TrackPoint
 import java.math.BigDecimal
@@ -71,6 +74,34 @@ object GpxExporter {
             gpx.append("    </trkseg>\n")
         }
         gpx.append("  </trk>\n</gpx>\n")
+        return gpx.toString()
+    }
+
+    /**
+     * The catch log: one `<wpt>` a catch, with its UTC time, the species (or "Catch") as its
+     * name, a fish symbol, the type "Catch", and kept or released, the kind, the notes and the
+     * sea, tide, moon, bite time and depth then (in [format]'s units) as its description. The
+     * file's metadata credits the sources whose values it carries, and only those
+     * ([au.opendepth.app.fishing.CatchRecords.gpxCredit]).
+     */
+    fun buildCatches(catches: List<Catch>, format: NavFormat): String {
+        val gpx = header()
+        val credit = CatchRecords.gpxCredit(catches)
+        gpx.append("  <metadata><name>SeaBathy catch log</name>")
+        if (credit != null) {
+            gpx.append("<desc>${XmlEscape.text(credit)}</desc>")
+            gpx.append("""<copyright author="The data sources named in the description"><license>${CatchRecords.CC_BY}</license></copyright>""")
+        }
+        gpx.append("</metadata>\n")
+        catches.forEach { c ->
+            gpx.append("""  <wpt lat="${coordinate(c.lat)}" lon="${coordinate(c.lng)}">""")
+            if (c.takenMillis > 0) gpx.append("<time>${Instant.ofEpochMilli(c.takenMillis)}</time>")
+            gpx.append("<name>${XmlEscape.text(c.title)}</name>")
+            val about = CatchRecords.aboutWords(c) + c.conditions + CatchRecords.lines(c.record, format)
+            if (about.isNotEmpty()) gpx.append("<desc>${XmlEscape.text(about.joinToString(" · "))}</desc>")
+            gpx.append("<sym>Fish</sym><type>Catch</type></wpt>\n")
+        }
+        gpx.append("</gpx>\n")
         return gpx.toString()
     }
 

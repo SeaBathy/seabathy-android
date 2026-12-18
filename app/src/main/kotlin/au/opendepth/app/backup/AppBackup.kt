@@ -34,6 +34,8 @@ object AppBackup {
     const val KEY_LAST = "backup_last_millis"
     const val KEY_WAYPOINTS = "wpts"
     const val KEY_ROUTES = "saved_routes"
+    /** The catch log (CatchRepository's key): counted for the restore summary. */
+    const val KEY_CATCHES = "catches"
     /** A backup checked by [stage], waiting for the user to confirm it. Never restored by itself. */
     private const val CANDIDATE = "restore-candidate.zip"
     /** A confirmed restore (see [commitStaged]): applied at the next start. */
@@ -65,7 +67,8 @@ object AppBackup {
         "nav_active_points", "nav_active_target", "nav_active_name"
     )
 
-    class Summary(val app: String, val createdMillis: Long, val waypoints: Int, val routes: Int, val tracks: Int, val photos: Int)
+    /** What a backup holds; [catches] is 0 for a backup made before the catch log (or by SeaBathy Desktop). */
+    class Summary(val app: String, val createdMillis: Long, val waypoints: Int, val routes: Int, val tracks: Int, val photos: Int, val catches: Int = 0)
 
     private val gson = Gson()
 
@@ -96,6 +99,7 @@ object AppBackup {
             addProperty("routes", count(prefs.getString(KEY_ROUTES, null)))
             addProperty("tracks", files.count { it.first.startsWith("tracks/") && it.first.endsWith(".csv") })
             addProperty("photos", files.count { it.first.startsWith("photos/") })
+            addProperty("catches", count(prefs.getString(KEY_CATCHES, null)))
         }
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST))
@@ -206,7 +210,8 @@ object AppBackup {
             waypoints = manifest.get("waypoints")?.asInt ?: count(portable?.get(KEY_WAYPOINTS)?.asString),
             routes = manifest.get("routes")?.asInt ?: count(portable?.get(KEY_ROUTES)?.asString),
             tracks = tracks,
-            photos = photos
+            photos = photos,
+            catches = if (app == "android") manifest.get("catches")?.asInt ?: 0 else 0
         )
     }
 

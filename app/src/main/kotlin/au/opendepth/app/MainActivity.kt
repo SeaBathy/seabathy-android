@@ -184,6 +184,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var creditsPanel: au.opendepth.app.ui.MapCreditsPanel
     /** The structure finder, drift planner and chartplotter export. */
     private lateinit var fishingTools: au.opendepth.app.fishing.FishingTools
+    /** The catch log: the Catch chip, catches on the chart, their list and GPX. */
+    private lateinit var catchLog: au.opendepth.app.fishing.CatchLog
 
     private var visual = VisualSettings()
     private var tool = ToolMode.NONE
@@ -282,6 +284,7 @@ class MainActivity : AppCompatActivity() {
         buildUi()
 
         waypointStore.load()
+        catchLog.load()
         // A photo being taken when Android closed the app: its result comes after onStart.
         savedInstanceState?.let { state ->
             val id = state.getString(STATE_PHOTO_FOR_ID)
@@ -712,6 +715,29 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        catchLog = au.opendepth.app.fishing.CatchLog(
+            activity = this, panels = panels, scope = scope, preferences = preferences, gson = gson,
+            mapHolder = mapHolder, coordinateEditor = coordinateEditor, gpxExport = gpxExport,
+            photosDir = java.io.File(filesDir, PHOTOS_DIR),
+            callbacks = object : au.opendepth.app.fishing.CatchLog.Callbacks {
+                override fun units() = navFeature.settings.units
+                override fun boatFix() = gpsController.last?.let { (it.latitude to it.longitude) to fixAgeMs(it) }
+                override fun crosshair() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
+                override fun isNavigating() = navFeature.isNavigating
+                override fun seaArea(lat: Double, lng: Double) = conditions.areaCovering(lat, lng)
+                override fun seaAt(lat: Double, lng: Double, time: Long) = conditions.readingsAt(lat, lng, time)
+                override suspend fun tidesAt(lat: Double, lng: Double) = navFeature.tides.routeTides(lat, lng, forRoute = false)
+                override fun tideLine(time: Long) = navFeature.tides.snapshotAt(time)
+                override fun depthLayers() = overlays.visibleDepthLayersTopFirst()
+                override fun takePhoto(c: au.opendepth.app.model.Catch) = this@MainActivity.launchCamera(PHOTO_FOR_CATCH + c.id)
+                override fun showSeaAndTide(lat: Double, lng: Double, name: String) = pointForecast.show(lat, lng, name)
+                override fun jumpTo(lat: Double, lng: Double) = flyTo(lat, lng)
+                override fun closeSidePanel() = sidePanel.close()
+                override fun toast(message: String) = this@MainActivity.toastLong(message)
+            }
+        )
+        catchLog.addDrawerLink(views.waypointsList)
+
         layerPanel = LayerPanelBinder(
             context = this,
             container = views.layersList,
@@ -916,6 +942,8 @@ class MainActivity : AppCompatActivity() {
         // Waypoints go on last so they stay above imported rasters.
         waypointOverlay.install()
         fishingTools.install()
+        // Just under the waypoints, above the tool marks.
+        catchLog.install()
         navFeature.onStyleInstalled()
         conditions.onStyleInstalled()
         fishing.install()
@@ -972,7 +1000,8 @@ class MainActivity : AppCompatActivity() {
 
             ToolMode.MEASURE -> navFeature.measure.add(lat, lng)
 
-            ToolMode.NONE -> if (!fishingTools.structure.showMarkAt(lat, lng)) showNavMarkAt(lat, lng)
+            // A waypoint was tried first; then a catch, structure marks, and buoys and zones.
+            ToolMode.NONE -> if (!catchLog.showAt(lat, lng) && !fishingTools.structure.showMarkAt(lat, lng)) showNavMarkAt(lat, lng)
         }
     }
 
@@ -1219,6 +1248,7 @@ class MainActivity : AppCompatActivity() {
                     onStorage = { storagePanel.show() },
                     onDriftPlanner = { sidePanel.close(); fishingTools.drift.show() },
                     onPlotterExport = { sidePanel.close(); fishingTools.plotter.show() },
+                    onCatchLog = { sidePanel.close(); catchLog.showList() },
                     showNavMarks = { navMarks.visible },
                     zones = zones,
                     fishing = fishing,
@@ -1425,6 +1455,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         navFeature.bind()
+        // After the anchor and track chips.
+        navFeature.addStatusChip(catchLog.chip, catchLog::refreshChip)
         scaleBar.bind(before = views.mapAttribution, shown = settingsRepository.loadShowScaleBar())
         hud.onAttributionTapped { creditsPanel.show(styleCoordinator.credits()) }
         conditions.bind(
@@ -1516,13 +1548,20 @@ class MainActivity : AppCompatActivity() {
 
     // Waypoint photos ----------------------------------------------------------------
 
-    /** The waypoint and file a photo is being taken for, while the camera is open. */
+    /**
+     * What a photo is being taken for, while the camera is open: [PHOTO_FOR_WAYPOINT] or
+     * [PHOTO_FOR_CATCH] and its id (a waypoint's id alone, saved before 1.6.4), and the file.
+     */
     private var photoFor: Pair<String, java.io.File>? = null
 
     private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val (id, file) = photoFor ?: return@registerForActivityResult
+        val (target, file) = photoFor ?: return@registerForActivityResult
         photoFor = null
-        val waypoint = waypointStore.byId(id)
+        if (target.startsWith(PHOTO_FOR_CATCH)) {
+            catchLog.photoTaken(target.removePrefix(PHOTO_FOR_CATCH), file, saved, ::shrinkPhoto)
+            return@registerForActivityResult
+        }
+        val waypoint = waypointStore.byId(target.removePrefix(PHOTO_FOR_WAYPOINT))
         if (!saved || waypoint == null || !file.exists() || file.length() == 0L) {
             file.delete()
             return@registerForActivityResult
@@ -1545,14 +1584,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun takeWaypointPhoto(waypoint: Waypoint) {
-        val dir = java.io.File(filesDir, PHOTOS_DIR).apply { mkdirs() }
-        val file = java.io.File(dir, "${java.util.UUID.randomUUID()}.jpg")
-        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        photoFor = waypoint.id to file
-        runCatching { takePicture.launch(uri) }.onFailure {
-            photoFor = null
-            toast("No camera app found")
+    private fun takeWaypointPhoto(waypoint: Waypoint) = launchCamera(PHOTO_FOR_WAYPOINT + waypoint.id)
+
+    /** Opens the camera for a photo of [target] (see [photoFor]); the file is made off the main thread. */
+    private fun launchCamera(target: String) {
+        scope.launch {
+            val made = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(filesDir, PHOTOS_DIR).apply { mkdirs() }
+                    val file = java.io.File(dir, "${java.util.UUID.randomUUID()}.jpg")
+                    file to androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                }.getOrNull()
+            }
+            if (made == null) {
+                toast("Couldn't open the camera")
+                return@launch
+            }
+            photoFor = target to made.first
+            runCatching { takePicture.launch(made.second) }.onFailure {
+                photoFor = null
+                toast("No camera app found")
+            }
         }
     }
 
@@ -2657,6 +2709,7 @@ class MainActivity : AppCompatActivity() {
         au.opendepth.app.nav.MobWaitService.stop(this)
         navFeature.onDestroy()
         if (::fishingTools.isInitialized) fishingTools.release()
+        if (::catchLog.isInitialized) catchLog.release()
         if (::fishing.isInitialized) fishing.release()
         // 3D closes first: closing it resumes the sea conditions' timer, which release() then stops.
         terrain3d.close()
@@ -2704,6 +2757,9 @@ class MainActivity : AppCompatActivity() {
         private const val PHOTO_MAX_PX = 1600
         private const val PHOTO_QUALITY = 85
         private const val STATE_PHOTO_FOR_ID = "photo_for_id"
+        /** [photoFor]'s target: a waypoint's photo, or a catch's. */
+        private const val PHOTO_FOR_WAYPOINT = "w:"
+        private const val PHOTO_FOR_CATCH = "c:"
         private const val STATE_PHOTO_FOR_FILE = "photo_for_file"
         const val TAG = "SeaBathy"
         const val PREFERENCES_NAME = "od"

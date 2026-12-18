@@ -183,7 +183,7 @@ Not for navigation.
 
 ## Fishing tools
 
-The structure finder, drift planner and chartplotter export download nothing of their own:
+The structure finder, drift planner, chartplotter export and catch log download nothing of their own:
 
 - Find structure works on the phone from the depth layers already loaded. Its method follows NOAA's
   Benthic Terrain Modeler (bathymetric position index at two scales, and slope; Walbridge, S., Slocum, N.,
@@ -194,6 +194,13 @@ The structure finder, drift planner and chartplotter export download nothing of 
 - The chartplotter export writes what is on screen (waypoints, structure marks, contours traced from the
   depth layer, the sea conditions' lines, no-take zone edges) to a GPX file shared from the phone. Each
   source keeps its own terms above; the file says it is not for navigation.
+- The catch log keeps, with each catch, values read from what is already on the phone: the saved sea
+  conditions (Open-Meteo, CC BY 4.0, with E.U. Copernicus Marine Service Information; or NOAA via PacIOOS;
+  satellite sea temperature from NASA JPL MUR SST via NOAA CoastWatch), the tides (Maritime Safety
+  Queensland, TICON-4 or the tide model, each CC BY 4.0) and the depth layer shown (its own credit). Each
+  catch shows the credits of the values it carries. Shared as GPX, the file's metadata names only the
+  sources its catches use, with the licence link, says the values were picked and rounded by SeaBathy,
+  and that they are not for navigation.
 
 ## Shipwrecks, artificial reefs, shark gear, fishing closures, NSW seabed reefs
 

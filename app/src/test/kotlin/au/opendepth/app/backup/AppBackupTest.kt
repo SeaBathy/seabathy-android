@@ -107,6 +107,32 @@ class AppBackupTest {
         assertFalse(File(files, "other/a.txt").exists())
     }
 
+    @Test
+    fun catchesGoIntoTheBackupAndAreCounted() {
+        val catches = """[{"id":"c1","takenMillis":5,"lat":-33.85,"lng":151.25,"species":"Snapper"},""" +
+            """{"id":"c2","takenMillis":6,"lat":-28.0,"lng":153.5,"species":"Flathead"}]"""
+        val from = MemoryPrefs()
+        from.edit().putString(AppBackup.KEY_CATCHES, catches).commit()
+        val bytes = ByteArrayOutputStream().also { AppBackup.write(from, temp.newFolder("cFrom"), it, "test", 1_000L) }.toByteArray()
+        val files = temp.newFolder("cTo")
+        val summary = AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertEquals(2, summary.catches)
+        assertTrue(AppBackup.commitStaged(files))
+        val to = MemoryPrefs()
+        assertTrue(AppBackup.applyPending(to, files))
+        assertEquals(catches, to.getString(AppBackup.KEY_CATCHES, null))
+    }
+
+    @Test
+    fun aBackupFromBeforeCatchesCountsNone() {
+        val bytes = zip(
+            AppBackup.MANIFEST to """{"format":1,"app":"android","created":1,"waypoints":0,"routes":0,"settings":{}}"""
+        )
+        val summary = AppBackup.stage(ByteArrayInputStream(bytes), temp.newFolder("old"))!!
+        assertEquals(0, summary.catches)
+        assertEquals(1, AppBackup.FORMAT)
+    }
+
     private fun zip(vararg entries: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
         ZipOutputStream(out).use { z -> entries.forEach { (n, t) -> z.putNextEntry(ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() } }
     }.toByteArray()

@@ -175,4 +175,56 @@ class GpxExporterTest {
         assertEquals(2, (segments.item(0) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
         assertEquals(3, (segments.item(1) as org.w3c.dom.Element).getElementsByTagName("trkpt").length)
     }
+
+    private val metric = au.opendepth.app.nav.NavFormat(au.opendepth.app.nav.NavUnits(), java.util.TimeZone.getTimeZone("UTC"))
+
+    @Test
+    fun `catches are written with their time, fish symbol and type`() {
+        val gpx = GpxExporter.buildCatches(
+            listOf(
+                au.opendepth.app.model.Catch(
+                    id = "a", takenMillis = 1_765_870_860_000L, lat = -33.8523456789, lng = 151.2512345678,
+                    species = "<Snapper & co>", kept = true, notes = "Soft plastic"
+                ),
+                au.opendepth.app.model.Catch(id = "b", takenMillis = 1_765_870_920_000L, lat = -27.95, lng = 153.43)
+            ),
+            metric
+        )
+        assertTrue(gpx.contains("""<wpt lat="-33.8523457" lon="151.2512346">"""))
+        assertTrue(gpx.contains("<time>2025-12-16T07:41:00Z</time>"))
+        assertTrue(gpx.contains("<name>&lt;Snapper &amp; co&gt;</name>"))
+        assertTrue(gpx.contains("<desc>Kept · Soft plastic</desc>"))
+        assertTrue(gpx.contains("""<wpt lat="-27.95" lon="153.43"><time>2025-12-16T07:42:00Z</time><name>Catch</name><sym>Fish</sym><type>Catch</type></wpt>"""))
+        assertEquals(2, Regex("<sym>Fish</sym><type>Catch</type>").findAll(gpx).count())
+        // No values from any source: no credit in the metadata.
+        assertFalse(gpx.contains("<copyright"))
+        val doc = parse(gpx)
+        assertEquals(2, doc.getElementsByTagName("wpt").length)
+        assertEquals("<Snapper & co>", doc.getElementsByTagName("name").item(1).textContent)
+    }
+
+    @Test
+    fun `a catch log credits only the sources it carries`() {
+        val record = au.opendepth.app.model.CatchRecord(
+            seaTempC = 22.1, seaTempFrom = "satellite 2025-12-16", windKn = 12.0, windFromDeg = 135.0,
+            seaFrom = "open-meteo", chartDepthM = -14.0, depthLayer = "Seabed", depthCredit = "Depths: GMRT, Ryan et al. 2009 (CC BY 4.0)"
+        )
+        val gpx = GpxExporter.buildCatches(
+            listOf(au.opendepth.app.model.Catch(id = "a", takenMillis = 1_765_870_860_000L, lat = -33.85, lng = 151.25, species = "Snapper", record = record)),
+            metric
+        )
+        assertTrue(gpx.contains("<copyright author=\"The data sources named in the description\"><license>https://creativecommons.org/licenses/by/4.0/</license></copyright>"))
+        val doc = parse(gpx)
+        val metadata = (doc.getElementsByTagName("metadata").item(0) as org.w3c.dom.Element)
+        val credit = metadata.getElementsByTagName("desc").item(0).textContent
+        assertTrue(credit.contains("Weather data by Open-Meteo.com (https://open-meteo.com), CC BY 4.0"))
+        assertTrue(credit.contains("NASA JPL MUR SST via NOAA CoastWatch"))
+        assertTrue(credit.contains("Depth: GMRT (Ryan et al. 2009, doi:10.1029/2008GC002332), CC BY 4.0, not for navigation"))
+        assertFalse(credit.contains("TICON"))
+        assertFalse(credit.contains("Maritime Safety Queensland"))
+        val desc = (doc.getElementsByTagName("wpt").item(0) as org.w3c.dom.Element).getElementsByTagName("desc").item(0).textContent
+        assertTrue(desc.contains("Sea temp 22.1 °C (satellite, 16 Dec)"))
+        assertTrue(desc.contains("Wind 12.0 kn from SE"))
+        assertTrue(desc.contains("Charted depth 14.0 m, tide not added (Seabed)"))
+    }
 }

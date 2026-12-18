@@ -132,6 +132,21 @@ class NavigationFeature(
     /** The anchor and recording chips, stacked under the top bar on the left. */
     private val statusChips = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
+    /** What the chips added by [addStatusChip] do when navigation starts or stops. */
+    private val chipRefreshers = mutableListOf<() -> Unit>()
+
+    /**
+     * Another chip for the column under the top bar (the catch button), after the anchor and
+     * track ones; [refresh] runs when navigation starts or stops, as the display covers them.
+     */
+    fun addStatusChip(chip: View, refresh: () -> Unit) {
+        statusChips.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = activity.dp(6)
+        })
+        chipRefreshers += refresh
+        refresh()
+    }
+
     val routes = RouteController(
         mapHolder,
         RouteRepository(preferences, gson),
@@ -400,6 +415,7 @@ class NavigationFeature(
         tides.refreshChip()
         anchor.navigationChanged()
         tracks.navigationChanged()
+        chipRefreshers.forEach { it() }
         showRouteSummary()
     }
 
@@ -409,6 +425,7 @@ class NavigationFeature(
             tides.refreshChip()
             anchor.navigationChanged()
             tracks.navigationChanged()
+            chipRefreshers.forEach { it() }
             showRouteSummary()
         }
     }

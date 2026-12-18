@@ -78,6 +78,8 @@ class SettingsPanel(
         val onDriftPlanner: (() -> Unit)? = null,
         /** Saves what's on the chart as a GPX file for a chartplotter. */
         val onPlotterExport: (() -> Unit)? = null,
+        /** Opens the catch log: the catches with the sea and tide when caught. */
+        val onCatchLog: (() -> Unit)? = null,
         /** Wrecks, artificial reefs, shark gear, fishing closures and NSW reefs (Australia page). */
         val fishing: au.opendepth.app.map.FishingLayersController? = null,
         /** The zone times are shown in was changed to the id given ([DisplayTime.PHONE], UTC or a zone). */
@@ -400,6 +402,12 @@ class SettingsPanel(
             )
             callbacks.onDriftPlanner?.let { open ->
                 panels.addRow(body, panels.row("Drift planner", "Where to start a drift so it passes over a mark") {
+                    closeAll()
+                    open()
+                })
+            }
+            callbacks.onCatchLog?.let { open ->
+                panels.addRow(body, panels.row("Catch log", "Your catches with the sea and tide when caught") {
                     closeAll()
                     open()
                 })
