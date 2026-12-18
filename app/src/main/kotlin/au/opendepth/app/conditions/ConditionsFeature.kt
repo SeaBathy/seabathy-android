@@ -973,7 +973,9 @@ class ConditionsFeature(
             (if (choice.isTemperature) ":$temperatureRange:$targetBand" else "")
         // Already drawing this very picture (a style change asks again at start-up): let it finish.
         val u = units()
-        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:${u.temperature}:${u.distance}:${u.tide}"
+        // The eddy forecast's "+3 d" and "+7 d" count from today (UTC): worked out again when the day turns.
+        val forecastDay = if (eddyForecast) CopernicusTiles.dayOf(System.currentTimeMillis()) else 0L
+        val contourKey = "$contourStep:$targetBand:$eddyMode:$frontMode:$eddyForecast:$forecastDay:${u.temperature}:${u.distance}:${u.tide}"
         if (key == drawingKey && drawJob?.isActive == true && arrowChoice == drawingArrows && directionStyle == drawingStyle && contourKey == drawingContours) return
         drawingContours = contourKey
         drawingKey = key
