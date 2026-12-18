@@ -84,7 +84,29 @@ class DepthProfileTest {
         assertTrue(p.depthsM.last().isNaN())
         val share = p.legEndsM[0] / p.totalM
         assertEquals(share, p.coveredFraction, 0.01)
-        assertEquals(p.depthsM.count { it.isFinite() }.toDouble() / p.depthsM.size, p.coveredFraction, 0.0)
+        // Read more often than drawn on this 10 km line: the samples with depths differ by at most one.
+        assertEquals(p.depthsM.count { it.isFinite() }.toDouble() / p.depthsM.size, p.coveredFraction, 1.0 / p.depthsM.size)
+        // A short line is read only at its samples.
+        val short = DepthProfile.build(northLine(1000.0)) { lat, _ -> if (along(lat) < 400) -12.0 else null }!!
+        assertEquals(short.depthsM.count { it.isFinite() }.toDouble() / short.depthsM.size, short.coveredFraction, 0.0)
+    }
+
+    @Test
+    fun `a shoal narrower than the samples' spacing on a long line still shows, as the route card finds it`() {
+        // 20 km: drawn every 50.1 m, read every 25 m. A 30 m wide 1.5 m shoal lies between samples 100 and 101.
+        val line = northLine(20_000.0)
+        val p = DepthProfile.build(line) { lat, _ -> if (along(lat) in 5_023.0..5_053.0) -1.5 else -20.0 }!!
+        assertEquals(DepthProfile.MAX_SAMPLES, p.distancesM.size)
+        assertTrue(p.distancesM[100] < 5_023.0 && p.distancesM[101] > 5_053.0)
+        assertEquals(1.5, p.shallowest!!.depthM, 1e-9)
+        assertTrue(p.shallowest!!.distanceM in 5_023.0..5_053.0)
+        // The graph shows it, and it is under a 2 m draft + margin.
+        assertTrue(p.depthsM.slice(100..101).any { it == 1.5 })
+        assertEquals(1, p.shallowerThan(2.0).size)
+        assertEquals(1.0, p.coveredFraction, 0.0)
+        // The same least depth as the route and measure cards.
+        val card = RouteDepthCheck.compute(line) { lat, _ -> if (along(lat) in 5_023.0..5_053.0) -1.5 else -20.0 }!!
+        assertEquals(-card.shallowestMetres, p.shallowest!!.depthM, 1e-9)
     }
 
     @Test

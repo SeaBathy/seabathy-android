@@ -98,7 +98,7 @@ class MeasureFeature(
             is Depth.Found -> d.check.cardNote(source.tideOver(measured), s.minimumDepthM, NavFormat(s.units), what = "Line")
         }
         hud.showMeasureSummary(MeasureSummary.text(measured, speed, speedSource, s.fuelBurnLph, s.units, source::variation, depthLine))
-        val canProfile = measured.size >= 2
+        val canProfile = hasLength(measured)
         views.btnMeasureProfile.isEnabled = canProfile
         views.btnMeasureProfile.alpha = if (canProfile) 1f else DISABLED_ALPHA
     }
@@ -111,7 +111,8 @@ class MeasureFeature(
         depthJob?.cancel()
         depth = null
         val measured = points
-        if (measured.size < 2) return
+        // Taps on one spot make no line: nothing to read (it would say no layer has depths).
+        if (!hasLength(measured)) return
         val sampler = source.depthSampler()
         depthJob = scope.launch {
             delay(DEBOUNCE_MS)
@@ -122,6 +123,10 @@ class MeasureFeature(
             show()
         }
     }
+
+    /** Two or more points, not all on one spot. */
+    private fun hasLength(line: List<RoutePoint>): Boolean =
+        line.size >= 2 && line.any { it.lat != line[0].lat || it.lng != line[0].lng }
 
     private companion object {
         const val DEBOUNCE_MS = 400L

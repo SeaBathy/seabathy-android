@@ -21,7 +21,10 @@ import kotlin.math.min
 class DepthProfile(
     /** Distance of each sample from the start, metres, rising to [totalM]. */
     val distancesM: DoubleArray,
-    /** Depth below the depths' datum at each sample, metres, positive down (a drying height is negative); NaN where no layer answered. */
+    /**
+     * Depth below the depths' datum at each sample, metres, positive down (a drying height is
+     * negative); NaN where no layer answered. On a long line, the shallowest read nearest the sample.
+     */
     val depthsM: DoubleArray,
     val lats: DoubleArray,
     val lngs: DoubleArray,
@@ -32,7 +35,7 @@ class DepthProfile(
     val shallowest: Point?,
     /** The steepest slope between neighbouring depths, degrees; null with fewer than two side by side. */
     val steepestDeg: Double?,
-    /** The share of samples with a depth, 0..1. */
+    /** The share of the line read that has a depth, 0..1. */
     val coveredFraction: Double
 ) {
     /** A sample: its depth (positive down), position and distance along the line. */
@@ -111,11 +114,20 @@ class DepthProfile(
         const val MAX_SAMPLES = 400
         const val MIN_SPACING_M = 5.0
 
+        /** A long line is read this often (as the route card's least depth is, RouteDepthCheck.compute) ... */
+        const val READ_SPACING_M = 25.0
+
+        /** ... up to this many reads in all. */
+        const val MAX_READS = 4000
+
         /**
          * Samples the line through [points] at [maxSamples] or fewer evenly spaced places, at least
          * [minSpacingM] apart (a line shorter than that gets its two ends), reading [depthAt]
-         * (metres, negative down, null for no data) at each. Null for fewer than two points or a
-         * line of no length.
+         * (metres, negative down, null for no data) at each. A line longer than the samples can
+         * cover every [READ_SPACING_M] is read that often (up to [MAX_READS]), each sample taking
+         * the shallowest read nearest it: a shoal narrower than the samples' spacing still shows,
+         * and the least depth agrees with the route and measure cards'. Null for fewer than two
+         * points or a line of no length.
          */
         fun build(
             points: List<RoutePoint>,
@@ -138,36 +150,31 @@ class DepthProfile(
             if (!(total > 0.0)) return null
             val byLength = floor(total / minSpacingM).toLong() + 1
             val n = max(2, min(maxSamples.toLong(), byLength).toInt())
+            val reads = max(n, min(MAX_READS.toLong(), floor(total / READ_SPACING_M).toLong() + 1).toInt())
 
-            val distances = DoubleArray(n)
-            val depths = DoubleArray(n)
+            val distances = DoubleArray(n) { k -> if (k == n - 1) total else total * k / (n - 1) }
+            val depths = DoubleArray(n) { Double.NaN }
             val lats = DoubleArray(n)
             val lngs = DoubleArray(n)
-            var leg = 0
-            var legStart = 0.0
+            val drawn = Walker(points, legM, legEnds)
+            for (k in 0 until n) {
+                drawn.moveTo(distances[k])
+                lats[k] = drawn.lat
+                lngs[k] = drawn.lng
+            }
+            val read = Walker(points, legM, legEnds)
             var covered = 0
             var shallowest: Point? = null
-            for (k in 0 until n) {
-                val d = if (k == n - 1) total else total * k / (n - 1)
-                // The leg this distance falls on (legs of no length are passed over).
-                while (leg < legM.size - 1 && d > legEnds[leg]) {
-                    legStart = legEnds[leg]
-                    leg++
-                }
-                val from = points[leg]
-                val to = points[leg + 1]
-                val t = if (legM[leg] > 0) ((d - legStart) / legM[leg]).coerceIn(0.0, 1.0) else 1.0
-                val lat = from.lat + (to.lat - from.lat) * t
-                val lng = from.lng + (to.lng - from.lng) * t
-                val height = depthAt(lat, lng)?.takeIf { it.isFinite() }
-                distances[k] = d
-                lats[k] = lat
-                lngs[k] = lng
-                depths[k] = if (height == null) Double.NaN else -height + 0.0
-                if (height != null) {
-                    covered++
-                    if (shallowest == null || depths[k] < shallowest.depthM) shallowest = Point(depths[k], lat, lng, d)
-                }
+            for (r in 0 until reads) {
+                val d = if (r == reads - 1) total else total * r / (reads - 1)
+                read.moveTo(d)
+                val height = depthAt(read.lat, read.lng)?.takeIf { it.isFinite() } ?: continue
+                covered++
+                val depth = -height + 0.0
+                // The sample nearest this read (the same one when the line is read only at the samples).
+                val k = Math.round(r.toDouble() * (n - 1) / (reads - 1)).toInt()
+                if (depths[k].isNaN() || depth < depths[k]) depths[k] = depth
+                if (shallowest == null || depth < shallowest.depthM) shallowest = Point(depth, read.lat, read.lng, d)
             }
             return DepthProfile(
                 distancesM = distances,
@@ -178,8 +185,35 @@ class DepthProfile(
                 totalM = total,
                 shallowest = shallowest,
                 steepestDeg = steepestDegrees(distances, depths),
-                coveredFraction = covered.toDouble() / n
+                coveredFraction = covered.toDouble() / reads
             )
+        }
+
+        /** Walks the line through [points] to places at rising distances from its start. */
+        private class Walker(
+            private val points: List<RoutePoint>,
+            private val legM: DoubleArray,
+            private val legEnds: DoubleArray
+        ) {
+            private var leg = 0
+            private var legStart = 0.0
+            var lat = points[0].lat
+                private set
+            var lng = points[0].lng
+                private set
+
+            fun moveTo(d: Double) {
+                // The leg this distance falls on (legs of no length are passed over).
+                while (leg < legM.size - 1 && d > legEnds[leg]) {
+                    legStart = legEnds[leg]
+                    leg++
+                }
+                val from = points[leg]
+                val to = points[leg + 1]
+                val t = if (legM[leg] > 0) ((d - legStart) / legM[leg]).coerceIn(0.0, 1.0) else 1.0
+                lat = from.lat + (to.lat - from.lat) * t
+                lng = from.lng + (to.lng - from.lng) * t
+            }
         }
 
         /**

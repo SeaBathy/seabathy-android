@@ -144,7 +144,8 @@ class DepthProfileDialog(
             else -> "Survey depths. The red line is your draft + margin less the tide now, ${format.tideHeight(tide)}."
         }
         body.addView(panels.caption(tideLine, topPaddingDp = 0))
-        tideCredit?.let { body.addView(panels.caption(it, topPaddingDp = 0)) }
+        // The tide's credit only where the tide is used (the red line).
+        tideCredit?.takeIf { limit != null }?.let { body.addView(panels.caption(it, topPaddingDp = 0)) }
         if (profile.coveredFraction < FULL_COVERAGE) {
             body.addView(
                 panels.caption(
