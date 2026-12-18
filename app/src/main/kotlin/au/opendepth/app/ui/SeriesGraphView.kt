@@ -13,6 +13,7 @@ import androidx.core.graphics.withTranslation
 import au.opendepth.app.tides.TideChartSpan
 import au.opendepth.app.util.DisplayTime
 import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -190,15 +191,7 @@ class SeriesGraphView(context: Context) : View(context) {
         if (to <= from || plotWidth <= 0f) return IntArray(0)
         var hours = 3
         while (hours < 24 && hours * HOUR_MS * plotWidth / (to - from) < d(16f)) hours *= 2
-        val rules = DisplayTime.zoneId.rules
-        val out = ArrayList<Int>()
-        for (i in line.times.indices) {
-            val t = line.times[i]
-            if (t < from || t > to || !dirs[i].isFinite()) continue
-            val local = t + rules.getOffset(Instant.ofEpochMilli(t)).totalSeconds * 1000L
-            if (Math.floorMod(local, hours * HOUR_MS) == 0L) out += i
-        }
-        return out.toIntArray()
+        return SeriesScale.arrowPlaces(line.times, dirs, from, to, hours * HOUR_MS, DisplayTime.zoneId).toIntArray()
     }
 
     /** Top and bottom of the plot, leaving room for the names, arrows and times around it. */
@@ -586,4 +579,24 @@ object SeriesScale {
 
     /** [time] to the nearest [stepMs]. */
     fun snap(time: Long, stepMs: Long): Long = Math.floorDiv(time + stepMs / 2, stepMs) * stepMs
+
+    /**
+     * Which of the hourly [times] in [from]..[to] get a direction arrow: the first in each [everyMs]
+     * on the clock of [zone] (00:00, 03:00, ...), where [directions] is known. In zones a half or
+     * quarter hour off UTC (Adelaide, Darwin) the hours fall at :30 or :45 on the clock, so the
+     * first point in each stretch is taken rather than one exactly on it.
+     */
+    fun arrowPlaces(times: LongArray, directions: DoubleArray, from: Long, to: Long, everyMs: Long, zone: ZoneId): List<Int> {
+        val rules = zone.rules
+        val out = ArrayList<Int>()
+        for (i in times.indices) {
+            val t = times[i]
+            if (t < from || t > to || !directions[i].isFinite()) continue
+            val local = t + rules.getOffset(Instant.ofEpochMilli(t)).totalSeconds * 1000L
+            if (Math.floorMod(local, everyMs) < HOUR_MS) out += i
+        }
+        return out
+    }
+
+    private const val HOUR_MS = 3_600_000L
 }

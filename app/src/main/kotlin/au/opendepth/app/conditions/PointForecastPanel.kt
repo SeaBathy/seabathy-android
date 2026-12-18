@@ -53,7 +53,7 @@ class PointForecastPanel(
         fun areaAt(lat: Double, lng: Double): ConditionsArea?
         /** Whether a place is sea by the coastline the colours are cut at; null when that can't tell. Off the main thread. */
         fun seaAt(lat: Double, lng: Double): Boolean?
-        /** The tides at a place as the tide screen shows them, or why there are none. */
+        /** The tides at a place as the tide screen shows them, or why there are none. Off the main thread. */
         suspend fun tidesAt(lat: Double, lng: Double): RouteTides
         /** Opens the Sea conditions panel. */
         fun openConditions()
@@ -83,7 +83,8 @@ class PointForecastPanel(
         job = scope.launch {
             val now = System.currentTimeMillis()
             val tides = try {
-                source.tidesAt(lat, lng)
+                // Off the main thread: the tide station and gauge lists are read from the app on first use.
+                withContext(Dispatchers.Default) { source.tidesAt(lat, lng) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -141,9 +142,11 @@ class PointForecastPanel(
         val series2 = chosen2?.takeIf { it in have && it != series1 }
         val tideReason = (loaded.tides as? RouteTides.Missing)?.reason
         fun reason(s: Series) = PointSeries.missingReason(s, loaded.area, loaded.onLand, tideReason)
+        /** Why the series chosen isn't drawn, for after its name: the tide's reasons name stations and menus, so keep their capitals. */
+        fun why(s: Series) = reason(s).removeSuffix(".").let { if (s == Series.TIDE) it else it.replaceFirstChar(Char::lowercaseChar) }
 
         // Line 1 and line 2 ------------------------------------------------------------
-        val value1 = if (chosen1 == series1) series1.label else "${series1.label} (${chosen1.label}: ${reason(chosen1).lowercase()})"
+        val value1 = if (chosen1 == series1) series1.label else "${series1.label} (${chosen1.label}: ${why(chosen1)})"
         panels.addRow(section, panels.row("Line 1", value1) {
             choose("Line 1", withNone = false, selected = series1, tracks = have, reason = ::reason) { picked ->
                 // Picking line 2's series swaps the two.
@@ -154,7 +157,7 @@ class PointForecastPanel(
         })
         val value2 = when {
             series2 != null -> series2.label
-            chosen2 != null && chosen2 != series1 -> "None (${chosen2.label}: ${reason(chosen2).lowercase()})"
+            chosen2 != null && chosen2 != series1 -> "None (${chosen2.label}: ${why(chosen2)})"
             else -> "None"
         }
         panels.addRow(section, panels.row("Line 2", value2) {
@@ -213,8 +216,19 @@ class PointForecastPanel(
             val f = area.forecast
             val updated = "Sea conditions updated ${clock(area.fetchedMillis, now)}" + (f?.let { " · forecast to ${clock(it.endMillis, now)}" } ?: "")
             section.addView(panels.caption(updated, topPaddingDp = 6))
+            // What the backup leaves out, as saved: under the backup the main wind (with gusts) may have come.
+            val lacking = listOfNotNull(
+                "currents".takeIf { f?.has(ForecastField.CURRENT_U) != true },
+                "gusts".takeIf { f?.has(ForecastField.GUST) != true },
+                "sea temperature".takeIf { f?.has(ForecastField.SEA_TEMP) != true }
+            )
+            val none = when (lacking.size) {
+                0 -> null
+                1 -> lacking[0]
+                else -> lacking.dropLast(1).joinToString(", ") + " or " + lacking.last()
+            }
             when {
-                area.isBackup -> section.addView(panels.caption("Backup forecast: no currents, gusts or sea temperature until the main one can be had.", topPaddingDp = 0))
+                area.isBackup -> section.addView(panels.caption("Backup forecast" + (none?.let { ": no $it until the main one can be had." } ?: "."), topPaddingDp = 0))
                 area.windFromBackup -> section.addView(panels.caption("The wind is the backup forecast's: no gusts until the main one can be had.", topPaddingDp = 0))
             }
             PointSeries.forecastCredit(area)?.let { section.addView(credit(it)) }

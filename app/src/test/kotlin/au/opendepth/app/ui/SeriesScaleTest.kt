@@ -92,6 +92,23 @@ class SeriesScaleTest {
     }
 
     @Test
+    fun `direction arrows every three hours on the clock, also where the zone is a half hour off UTC`() {
+        // t0 is midnight UTC: a day of hourly points.
+        val day = LongArray(25) { t0 + it * hour }
+        val dirs = DoubleArray(25) { 90.0 }
+        val every3 = 3 * hour
+        // Brisbane (UTC+10): 00:00, 03:00 ... on its clock are 14:00, 17:00 ... UTC, so points 2, 5, 8 ...
+        val brisbane = SeriesScale.arrowPlaces(day, dirs, day.first(), day.last(), every3, java.time.ZoneId.of("Australia/Brisbane"))
+        assertEquals(listOf(2, 5, 8, 11, 14, 17, 20, 23), brisbane)
+        // Darwin (UTC+9:30): the hours fall at :30 on its clock; still one arrow every three hours.
+        val darwin = SeriesScale.arrowPlaces(day, dirs, day.first(), day.last(), every3, java.time.ZoneId.of("Australia/Darwin"))
+        assertEquals(listOf(0, 3, 6, 9, 12, 15, 18, 21, 24), darwin)
+        // None where the direction isn't known, or outside the window.
+        dirs[2] = Double.NaN
+        assertEquals(listOf(5, 8), SeriesScale.arrowPlaces(day, dirs, day.first(), t0 + 9 * hour, every3, java.time.ZoneId.of("Australia/Brisbane")))
+    }
+
+    @Test
     fun `the finger's time goes in quarter hours`() {
         val q = 15 * 60_000L
         assertEquals(t0, SeriesScale.snap(t0 + 7 * 60_000L, q))
