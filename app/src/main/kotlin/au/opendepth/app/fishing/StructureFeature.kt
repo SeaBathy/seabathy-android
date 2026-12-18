@@ -97,6 +97,8 @@ class StructureFeature(
     private var channelJob: Job? = null
     /** The layer searched and the part of the chart, to trace again or clear when the layer goes. */
     private var searched: OverlayLayer? = null
+    /** The layer the search under way is reading. */
+    private var searching: String? = null
     private var searchedArea: GeoBounds? = null
     private var channelCaption: TextView? = null
 
@@ -123,7 +125,7 @@ class StructureFeature(
 
     /** A layer was removed: the marks and lines found in it go with it. */
     fun layerRemoved(layerId: String) {
-        if (searched?.id == layerId) clear()
+        if (searched?.id == layerId || (searching == layerId && job?.isActive == true)) clear()
     }
 
     /** Memory is short: the depths kept for tracing again are let go (read again when needed). */
@@ -240,6 +242,7 @@ class StructureFeature(
         callbacks.toast("Looking for structure in ${overlay.name}…")
         val tileZoom = callbacks.tileZoom(overlay.id)
         val detail = channelDetail
+        searching = overlay.id
         var traced: Pair<ChannelFinder.Prepared?, ChannelFinder.Result?> = null to null
         job = scope.launch {
             val result = try {
@@ -253,11 +256,19 @@ class StructureFeature(
                         cancelled = { !isActive }
                     )
                     // The channels from the same depths, averaged down and kept to trace again at another detail.
-                    val prepared = ChannelFinder.prepare(grid.values, grid.cols, grid.rows, cx, cy, grid.placement)
-                    traced = prepared to if (prepared != null && detail != null) {
-                        ChannelFinder.find(prepared, detail, within = { lat, lng -> area.contains(lat, lng) }, cancelled = { !isActive })
-                    } else {
-                        null
+                    // A failure here leaves the marks found: only the lines are missing.
+                    traced = try {
+                        val prepared = ChannelFinder.prepare(grid.values, grid.cols, grid.rows, cx, cy, grid.placement)
+                        prepared to if (prepared != null && detail != null) {
+                            ChannelFinder.find(prepared, detail, within = { lat, lng -> area.contains(lat, lng) }, cancelled = { !isActive })
+                        } else {
+                            null
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        DiagnosticLog.logError(TAG, "channel tracing FAILED", error)
+                        null to null
                     }
                     found
                 }
