@@ -14,7 +14,8 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 
 /**
  * Contour lines for one depth layer: on or off, and how far apart, in
- * round numbers of the depth unit chosen in Boat & navigation. Each change
+ * round numbers of the depth unit chosen in Boat & navigation (from half a
+ * metre or fathom, or a foot). Each change
  * goes to the caller at once, and the panel leaves the chart in view, so the
  * lines can be seen while choosing. From here a chart can also be made of
  * the layer's depths, to the user's own settings ([ChartMakerDialog]).
@@ -48,11 +49,13 @@ class ContourLinesDialog(
 
         body.addView(panels.sectionHeader("CONTOUR LINES"))
         lateinit var everyRow: TextView
+        lateinit var everyNote: TextView
         panels.addRow(
             body,
             switchRow(TITLE, "Lines of equal depth, with the depth written on them", settings.on) { on ->
                 settings = settings.copy(on = on)
                 everyRow.visibility = if (on) View.VISIBLE else View.GONE
+                everyNote.visibility = everyRow.visibility
                 onChanged(settings)
             }
         )
@@ -73,6 +76,13 @@ class ContourLinesDialog(
         // How far apart only matters once the lines are on.
         everyRow.visibility = if (settings.on) View.VISIBLE else View.GONE
         panels.addRow(body, everyRow)
+        // The finest spacing only shows detail the depths have.
+        everyNote = panels.caption(
+            "${DepthContours.spacingLabel(choices.first(), unit)} suits surveys of a few metres' detail; " +
+                "on coarser data the lines follow the grid's steps."
+        )
+        everyNote.visibility = everyRow.visibility
+        body.addView(everyNote)
 
         lateinit var dialog: android.app.Dialog
         onMakeChart?.let { make ->

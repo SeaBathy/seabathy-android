@@ -55,8 +55,9 @@ object PlotterLines {
     fun suggestDepths(shallowM: Double, deepM: Double, unit: DepthUnit): List<Double> {
         if (!(deepM > shallowM) || !(deepM > 0)) return emptyList()
         val step = DepthContours.stepFor(-deepM, -shallowM.coerceAtLeast(0.0), DepthContours.AUTO, unit).let { auto ->
-            // Auto aims at about 16 lines; a plotter wants fewer.
-            listOf(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000).firstOrNull { it >= auto && (deepM - shallowM) * unit.perMetre / it <= 6 } ?: auto
+            // Auto aims at about 16 lines; a plotter wants fewer, and whole numbers of the unit.
+            listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
+                .firstOrNull { it >= auto && (deepM - shallowM) * unit.perMetre / it <= 6 } ?: auto
         }
         val first = Math.floor(shallowM * unit.perMetre / step).toLong() + 1
         val last = Math.floor(deepM * unit.perMetre / step).toLong()

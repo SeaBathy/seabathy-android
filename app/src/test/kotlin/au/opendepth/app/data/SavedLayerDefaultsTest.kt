@@ -64,7 +64,7 @@ class SavedLayerDefaultsTest {
         assertFalse(layer.contourSettings.on)
         assertEquals(ContourSettings.AUTO, layer.contourSettings.everyMetres, 0.0)
         // And Auto is what the lines are drawn with, whatever the depth unit.
-        DepthUnit.values().forEach { assertEquals(DepthContours.AUTO, DepthContours.pickedIn(layer.contourSettings.everyMetres, it)) }
+        DepthUnit.values().forEach { assertEquals(DepthContours.AUTO, DepthContours.pickedIn(layer.contourSettings.everyMetres, it), 0.0) }
     }
 
     @Test
@@ -90,20 +90,37 @@ class SavedLayerDefaultsTest {
 
         assertTrue(layer.contourSettings.on)
         assertEquals(5.0, layer.contourSettings.everyMetres, 0.0)
-        assertEquals(5, DepthContours.pickedIn(layer.contourSettings.everyMetres, DepthUnit.METRES))
+        assertEquals(5.0, DepthContours.pickedIn(layer.contourSettings.everyMetres, DepthUnit.METRES), 0.0)
         // With feet chosen it is drawn at the closest round number of feet: 16.4 ft as 20 ft.
-        assertEquals(20, DepthContours.pickedIn(layer.contourSettings.everyMetres, DepthUnit.FEET))
+        assertEquals(20.0, DepthContours.pickedIn(layer.contourSettings.everyMetres, DepthUnit.FEET), 0.0)
     }
 
     @Test
     fun `a spacing picked in feet comes back as the same feet`() {
-        val picked = ContourSettings(on = true, everyMetres = DepthContours.metresFor(5, DepthUnit.FEET))
+        val picked = ContourSettings(on = true, everyMetres = DepthContours.metresFor(5.0, DepthUnit.FEET))
         val layer = read(saved).single().copy(contours = picked)
         val back = read(gson.toJson(listOf(layer))).single()
 
-        assertEquals(5, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.FEET))
+        assertEquals(5.0, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.FEET), 0.0)
         // Changing the unit does not change what is saved: metres now, 5 ft (1.5 m) is drawn as 2 m.
-        assertEquals(2, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.METRES))
+        assertEquals(2.0, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.METRES), 0.0)
+    }
+
+    @Test
+    fun `half a metre is saved and comes back as half a metre`() {
+        val picked = ContourSettings(on = true, everyMetres = DepthContours.metresFor(0.5, DepthUnit.METRES))
+        val layer = read(saved).single().copy(contours = picked)
+        val json = gson.toJson(listOf(layer))
+        val back = read(json).single()
+
+        assertTrue(json.contains(""""everyMetres":0.5"""))
+        assertEquals(0.5, back.contourSettings.everyMetres, 0.0)
+        assertEquals(0.5, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.METRES), 0.0)
+        // With feet chosen it is 1.6 ft: drawn every 2 ft.
+        assertEquals(2.0, DepthContours.pickedIn(back.contourSettings.everyMetres, DepthUnit.FEET), 0.0)
+        // And half a fathom, kept as 0.9144 m, is half a fathom again.
+        val fathoms = read(gson.toJson(listOf(layer.copy(contours = ContourSettings(on = true, everyMetres = DepthContours.metresFor(0.5, DepthUnit.FATHOMS)))))).single()
+        assertEquals(0.5, DepthContours.pickedIn(fathoms.contourSettings.everyMetres, DepthUnit.FATHOMS), 0.0)
     }
 
     @Test

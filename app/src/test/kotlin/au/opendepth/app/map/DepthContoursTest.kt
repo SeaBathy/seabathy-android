@@ -21,60 +21,86 @@ class DepthContoursTest {
 
     @Test
     fun `auto picks an interval that gives about sixteen lines at most`() {
-        assertEquals(1, DepthContours.stepFor(-12.0, 0.0))
-        assertEquals(2, DepthContours.stepFor(-20.0, 0.0))
-        assertEquals(10, DepthContours.stepFor(-100.0, 0.0))
-        assertEquals(50, DepthContours.stepFor(-830.0, -40.0))
-        assertEquals(500, DepthContours.stepFor(-5200.0, 0.0))
+        assertEquals(1.0, DepthContours.stepFor(-12.0, 0.0), 0.0)
+        assertEquals(2.0, DepthContours.stepFor(-20.0, 0.0), 0.0)
+        assertEquals(10.0, DepthContours.stepFor(-100.0, 0.0), 0.0)
+        assertEquals(50.0, DepthContours.stepFor(-830.0, -40.0), 0.0)
+        assertEquals(500.0, DepthContours.stepFor(-5200.0, 0.0), 0.0)
     }
 
     @Test
     fun `auto has an answer for a flat seabed, the deepest ocean, and a range no sea has`() {
-        assertEquals(1, DepthContours.stepFor(-8.0, -8.0))
-        assertEquals(1, DepthContours.stepFor(-3.0, -8.0))
-        assertEquals(1000, DepthContours.stepFor(-11000.0, 0.0, DepthContours.AUTO))
-        assertEquals(2000, DepthContours.stepFor(-500_000.0, 0.0))
+        assertEquals(1.0, DepthContours.stepFor(-8.0, -8.0), 0.0)
+        assertEquals(1.0, DepthContours.stepFor(-3.0, -8.0), 0.0)
+        assertEquals(1000.0, DepthContours.stepFor(-11000.0, 0.0, DepthContours.AUTO), 0.0)
+        assertEquals(2000.0, DepthContours.stepFor(-500_000.0, 0.0), 0.0)
+    }
+
+    @Test
+    fun `auto never goes finer than one of the unit, as before half a metre could be picked`() {
+        assertEquals(1.0, DepthContours.stepFor(-2.0, 0.0), 0.0)
+        assertEquals(1.0, DepthContours.stepFor(-0.5, 0.0), 0.0)
+        assertEquals(1.0, DepthContours.stepFor(-1.0, 0.0, unit = DepthUnit.FATHOMS), 0.0)
     }
 
     @Test
     fun `a picked interval is used, unless it would make too many lines`() {
-        assertEquals(5, DepthContours.stepFor(-100.0, 0.0, picked = 5))
-        assertEquals(100, DepthContours.stepFor(-30.0, 0.0, picked = 100))
+        assertEquals(5.0, DepthContours.stepFor(-100.0, 0.0, picked = 5.0), 0.0)
+        assertEquals(100.0, DepthContours.stepFor(-30.0, 0.0, picked = 100.0), 0.0)
         // A line every metre over 100 m is 100 lines: the next interval with 60 or fewer is used.
-        assertEquals(2, DepthContours.stepFor(-100.0, 0.0, picked = 1))
-        assertEquals(20, DepthContours.stepFor(-1000.0, 0.0, picked = 1))
+        assertEquals(2.0, DepthContours.stepFor(-100.0, 0.0, picked = 1.0), 0.0)
+        assertEquals(20.0, DepthContours.stepFor(-1000.0, 0.0, picked = 1.0), 0.0)
+    }
+
+    @Test
+    fun `half a metre is drawn over up to 30 m of water on screen, a metre past that`() {
+        assertEquals(0.5, DepthContours.stepFor(-10.0, 0.0, picked = 0.5), 0.0)
+        // 30 m is 60 lines, the most drawn.
+        assertEquals(0.5, DepthContours.stepFor(-30.0, 0.0, picked = 0.5), 0.0)
+        assertEquals(1.0, DepthContours.stepFor(-40.0, 0.0, picked = 0.5), 0.0)
+        assertEquals(2.0, DepthContours.stepFor(-100.0, 0.0, picked = 0.5), 0.0)
+        // Half a fathom too: 10 m is 5.5 fathoms, 11 lines.
+        assertEquals(0.5, DepthContours.stepFor(-10.0, 0.0, picked = 0.5, unit = DepthUnit.FATHOMS), 0.0)
     }
 
     // ---------------------------------------------------------------- the interval in the depth unit
 
     @Test
     fun `the spacings offered are round numbers of the unit chosen`() {
-        assertEquals(listOf(1, 2, 5, 10, 20, 50, 100), DepthContours.choices(DepthUnit.METRES))
-        assertEquals(listOf(2, 5, 10, 20, 50, 100, 200, 500), DepthContours.choices(DepthUnit.FEET))
-        assertEquals(listOf(1, 2, 5, 10, 20, 50), DepthContours.choices(DepthUnit.FATHOMS))
+        assertEquals(listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0), DepthContours.choices(DepthUnit.METRES))
+        // No half foot: a foot is the finest.
+        assertEquals(listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0), DepthContours.choices(DepthUnit.FEET))
+        assertEquals(listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0), DepthContours.choices(DepthUnit.FATHOMS))
 
-        assertEquals("5 m", DepthContours.spacingLabel(5, DepthUnit.METRES))
-        assertEquals("5 ft", DepthContours.spacingLabel(5, DepthUnit.FEET))
-        assertEquals("10 fm", DepthContours.spacingLabel(10, DepthUnit.FATHOMS))
+        assertEquals("5 m", DepthContours.spacingLabel(5.0, DepthUnit.METRES))
+        assertEquals("5 ft", DepthContours.spacingLabel(5.0, DepthUnit.FEET))
+        assertEquals("10 fm", DepthContours.spacingLabel(10.0, DepthUnit.FATHOMS))
+        assertEquals("0.5 m", DepthContours.spacingLabel(0.5, DepthUnit.METRES))
+        assertEquals("0.5 fm", DepthContours.spacingLabel(0.5, DepthUnit.FATHOMS))
+        assertEquals("1 ft", DepthContours.spacingLabel(1.0, DepthUnit.FEET))
     }
 
     @Test
     fun `a spacing is kept in metres and read back as it was picked`() {
         for (unit in DepthUnit.values()) {
             for (every in DepthContours.choices(unit)) {
-                assertEquals("$every ${unit.label}", every, DepthContours.pickedIn(DepthContours.metresFor(every, unit), unit))
+                assertEquals("$every ${unit.label}", every, DepthContours.pickedIn(DepthContours.metresFor(every, unit), unit), 0.0)
+                // The list's own value, so the dialog finds it ticked.
+                assertEquals(DepthContours.choices(unit).indexOf(every), DepthContours.choices(unit).indexOf(DepthContours.pickedIn(DepthContours.metresFor(every, unit), unit)))
             }
         }
-        assertEquals(5.0, DepthContours.metresFor(5, DepthUnit.METRES), 0.0)
-        assertEquals(1.524, DepthContours.metresFor(5, DepthUnit.FEET), 0.0005)
-        assertEquals(18.288, DepthContours.metresFor(10, DepthUnit.FATHOMS), 0.0005)
+        assertEquals(5.0, DepthContours.metresFor(5.0, DepthUnit.METRES), 0.0)
+        assertEquals(0.5, DepthContours.metresFor(0.5, DepthUnit.METRES), 0.0)
+        assertEquals(1.524, DepthContours.metresFor(5.0, DepthUnit.FEET), 0.0005)
+        assertEquals(18.288, DepthContours.metresFor(10.0, DepthUnit.FATHOMS), 0.0005)
+        assertEquals(0.9144, DepthContours.metresFor(0.5, DepthUnit.FATHOMS), 0.0005)
     }
 
     @Test
     fun `no spacing kept, or one that makes no sense, is Auto`() {
         for (unit in DepthUnit.values()) {
             for (kept in listOf(0.0, -5.0, Double.NaN, Double.POSITIVE_INFINITY)) {
-                assertEquals(DepthContours.AUTO, DepthContours.pickedIn(kept, unit))
+                assertEquals(DepthContours.AUTO, DepthContours.pickedIn(kept, unit), 0.0)
             }
         }
     }
@@ -82,50 +108,64 @@ class DepthContoursTest {
     @Test
     fun `a spacing picked in another unit reads as the closest round number of this one`() {
         // Whole metres, as layers were saved before the spacing followed the unit, with feet chosen now.
-        assertEquals(listOf(5, 5, 20, 50, 50, 200, 500), listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0).map { DepthContours.pickedIn(it, DepthUnit.FEET) })
-        // And with fathoms.
-        assertEquals(listOf(1, 1, 2, 5, 10, 20, 50), listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0).map { DepthContours.pickedIn(it, DepthUnit.FATHOMS) })
-        // Picked in feet, with metres chosen now: 5 ft is 1.5 m, 20 ft is 6.1 m, 500 ft is 152 m.
-        fun feet(every: Int) = DepthContours.pickedIn(DepthContours.metresFor(every, DepthUnit.FEET), DepthUnit.METRES)
-        assertEquals(listOf(1, 2, 2, 5, 20, 20, 50, 100), DepthContours.choices(DepthUnit.FEET).map { feet(it) })
+        assertEquals(listOf(5.0, 5.0, 20.0, 50.0, 50.0, 200.0, 500.0), listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0).map { DepthContours.pickedIn(it, DepthUnit.FEET) })
+        // And with fathoms: a metre is 0.55 fathom, so half a fathom.
+        assertEquals(listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0), listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0).map { DepthContours.pickedIn(it, DepthUnit.FATHOMS) })
+        // Picked in feet, with metres chosen now: 1 ft is 0.3 m, 5 ft is 1.5 m, 20 ft is 6.1 m, 500 ft is 152 m.
+        fun feet(every: Double) = DepthContours.pickedIn(DepthContours.metresFor(every, DepthUnit.FEET), DepthUnit.METRES)
+        assertEquals(listOf(0.5, 0.5, 2.0, 2.0, 5.0, 20.0, 20.0, 50.0, 100.0), DepthContours.choices(DepthUnit.FEET).map { feet(it) })
+        // Half a metre, with feet chosen now, is 1.6 ft: 2 ft.
+        assertEquals(2.0, DepthContours.pickedIn(0.5, DepthUnit.FEET), 0.0)
     }
 
     @Test
     fun `auto picks round numbers of the unit chosen`() {
         // 30 m of water is 98 ft, or 16.4 fathoms.
-        assertEquals(2, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.METRES))
-        assertEquals(10, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.FEET))
-        assertEquals(2, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.FATHOMS))
+        assertEquals(2.0, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.METRES), 0.0)
+        assertEquals(10.0, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.FEET), 0.0)
+        assertEquals(2.0, DepthContours.stepFor(-30.0, 0.0, unit = DepthUnit.FATHOMS), 0.0)
         // Four metres over a flat is 13 ft: a line every foot.
-        assertEquals(1, DepthContours.stepFor(-4.0, 0.0, unit = DepthUnit.FEET))
+        assertEquals(1.0, DepthContours.stepFor(-4.0, 0.0, unit = DepthUnit.FEET), 0.0)
         // The deepest ocean, 36 000 ft or 6000 fathoms, and a range no sea has.
-        assertEquals(5000, DepthContours.stepFor(-11000.0, 0.0, unit = DepthUnit.FEET))
-        assertEquals(500, DepthContours.stepFor(-11000.0, 0.0, unit = DepthUnit.FATHOMS))
-        assertEquals(5000, DepthContours.stepFor(-500_000.0, 0.0, unit = DepthUnit.FEET))
-        assertEquals(1000, DepthContours.stepFor(-500_000.0, 0.0, unit = DepthUnit.FATHOMS))
+        assertEquals(5000.0, DepthContours.stepFor(-11000.0, 0.0, unit = DepthUnit.FEET), 0.0)
+        assertEquals(500.0, DepthContours.stepFor(-11000.0, 0.0, unit = DepthUnit.FATHOMS), 0.0)
+        assertEquals(5000.0, DepthContours.stepFor(-500_000.0, 0.0, unit = DepthUnit.FEET), 0.0)
+        assertEquals(1000.0, DepthContours.stepFor(-500_000.0, 0.0, unit = DepthUnit.FATHOMS), 0.0)
     }
 
     @Test
     fun `a picked spacing in feet is used, or gives way to a wider round number of feet`() {
-        assertEquals(5, DepthContours.stepFor(-30.0, 0.0, picked = 5, unit = DepthUnit.FEET))
+        assertEquals(5.0, DepthContours.stepFor(-30.0, 0.0, picked = 5.0, unit = DepthUnit.FEET), 0.0)
+        assertEquals(1.0, DepthContours.stepFor(-10.0, 0.0, picked = 1.0, unit = DepthUnit.FEET), 0.0)
         // 100 m is 328 ft: a line every 2 ft would be 164 of them, every 5 ft still 66.
-        assertEquals(10, DepthContours.stepFor(-100.0, 0.0, picked = 2, unit = DepthUnit.FEET))
-        assertEquals(10, DepthContours.stepFor(-1000.0, 0.0, picked = 1, unit = DepthUnit.FATHOMS))
+        assertEquals(10.0, DepthContours.stepFor(-100.0, 0.0, picked = 2.0, unit = DepthUnit.FEET), 0.0)
+        assertEquals(10.0, DepthContours.stepFor(-1000.0, 0.0, picked = 1.0, unit = DepthUnit.FATHOMS), 0.0)
     }
 
     // ---------------------------------------------------------------- the label
 
     @Test
     fun `a line is labelled with the round number it stands for, without its sign`() {
-        assertEquals("10 m", DepthContours.labelFor(-2, 5, DepthUnit.METRES))
-        assertEquals("0 m", DepthContours.labelFor(0, 5, DepthUnit.METRES))
-        assertEquals("15 ft", DepthContours.labelFor(-3, 5, DepthUnit.FEET))
-        assertEquals("100 fm", DepthContours.labelFor(-10, 10, DepthUnit.FATHOMS))
+        assertEquals("10 m", DepthContours.labelFor(-2, 5.0, DepthUnit.METRES))
+        assertEquals("0 m", DepthContours.labelFor(0, 5.0, DepthUnit.METRES))
+        assertEquals("15 ft", DepthContours.labelFor(-3, 5.0, DepthUnit.FEET))
+        assertEquals("100 fm", DepthContours.labelFor(-10, 10.0, DepthUnit.FATHOMS))
+    }
+
+    @Test
+    fun `a line every half metre is labelled to the half, and whole ones without a point`() {
+        assertEquals("2.5 m", DepthContours.labelFor(-5, 0.5, DepthUnit.METRES))
+        assertEquals("3 m", DepthContours.labelFor(-6, 0.5, DepthUnit.METRES))
+        assertEquals("0.5 m", DepthContours.labelFor(-1, 0.5, DepthUnit.METRES))
+        assertEquals("0 m", DepthContours.labelFor(0, 0.5, DepthUnit.METRES))
+        assertEquals("12.5 fm", DepthContours.labelFor(-25, 0.5, DepthUnit.FATHOMS))
+        assertEquals("1999.5 m", DepthContours.labelFor(-3999, 0.5, DepthUnit.METRES))
     }
 
     @Test
     fun `a height above the water is marked as one`() {
-        assertEquals("+5 m", DepthContours.labelFor(1, 5, DepthUnit.METRES))
+        assertEquals("+5 m", DepthContours.labelFor(1, 5.0, DepthUnit.METRES))
+        assertEquals("+0.5 m", DepthContours.labelFor(1, 0.5, DepthUnit.METRES))
     }
 
     // ---------------------------------------------------------------- tracing
@@ -379,7 +419,7 @@ class DepthContoursTest {
     fun `lines are drawn for depths only, never on land, each where its depth lies`() {
         // 20 m deep at the west edge, a metre shallower with every cell east, rising to 19 m of land.
         val grid = DepthContours.gridFromCells(depthGrid(40, 10) { col, _ -> col - 20f }, bounds)!!
-        val lines = features(DepthContours.geoJson(grid, 10, DepthUnit.METRES))
+        val lines = features(DepthContours.geoJson(grid, 10.0, DepthUnit.METRES))
 
         assertEquals(listOf("10 m", "0 m"), lines.map { it.label() })
         assertEquals(listOf(10, 0), lines.map { it.getAsJsonObject("properties").get("depth").asInt })
@@ -398,7 +438,7 @@ class DepthContoursTest {
     @Test
     fun `every fifth line is marked as a heavier one`() {
         val grid = DepthContours.gridFromCells(depthGrid(140, 6) { col, _ -> -col.toFloat() - 0.5f }, bounds)!!
-        val major = features(DepthContours.geoJson(grid, 10, DepthUnit.METRES))
+        val major = features(DepthContours.geoJson(grid, 10.0, DepthUnit.METRES))
             .associate { it.label() to it.getAsJsonObject("properties").get("major").asBoolean }
 
         assertEquals(setOf("50 m", "100 m"), major.filterValues { it }.keys)
@@ -410,15 +450,15 @@ class DepthContoursTest {
         // 20.5 m (67 ft, 11 fathoms) deep at the west edge, a metre shallower with every cell east.
         val grid = DepthContours.gridFromCells(depthGrid(40, 10) { col, _ -> col - 20.5f }, bounds)!!
 
-        val feet = features(DepthContours.geoJson(grid, 10, DepthUnit.FEET))
+        val feet = features(DepthContours.geoJson(grid, 10.0, DepthUnit.FEET))
         assertEquals(listOf("60 ft", "50 ft", "40 ft", "30 ft", "20 ft", "10 ft", "0 ft"), feet.map { it.label() })
         assertEquals(
             listOf("65 ft", "60 ft", "55 ft", "50 ft", "45 ft", "40 ft", "35 ft", "30 ft", "25 ft", "20 ft", "15 ft", "10 ft", "5 ft", "0 ft"),
-            features(DepthContours.geoJson(grid, 5, DepthUnit.FEET)).map { it.label() }
+            features(DepthContours.geoJson(grid, 5.0, DepthUnit.FEET)).map { it.label() }
         )
         assertEquals(
             listOf("10 fm", "5 fm", "0 fm"),
-            features(DepthContours.geoJson(grid, 5, DepthUnit.FATHOMS)).map { it.label() }
+            features(DepthContours.geoJson(grid, 5.0, DepthUnit.FATHOMS)).map { it.label() }
         )
 
         // Each line lies where the seabed is that many feet deep: 30 ft is 9.144 m, between columns 11 and 12.
@@ -432,17 +472,53 @@ class DepthContoursTest {
     @Test
     fun `every fifth line in feet is a heavier one, counted in feet`() {
         val grid = DepthContours.gridFromCells(depthGrid(40, 10) { col, _ -> col - 20.5f }, bounds)!!
-        val major = features(DepthContours.geoJson(grid, 5, DepthUnit.FEET))
+        val major = features(DepthContours.geoJson(grid, 5.0, DepthUnit.FEET))
             .associate { it.label() to it.getAsJsonObject("properties").get("major").asBoolean }
 
         assertEquals(setOf("50 ft", "25 ft", "0 ft"), major.filterValues { it }.keys)
     }
 
     @Test
+    fun `lines every half metre lie on the halves, with a heavier one every two and a half metres`() {
+        // From 0.25 m of land at the west edge to 5.15 m deep, a tenth of a metre deeper with every cell east.
+        val grid = DepthContours.gridFromCells(depthGrid(55, 6) { col, _ -> 0.25f - 0.1f * col }, bounds)!!
+        val lines = features(DepthContours.geoJson(grid, 0.5, DepthUnit.METRES))
+
+        assertEquals(
+            listOf("5 m", "4.5 m", "4 m", "3.5 m", "3 m", "2.5 m", "2 m", "1.5 m", "1 m", "0.5 m", "0 m"),
+            lines.map { it.label() }
+        )
+        assertEquals((10 downTo 0).map { it * 0.5 }, lines.map { it.getAsJsonObject("properties").get("depth").asDouble })
+        val major = lines.associate { it.label() to it.getAsJsonObject("properties").get("major").asBoolean }
+        assertEquals(setOf("5 m", "2.5 m", "0 m"), major.filterValues { it }.keys)
+        // The 2.5 m line is where the seabed is 2.5 m deep: 27.5 cells east, the middle of cell 27 plus a half.
+        lines.single { it.label() == "2.5 m" }.coordinates().forEach { (lng, _) ->
+            assertEquals(150.0 + (27.5 + 0.5) * 2.0 / 55, lng, 1e-5)
+        }
+    }
+
+    @Test
+    fun `half a fathom is labelled in fathoms, and too many half metres widen to whole ones`() {
+        val grid = DepthContours.gridFromCells(depthGrid(55, 6) { col, _ -> 0.25f - 0.1f * col }, bounds)!!
+        // 5.15 m is 2.8 fathoms.
+        assertEquals(
+            listOf("2.5 fm", "2 fm", "1.5 fm", "1 fm", "0.5 fm", "0 fm"),
+            features(DepthContours.geoJson(grid, 0.5, DepthUnit.FATHOMS)).map { it.label() }
+        )
+
+        // Down to 150 m past the screen: 300 half-metre lines is more than the grid takes, a line every metre is not.
+        val deep = DepthContours.gridFromCells(depthGrid(201, 6) { col, _ -> -0.75f * col - 0.25f }, bounds)!!
+        val labels = features(DepthContours.geoJson(deep, 0.5, DepthUnit.METRES)).map { it.label() }
+        assertEquals("150 m", labels.first())
+        assertEquals("1 m", labels.last())
+        assertEquals(150, labels.size)
+    }
+
+    @Test
     fun `a seabed that falls away past the screen widens a spacing in feet to a round number of feet`() {
         // 10 m deeper with every cell east, down to 3000 m, near 10 000 ft: a line every 5 ft would be 2000 of them.
         val grid = DepthContours.gridFromCells(depthGrid(300, 6) { col, _ -> -10f * col - 5f }, bounds)!!
-        val labels = features(DepthContours.geoJson(grid, 5, DepthUnit.FEET)).map { it.label() }
+        val labels = features(DepthContours.geoJson(grid, 5.0, DepthUnit.FEET)).map { it.label() }
 
         // Every 50 ft is the first with 240 or fewer.
         assertEquals("9800 ft", labels.first())
@@ -454,7 +530,7 @@ class DepthContoursTest {
     fun `a seabed that falls away past the screen widens the interval rather than drawing thousands of lines`() {
         // 10 m deeper with every cell east, down to 3000 m: a line every metre would be 3000 of them.
         val grid = DepthContours.gridFromCells(depthGrid(300, 6) { col, _ -> -10f * col - 5f }, bounds)!!
-        val depths = features(DepthContours.geoJson(grid, 1, DepthUnit.METRES))
+        val depths = features(DepthContours.geoJson(grid, 1.0, DepthUnit.METRES))
             .map { it.getAsJsonObject("properties").get("depth").asInt }
 
         assertEquals((2980 downTo 20 step 20).toList(), depths)
@@ -467,7 +543,7 @@ class DepthContoursTest {
             depthGrid(40, 40) { col, row -> if (col == 10 && row == 10) -4.5f else if (col < 20) -5.5f else -7.5f },
             bounds
         )!!
-        val lines = features(DepthContours.geoJson(grid, 1, DepthUnit.METRES))
+        val lines = features(DepthContours.geoJson(grid, 1.0, DepthUnit.METRES))
 
         // The step is the 6 m and 7 m lines; the bump's 5 m ring is not drawn.
         assertEquals(listOf("7 m", "6 m"), lines.map { it.label() })
@@ -478,7 +554,7 @@ class DepthContoursTest {
         val size = 101
         val middle = 50.0
         val grid = DepthContours.gridFromCells(depthGrid(size, size) { col, row -> -hypot(col - middle, row - middle).toFloat() }, bounds)!!
-        val ring = features(DepthContours.geoJson(grid, 10, DepthUnit.METRES)).single { it.label() == "10 m" }.coordinates()
+        val ring = features(DepthContours.geoJson(grid, 10.0, DepthUnit.METRES)).single { it.label() == "10 m" }.coordinates()
 
         assertEquals(ring.first(), ring.last())
         // Ten cells' radius, in degrees each way, round the middle of the middle cell.
@@ -495,7 +571,7 @@ class DepthContoursTest {
     fun `nothing to draw is still map data`() {
         val flat = DepthContours.gridFromCells(depthGrid(20, 20) { _, _ -> -9f }, bounds)!!
 
-        assertTrue(features(DepthContours.geoJson(flat, 1, DepthUnit.METRES)).isEmpty())
+        assertTrue(features(DepthContours.geoJson(flat, 1.0, DepthUnit.METRES)).isEmpty())
         assertTrue(features(DepthContours.EMPTY).isEmpty())
     }
 

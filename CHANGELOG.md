@@ -12,6 +12,9 @@
   overhead or underfoot, a minor half an hour either side of moonrise or moonset; the stars follow
   the tides the screen shows. Drag along the chart to see when one starts. Turn them off in Tides >
   Settings > Bite times on the tide chart.
+- **Contours every 0.5 m** (or 0.5 fathom, 1 foot) in the Contours dialog, labelled 2.5 m, 3 m
+  and so on, with a bold line every 2.5 m. Zoomed out over more than 30 m of water they widen to a
+  line every metre. Auto is unchanged.
 
 ## 1.6.3 — 2026-12-17
 

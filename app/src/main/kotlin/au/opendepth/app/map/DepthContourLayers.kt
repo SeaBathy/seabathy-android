@@ -304,7 +304,8 @@ class DepthContourLayers(
         if (depths == null || depths.second <= depths.first) return nothing(tiles)
         // The spacing is a round number of the depth unit, so the lines are labelled 5, 10, 15 ft, not 16, 33, 49.
         val step = DepthContours.stepFor(depths.first, depths.second, DepthContours.pickedIn(everyMetres, unit), unit)
-        val key = "${grid.key}/$step/${unit.name}"
+        // In tenths of the unit, so 0.5 and 0.50000001 are the same lines, not a rebuild.
+        val key = "${grid.key}/${Math.round(step * 10)}/${unit.name}"
         if (key == previous) return Built(key, null, tiles)
         return Built(key, DepthContours.geoJson(grid, step, unit, scratch), tiles)
     }

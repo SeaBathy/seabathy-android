@@ -291,7 +291,8 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 
 - Seven palettes, your own depth range, reverse direction and relief-shading strength, all live
 - Colour by slope instead of depth, so ledges and drop-offs stand out
-- Contour lines with depth labels, spaced to suit the depths on screen or as you choose
+- Contour lines with depth labels, spaced to suit the depths on screen or as you choose, down to
+  every 0.5 m (0.5 fathom, 1 foot) for fine surveys
 - Make a chart from a depth layer to your own settings (Contours → Make a chart…): coloured water
   that steps exactly on the lines, the soft chart, paper chart or your own colours, a drying strip,
   a safety depth, a highlighted fishing depth, bold and fine lines, labels and soundings. It is saved

@@ -28,24 +28,26 @@ import kotlin.math.sinh
 object DepthContours {
 
     /** Where a spacing in the depth unit is asked for: none picked, so one to suit the depths on screen. */
-    const val AUTO = 0
+    const val AUTO = 0.0
 
     /**
      * The spacings a person can pick: round numbers of the depth unit chosen
-     * in Boat & navigation, over about the same depths in each (a metre or
-     * so to a hundred). Auto picks one to suit the depths on screen.
+     * in Boat & navigation, over about the same depths in each (half a metre
+     * or a foot to a hundred metres or so), as the chart maker offers. Half a
+     * foot is not offered: a foot is already finer than most surveys. Auto
+     * picks one to suit the depths on screen.
      */
-    fun choices(unit: DepthUnit): List<Int> = when (unit) {
-        DepthUnit.METRES -> listOf(1, 2, 5, 10, 20, 50, 100)
-        DepthUnit.FEET -> listOf(2, 5, 10, 20, 50, 100, 200, 500)
-        DepthUnit.FATHOMS -> listOf(1, 2, 5, 10, 20, 50)
+    fun choices(unit: DepthUnit): List<Double> = when (unit) {
+        DepthUnit.METRES -> listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+        DepthUnit.FEET -> listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0)
+        DepthUnit.FATHOMS -> listOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
     }
 
-    /** A spacing as it is listed and shown: "5 ft". */
-    fun spacingLabel(every: Int, unit: DepthUnit): String = "$every ${unit.label}"
+    /** A spacing as it is listed and shown: "5 ft", "0.5 m". */
+    fun spacingLabel(every: Double, unit: DepthUnit): String = "${number(every)} ${unit.label}"
 
     /** What is kept for a spacing of [every] in [unit]: its metres. See [ContourSettings.everyMetres]. */
-    fun metresFor(every: Int, unit: DepthUnit): Double = every / unit.perMetre
+    fun metresFor(every: Double, unit: DepthUnit): Double = every / unit.perMetre
 
     /**
      * The spacing in [unit] that a kept spacing of [everyMetres] stands for,
@@ -55,20 +57,26 @@ object DepthContours {
      * closest of [choices] in proportion (5 m, 16.4 ft, is 20 ft), so the
      * lines stay about as far apart and are still labelled in round numbers.
      */
-    fun pickedIn(everyMetres: Double, unit: DepthUnit): Int {
+    fun pickedIn(everyMetres: Double, unit: DepthUnit): Double {
         if (!(everyMetres > 0.0) || !everyMetres.isFinite()) return AUTO
         val inUnit = everyMetres * unit.perMetre
         return choices(unit).minByOrNull { abs(ln(it / inUnit)) } ?: AUTO
     }
 
     /** Every spacing drawn, as numbers of the depth unit: Auto's, and the wider ones a picked spacing gives way to. */
-    private val STEPS = intArrayOf(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000)
+    private val STEPS = doubleArrayOf(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0)
+
+    /** The finest spacing drawn: half the depth unit. */
+    private const val FINEST = 0.5
+
+    /** Auto's finest spacing: one of the depth unit. Half of one is only drawn when it is picked. */
+    private const val AUTO_FINEST = 1.0
 
     /** The widest spacing drawn in [unit]: wide enough for the deepest ocean. */
-    private fun widest(unit: DepthUnit): Int = when (unit) {
-        DepthUnit.METRES -> 2000
-        DepthUnit.FEET -> 5000
-        DepthUnit.FATHOMS -> 1000
+    private fun widest(unit: DepthUnit): Double = when (unit) {
+        DepthUnit.METRES -> 2000.0
+        DepthUnit.FEET -> 5000.0
+        DepthUnit.FATHOMS -> 1000.0
     }
 
     /** Auto: about this many lines at most across the depths on screen. */
@@ -114,17 +122,21 @@ object DepthContours {
      * number of the unit to suit that range; wider when it would make too
      * many lines.
      */
-    fun stepFor(min: Double, max: Double, picked: Int = AUTO, unit: DepthUnit = DepthUnit.METRES): Int {
+    fun stepFor(min: Double, max: Double, picked: Double = AUTO, unit: DepthUnit = DepthUnit.METRES): Double {
         val range = max(0.0, max - min) * unit.perMetre
         val widest = widest(unit)
-        var step = if (picked > 0) picked else STEPS.firstOrNull { range / it <= AUTO_LINES }?.coerceAtMost(widest) ?: widest
+        var step = if (picked > 0.0 && picked.isFinite()) {
+            picked
+        } else {
+            STEPS.firstOrNull { it >= AUTO_FINEST && range / it <= AUTO_LINES }?.coerceAtMost(widest) ?: widest
+        }
         while (range / step > MAX_LINES) {
             step = widerThan(step, unit) ?: break
         }
         return step
     }
 
-    private fun widerThan(step: Int, unit: DepthUnit): Int? = STEPS.firstOrNull { it > step && it <= widest(unit) }
+    private fun widerThan(step: Double, unit: DepthUnit): Double? = STEPS.firstOrNull { it > step && it <= widest(unit) }
 
     /**
      * A contour's depth as it is written on the chart: line number [count]
@@ -132,9 +144,19 @@ object DepthContours {
      * [unit]. So exactly the round number the line stands for, never its
      * metres turned back into the unit.
      */
-    fun labelFor(count: Long, every: Int, unit: DepthUnit): String {
+    fun labelFor(count: Long, every: Double, unit: DepthUnit): String {
         val value = count * every
-        return "${if (value > 0) "+" else ""}${abs(value)} ${unit.label}"
+        return "${if (count > 0) "+" else ""}${number(abs(value))} ${unit.label}"
+    }
+
+    /**
+     * A number of the depth unit as it is written: to a tenth at most, and
+     * whole without ".0" (2.5, 3, 0). Never "-0".
+     */
+    private fun number(value: Double): String {
+        val tenths = Math.round(abs(value) * 10)
+        val sign = if (value < 0 && tenths > 0) "-" else ""
+        return if (tenths % 10 == 0L) "$sign${tenths / 10}" else "$sign${tenths / 10}.${tenths % 10}"
     }
 
     // ---------------------------------------------------------------- tracing
@@ -496,14 +518,15 @@ object DepthContours {
 
     /**
      * The contour lines of [grid], one every [step] of [unit] (5 with feet
-     * is a line every 5 ft; wider if that would be more points than a phone
+     * is a line every 5 ft, 0.5 with metres one every half metre; half the
+     * unit at the finest; wider if that would be more points than a phone
      * should draw), as GeoJSON lines with the depth to write on them, and
      * their depth in metres. Depths only, so none above the surface; specks
      * are left out.
      */
-    fun geoJson(grid: Grid, step: Int, unit: DepthUnit, scratch: Scratch = Scratch()): String {
+    fun geoJson(grid: Grid, step: Double, unit: DepthUnit, scratch: Scratch = Scratch()): String {
         val perMetre = unit.perMetre
-        var every = step.coerceAtLeast(1)
+        var every = if (step >= FINEST && step.isFinite()) step else FINEST
         var deepest = 0f
         for (v in grid.values) if (v < deepest) deepest = v
         while (-deepest * perMetre / every > MAX_GRID_LINES) {
@@ -520,7 +543,7 @@ object DepthContours {
         for (level in levels) {
             // Which line this is, counted from the surface: its depth is that many spacings.
             val count = Math.round(level.level * perMetre / every)
-            // Every fifth line is heavier, as in the 3D view.
+            // Every fifth line is heavier, as in the 3D view: at half a metre, 2.5, 5, 7.5 m.
             val major = count % 5 == 0L
             val properties = """{"label":"${labelFor(count, every, unit)}","major":$major,"depth":${metresText(-level.level)}}"""
             for (traced in level.lines) {
