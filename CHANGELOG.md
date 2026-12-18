@@ -71,6 +71,14 @@
   goes straight to the area picker, with no need to add them as a layer first. Saved pictures show
   on land and under the depth colours. A download that runs past the edge of a map's pictures no
   longer counts those tiles as failed.
+- **Detail map.** Shows where sharp depth surveys are before you draw a High detail box (in the box
+  picker, or Settings > Depths > Where the detail is). Each survey and depth model from the lists
+  High detail plans with is coloured by how fine it is, from bright green (under 2 m) to slate (the
+  250 m national model), fading out as you zoom in; tap one for its name, year and detail. Outside
+  Australia, dashed outlines show where High detail looks for the USA, Canada, Europe, New Zealand
+  and Pacific depths. Drawn from the lists in the app, so it works offline. The line under a drawn
+  box still says exactly what that box gets. Online map layers has **Where ships have surveyed
+  (GMRT)**, GMRT's multibeam coverage worldwide.
 
 ## 1.6.3 — 2026-12-17
 

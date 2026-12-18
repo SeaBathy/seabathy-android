@@ -58,10 +58,21 @@ class AreaPicker(
      * In place of [describe]: a line about the box that can also refuse it (no data there, say).
      * Call the callback on the main thread.
      */
-    private val judge: ((Box, (Verdict) -> Unit) -> Unit)? = null
+    private val judge: ((Box, (Verdict) -> Unit) -> Unit)? = null,
+    /** An on/off of the caller's in the bar (the detail map), with a key shown while it is on. */
+    private val toggle: Toggle? = null
 ) {
     /** What an [Extra] says about a box: the line shown under its control, and whether the box can be confirmed. */
     class Verdict(val text: String, val ok: Boolean)
+
+    /** A tick box in the bar: [onChange] gets each change, [onDismiss] runs when the picker closes, [legend] shows while it's on. */
+    class Toggle(
+        val label: String,
+        val initial: Boolean,
+        val legend: CharSequence? = null,
+        val onChange: (Boolean) -> Unit,
+        val onDismiss: () -> Unit = {}
+    )
 
     /** A control added to the bar, under the box's size: the offline map's DETAIL. */
     interface Extra {
@@ -127,10 +138,12 @@ class AreaPicker(
 
     fun dismiss() {
         map.removeOnCameraMoveListener(cameraListener)
+        val wasShown = bar != null
         overlay?.let { root.removeView(it) }
         bar?.let { root.removeView(it) }
         overlay = null
         bar = null
+        if (wasShown) toggle?.onDismiss?.invoke()
     }
 
     private fun setBox(b: Box?) {
@@ -228,6 +241,7 @@ class AreaPicker(
         extra?.let { bar.addView(it.view { box?.let(::setBox) }) }
         bar.addView(infoText)
         bar.addView(hintText)
+        toggle?.let { bar.addView(toggleRow(it)) }
         val buttons = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -248,6 +262,37 @@ class AreaPicker(
         })
         bar.addView(buttons)
         return bar
+    }
+
+    /** The [Toggle]'s tick box, with its key beside it while it's on. */
+    private fun toggleRow(t: Toggle): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, context.dp(4), 0, 0)
+        }
+        val legend = TextView(context).apply {
+            text = t.legend
+            textSize = 11f
+            setTextColor(palette.secondaryText)
+            visibility = if (t.initial && t.legend != null) View.VISIBLE else View.GONE
+        }
+        val check = android.widget.CheckBox(context).apply {
+            text = t.label
+            isChecked = t.initial
+            textSize = 14f
+            setTextColor(palette.primaryText)
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            setOnCheckedChangeListener { _, on ->
+                legend.visibility = if (on && t.legend != null) View.VISIBLE else View.GONE
+                t.onChange(on)
+            }
+        }
+        row.addView(check, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = context.dp(8)
+        })
+        row.addView(legend, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
     }
 
     /**

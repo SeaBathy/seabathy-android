@@ -83,7 +83,9 @@ class SettingsPanel(
         /** Wrecks, artificial reefs, shark gear, fishing closures and NSW reefs (Australia page). */
         val fishing: au.opendepth.app.map.FishingLayersController? = null,
         /** The zone times are shown in was changed to the id given ([DisplayTime.PHONE], UTC or a zone). */
-        val onDisplayTimeZoneChanged: ((String) -> Unit)? = null
+        val onDisplayTimeZoneChanged: ((String) -> Unit)? = null,
+        /** Where the depth data is sharp (Depths page). */
+        val detailMap: au.opendepth.app.map.DetailMapLayer? = null
     )
 
     /**
@@ -301,6 +303,20 @@ class SettingsPanel(
                     callbacks.onGetSeabed()
                 }
             )
+            callbacks.detailMap?.let { detail ->
+                fun detailLabel() = if (detail.always) "On: coloured by how sharp the depth data is" else "Off: shown while you draw a seabed box"
+                lateinit var detailRow: TextView
+                detailRow = panels.row("Where the detail is", detailLabel()) {
+                    panels.showChoicePanel(
+                        title = "Where the detail is",
+                        labels = listOf("Off", "On"),
+                        selectedIndex = if (detail.always) 1 else 0
+                    ) { index ->
+                        detail.setAlways(index == 1)
+                        detailRow.text = "Where the detail is\n${detailLabel()}"
+                    }
+                }.also { panels.addRow(body, it) }
+            }
             panels.addRow(
                 body,
                 panels.row("Load MBTiles file", "Charts and map packs (.mbtiles)") {

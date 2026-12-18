@@ -405,24 +405,46 @@ object HighDetailDepths {
      */
     private fun surveys(context: Context): Surveys? {
         surveys?.let { return it }
-        val extra = runCatching {
-            context.assets.open(EXTRA_SURVEYS).use { Surveys.parse(it.readBytes().decodeToString(), "bundled extras") }
-        }.getOrNull()
-        val merged = Surveys.merge(catalogue(context), extra)
+        val merged = Surveys.merge(catalogue(context), extras(context))
         surveys = merged
         return merged
     }
 
     private const val EXTRA_SURVEYS = "bathypicker/extra_surveys.json"
 
-    /** The BathyPicker catalogue: the copy fetched last time, else the one in the app; refreshed online once per run. */
-    private fun catalogue(context: Context): Surveys? {
-        val saved = File(context.filesDir, "bathypicker_surveys.json")
-        val cached = runCatching { Surveys.parse(saved.readText(), "cached") }.getOrNull()
+    private fun extras(context: Context): Surveys? = runCatching {
+        context.assets.open(EXTRA_SURVEYS).use { Surveys.parse(it.readBytes().decodeToString(), "bundled extras") }
+    }.getOrNull()
+
+    /** What the detail map draws: the survey list the planner uses, with the app's extras, and AusSeabed's list (as text). */
+    class DetailSources(val surveys: Surveys?, val ausseabedJson: String?)
+
+    /**
+     * The lists the detail map is drawn from: the same merged survey list the planner uses (the
+     * one refreshed online this run, else the copy fetched last time or the app's own) and
+     * AusSeabed's list. Reads only the phone's files, never the internet. Off the main thread.
+     */
+    fun detailSources(context: Context): DetailSources {
+        val list = surveys ?: Surveys.merge(localCatalogue(context), extras(context))
+        val aus = runCatching { context.assets.open(AUS_LIST).bufferedReader().use { it.readText() } }.getOrNull()
+        return DetailSources(list, aus)
+    }
+
+    /** The BathyPicker catalogue on the phone: the copy fetched last time, else the one in the app. */
+    private fun localCatalogue(context: Context): Surveys? {
+        val cached = runCatching { Surveys.parse(savedCatalogue(context).readText(), "cached") }.getOrNull()
         val bundled = runCatching {
             context.assets.open("bathypicker/surveys.json").use { Surveys.parse(it.readBytes().decodeToString(), "bundled") }
         }.getOrNull()
-        var best = listOfNotNull(cached, bundled).maxByOrNull { it.built }
+        return listOfNotNull(cached, bundled).maxByOrNull { it.built }
+    }
+
+    private fun savedCatalogue(context: Context) = File(context.filesDir, "bathypicker_surveys.json")
+
+    /** The BathyPicker catalogue: the copy fetched last time, else the one in the app; refreshed online once per run. */
+    private fun catalogue(context: Context): Surveys? {
+        val saved = savedCatalogue(context)
+        var best = localCatalogue(context)
         runCatching {
             val con = URL(Surveys.URL).openConnection() as HttpURLConnection
             con.connectTimeout = 15_000

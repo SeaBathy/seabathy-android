@@ -214,6 +214,56 @@ public final class World {
     /** Christmas Island and the Cocos (Keeling) Islands. */
     static final Box[] AUSTRALIA_ISLANDS = {box("Christmas Island", 104.0, -12.5, 107.5, -9.0), box("Cocos Islands", 95.0, -14.5, 99.5, -9.5)};
 
+    /** A place High detail looks in outside Australia, for a map of where the detail is: its source and its box. */
+    public static final class Region {
+        /** NOAA, NONNA, EMODNET, LINZ or DEP. */
+        public final String source;
+        public final String place;
+        public final double west, south, east, north;
+
+        Region(String source, Box b) {
+            this.source = source;
+            this.place = b.name;
+            this.west = b.w;
+            this.south = b.s;
+            this.east = b.e;
+            this.north = b.n;
+        }
+    }
+
+    /**
+     * The places outside Australia High detail looks in, by source: NOAA's DEMs, CHS's harbours,
+     * EMODnet's seas, LINZ's lidar coasts and Digital Earth Pacific's islands (the island boxes,
+     * not the whole ocean it is looked for in; the US islands are NOAA's).
+     */
+    public static List<Region> regions() {
+        List<Region> out = new ArrayList<>();
+        Set<String> us = new LinkedHashSet<>();
+        for (Box b : US) {
+            out.add(new Region(NOAA, b));
+            us.add(b.name);
+        }
+        for (Box b : CANADA) out.add(new Region(NONNA, b));
+        for (Box b : EUROPE) out.add(new Region(EMODNET, b));
+        for (Box b : NZ_AREA) out.add(new Region(LINZ, b));
+        for (Box b : PACIFIC_PLACES) if (!us.contains(b.name)) out.add(new Region(DEP, b));
+        return out;
+    }
+
+    /** Australian waters as High detail takes them ([inAustralia]): the outline, longitude and latitude, a copy. */
+    public static double[][] australiaOutline() {
+        double[][] out = new double[AUSTRALIA.length][];
+        for (int i = 0; i < AUSTRALIA.length; i++) out[i] = AUSTRALIA[i].clone();
+        return out;
+    }
+
+    /** The island boxes counted as Australian waters too (Christmas and Cocos): west, south, east, north each. */
+    public static List<double[]> australiaIslands() {
+        List<double[]> out = new ArrayList<>();
+        for (Box b : AUSTRALIA_ISLANDS) out.add(new double[]{b.w, b.s, b.e, b.n});
+        return out;
+    }
+
     /** The box's middle is in Australian waters, where High detail is the IMAS composite with surveys on top. */
     public static boolean inAustralia(double[] b) {
         double lon = (b[0] + b[2]) / 2, lat = (b[1] + b[3]) / 2;

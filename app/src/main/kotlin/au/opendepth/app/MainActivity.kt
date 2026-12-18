@@ -511,6 +511,9 @@ class MainActivity : AppCompatActivity() {
         navMarks = au.opendepth.app.map.NavMarksController(mapHolder)
         zones = au.opendepth.app.map.MarineZonesController(mapHolder, preferences)
         fishing = au.opendepth.app.map.FishingLayersController(this, mapHolder, preferences)
+        detailMap = au.opendepth.app.map.DetailMapLayer(this, mapHolder, preferences) {
+            if (::styleCoordinator.isInitialized) styleCoordinator.refreshAttribution()
+        }
 
         styleCoordinator = MapStyleCoordinator(
             graticule = graticule,
@@ -528,6 +531,7 @@ class MainActivity : AppCompatActivity() {
                     (if (::navMarks.isInitialized && navMarks.visible) listOf(au.opendepth.app.map.NavMarksController.CREDIT) else emptyList()) +
                     zoneCredits() +
                     (if (::fishing.isInitialized) fishing.credits() else emptyList()) +
+                    (if (::detailMap.isInitialized) detailMap.credits() else emptyList()) +
                     (if (::navFeature.isInitialized) navFeature.tides.credits() else emptyList())
             }
         )
@@ -948,6 +952,8 @@ class MainActivity : AppCompatActivity() {
         navFeature.onStyleInstalled()
         conditions.onStyleInstalled()
         fishing.install()
+        // Just above the user's layers, under the fishing areas installed before it.
+        detailMap.install()
         showPendingAlertPlace()
         // The new style starts with no boat on it: put back where the GPS last had it.
         gpsController.onStyleInstalled()
@@ -1001,8 +1007,10 @@ class MainActivity : AppCompatActivity() {
 
             ToolMode.MEASURE -> navFeature.measure.add(lat, lng)
 
-            // A waypoint was tried first; then a catch, structure marks, and buoys and zones.
-            ToolMode.NONE -> if (!catchLog.showAt(lat, lng) && !fishingTools.structure.showMarkAt(lat, lng)) showNavMarkAt(lat, lng)
+            // A waypoint was tried first; then a catch, structure marks, the detail map, and buoys and zones.
+            ToolMode.NONE -> if (!catchLog.showAt(lat, lng) && !fishingTools.structure.showMarkAt(lat, lng) &&
+                detailMap.describeAt(lat, lng)?.let(::showMapInfo) == null
+            ) showNavMarkAt(lat, lng)
         }
     }
 
@@ -1253,6 +1261,7 @@ class MainActivity : AppCompatActivity() {
                     showNavMarks = { navMarks.visible },
                     zones = zones,
                     fishing = fishing,
+                    detailMap = detailMap,
                     confirmZones = ::confirmZones,
                     onZonesChanged = ::zonesChanged,
                     onShowNavMarksChanged = { wanted, done ->
@@ -1336,6 +1345,7 @@ class MainActivity : AppCompatActivity() {
             confirmLabel = "Get depths",
             title = "SEABED DEPTHS",
             describe = { _, show -> show("From GMRT, 55 MB at most. A smaller box comes sharper.") },
+            toggle = detailMap.pickerToggle(highDetail = false),
             onConfirm = { box ->
                 val area = SeabedDownload.areaFor(box.south, box.west, box.north, box.east,
                     (box.south + box.north) / 2, (box.west + box.east) / 2)
@@ -1359,6 +1369,7 @@ class MainActivity : AppCompatActivity() {
             maxKm = au.opendepth.app.storage.HighDetailDepths.MAX_SPAN_KM.toDouble(),
             confirmLabel = "Get depths",
             describe = { _, _ -> },
+            toggle = detailMap.pickerToggle(highDetail = true),
             judge = { box, show ->
                 scope.launch {
                     val estimate = withContext(Dispatchers.IO) {
@@ -1844,6 +1855,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var zones: au.opendepth.app.map.MarineZonesController
     /** Wrecks, artificial reefs, shark gear, fishing closures and NSW reefs (Settings → Australia). */
     private lateinit var fishing: au.opendepth.app.map.FishingLayersController
+    /** Where the depth data is sharp: in the seabed box pickers and Settings → Depths. */
+    private lateinit var detailMap: au.opendepth.app.map.DetailMapLayer
     private var noTake: au.opendepth.app.map.NoTakeZones? = null
     private var noTakeLoading = false
     /** The no-take zone the boat was last in, so the warning comes once on the way in. */
@@ -2712,6 +2725,7 @@ class MainActivity : AppCompatActivity() {
         if (::fishingTools.isInitialized) fishingTools.release()
         if (::catchLog.isInitialized) catchLog.release()
         if (::fishing.isInitialized) fishing.release()
+        if (::detailMap.isInitialized) detailMap.release()
         // 3D closes first: closing it resumes the sea conditions' timer, which release() then stops.
         terrain3d.close()
         conditions.release()

@@ -76,6 +76,11 @@ object XyzTilePresets {
     /** The wording the Copernicus Marine licence asks for, with the product's DOI. */
     const val COPERNICUS_SDB_CREDIT = "Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/mds-00364"
 
+    /** GMRT's multibeam coverage mask (its terms: a credit and link, and not for navigation). */
+    const val GMRT_MASK_ID = "gmrt_mask"
+    const val GMRT_MASK_CREDIT = "Multibeam coverage: GMRT, Global Multi-Resolution Topography (Ryan et al. 2009, " +
+        "doi:10.1029/2008GC002332), CC BY 4.0. Not for navigation"
+
     val ALL: List<XyzTilePreset> = listOf(
         XyzTilePreset(
             id = "eox_s2cloudless",
@@ -165,6 +170,19 @@ object XyzTilePresets {
             attribution = COPERNICUS_SDB_CREDIT,
             category = XyzTilePreset.Category.NAUTICAL,
             maxZoom = 10,
+            offline = false,
+            overlayOnly = true
+        ),
+        XyzTilePreset(
+            id = GMRT_MASK_ID,
+            label = "Where ships have surveyed (GMRT)",
+            description = "Where GMRT has ship multibeam surveys, worldwide: Standard seabed depths come sharper " +
+                "there. Online only",
+            urlTemplate = "https://www.gmrt.org/services/mapserver/wms_merc_mask?service=WMS&version=1.3.0&request=GetMap" +
+                "&layers=GMRTMask&styles=&crs=EPSG:3857&bbox=$BBOX_TOKEN&width=256&height=256&format=image/png",
+            attribution = GMRT_MASK_CREDIT,
+            category = XyzTilePreset.Category.NAUTICAL,
+            maxZoom = 12,
             offline = false,
             overlayOnly = true
         ),

@@ -108,6 +108,13 @@ fails or refuses, Geoscience Australia's AusBathyTopo models with the AusSeabed 
 about 115 m), on New Zealand coasts surveyed by lidar since 2024 (LINZ, to about 25 m deep) and
 on Pacific island reef shallows (Digital Earth Pacific, a satellite estimate to about 10 m).
 The line under the box names the country and region and what it will get; GMRT fills any gaps.
+
+To see where the sharp surveys are before drawing, tick **Detail map** in the box picker (on at
+first for High detail), or turn on **Settings** → **Depths** → **Where the detail is**. Each survey
+and depth model is coloured by how fine it is, from bright green (under 2 m) to slate (250 m), and
+fades out as you zoom in; tap one for its name, year and detail. Overseas, dashed outlines show
+where High detail looks. It's drawn from the lists in the app, so it works offline; it shows where a
+survey lies, not every metre of it.
 </details>
 
 <details>

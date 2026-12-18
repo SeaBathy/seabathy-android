@@ -42,6 +42,24 @@ class XyzTilePresetsTest {
     }
 
     @Test
+    fun `GMRT's survey mask is an online-only nautical overlay with its credit`() {
+        val mask = XyzTilePresets.byId(XyzTilePresets.GMRT_MASK_ID)!!
+        assertEquals("Where ships have surveyed (GMRT)", mask.label)
+        assertEquals(XyzTilePreset.Category.NAUTICAL, mask.category)
+        assertTrue(mask.overlayOnly)
+        assertTrue(!mask.offline)
+        assertEquals(mask, XyzTilePresets.onlineOnly(mask.urlTemplate))
+        assertTrue(mask.urlTemplate.startsWith("https://www.gmrt.org/services/mapserver/wms_merc_mask?"))
+        assertTrue(mask.urlTemplate.contains("layers=GMRTMask") && mask.urlTemplate.contains(XyzTilePresets.BBOX_TOKEN))
+        assertEquals(
+            "Multibeam coverage: GMRT, Global Multi-Resolution Topography (Ryan et al. 2009, doi:10.1029/2008GC002332), " +
+                "CC BY 4.0. Not for navigation",
+            mask.attribution
+        )
+        assertTrue(XyzTilePresets.BASEMAPS.none { it.id == mask.id })
+    }
+
+    @Test
     fun `presets can be looked up by id`() {
         val first = XyzTilePresets.ALL.first()
         assertNotNull(XyzTilePresets.byId(first.id))
