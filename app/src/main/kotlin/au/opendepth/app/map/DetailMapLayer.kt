@@ -137,18 +137,23 @@ class DetailMapLayer(
                 Expression.stop(DetailMap.TIERS - 1, COARSEST_OPACITY))),
             Expression.stop(DetailMap.FADE_END_ZOOM, 0f))
         val hidden = PropertyFactory.visibility(Property.NONE)
+        // The areas are cut into bands that meet edge to edge: an anti-aliased edge would draw a
+        // faint line along every join. Gone by the fade's end, so not drawn past it.
+        val seamless = PropertyFactory.fillAntialias(false)
         return listOf(
             FillLayer(MODELS, SOURCE).withFilter(Expression.eq(k, Expression.literal("m"))).withProperties(
                 PropertyFactory.fillColor(colour),
                 PropertyFactory.fillOpacity(fading(MODEL_OPACITY)),
+                seamless,
                 hidden
-            ),
+            ).apply { maxZoom = DetailMap.FADE_END_ZOOM.toFloat() },
             // Over the models: a survey shows in its own colour wherever it lies.
             FillLayer(SURVEYS, SOURCE).withFilter(Expression.eq(k, Expression.literal("s"))).withProperties(
                 PropertyFactory.fillColor(colour),
                 PropertyFactory.fillOpacity(fading(SURVEY_OPACITY)),
+                seamless,
                 hidden
-            ),
+            ).apply { maxZoom = DetailMap.FADE_END_ZOOM.toFloat() },
             // The finest surveys' edges stay once the colours have faded.
             LineLayer(OUTLINES, SOURCE).withFilter(Expression.eq(k, Expression.literal("o"))).withProperties(
                 PropertyFactory.lineColor(colour),
@@ -223,7 +228,7 @@ class DetailMapLayer(
         if (started.isFailure) building = false
     }
 
-    /** The card for a tap at this spot while the map's colours show; null otherwise (the tap goes on to the buoys and zones). */
+    /** The card for a tap at this spot while the map's colours show (asked after the buoys and zones on top of it); null otherwise. */
     fun describeAt(lat: Double, lng: Double): MapInfo? {
         if (!shown) return null
         val zoom = mapHolder.map?.cameraPosition?.zoom ?: return null

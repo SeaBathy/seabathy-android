@@ -1007,10 +1007,11 @@ class MainActivity : AppCompatActivity() {
 
             ToolMode.MEASURE -> navFeature.measure.add(lat, lng)
 
-            // A waypoint was tried first; then a catch, structure marks, the detail map, and buoys and zones.
+            // A waypoint was tried first; then a catch, structure marks, buoys and zones, and last the
+            // detail map, which lies under them all (it covers every tap in Australian waters zoomed out).
             ToolMode.NONE -> if (!catchLog.showAt(lat, lng) && !fishingTools.structure.showMarkAt(lat, lng) &&
-                detailMap.describeAt(lat, lng)?.let(::showMapInfo) == null
-            ) showNavMarkAt(lat, lng)
+                !showNavMarkAt(lat, lng)
+            ) detailMap.describeAt(lat, lng)?.let(::showMapInfo)
         }
     }
 
@@ -1024,9 +1025,10 @@ class MainActivity : AppCompatActivity() {
         onResult(!isFinishing && !isDestroyed)
     }
 
-    private fun showNavMarkAt(lat: Double, lng: Double) {
-        if (!navMarks.visible && !zones.anyShown && !fishing.anyShown) return
-        val map = mapHolder.map ?: return
+    /** Shows what a buoy, zone or fishing layer has at the tap; false when none has anything there. */
+    private fun showNavMarkAt(lat: Double, lng: Double): Boolean {
+        if (!navMarks.visible && !zones.anyShown && !fishing.anyShown) return false
+        val map = mapHolder.map ?: return false
         val point = map.projection.toScreenLocation(org.maplibre.android.geometry.LatLng(lat, lng))
         val info = navMarks.describeAt(point)?.let { (title, detail) ->
             val lines = detail.lines().filter { it.isNotBlank() && it != au.opendepth.app.map.NavMarksController.NOT_FOR_NAVIGATION }
@@ -1037,9 +1039,10 @@ class MainActivity : AppCompatActivity() {
         } ?: fishing.describePointsAt(point)
             // Ramps and marine park zones before fishing areas, which a zone's card names instead of hiding.
             ?: zones.describeAt(point)?.let { fishing.withClosureAt(point, it) }
-            ?: fishing.describeAreasAt(point) ?: return
-        if (isFinishing || isDestroyed) return
+            ?: fishing.describeAreasAt(point) ?: return false
+        if (isFinishing || isDestroyed) return true
         showMapInfo(info)
+        return true
     }
 
     private fun showWaypointSheetAtCentre(fallbackLat: Double, fallbackLng: Double) {
