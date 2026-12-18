@@ -13,7 +13,7 @@ import kotlin.math.tan
 /**
  * Reading values from the E.U. Copernicus Marine Service's open map tiles (no login): a layer
  * asked for in a plain grey scale, whose shade gives the value back. Shared by water clarity
- * ([CopernicusClarity]) and the ocean model's sea level ([CopernicusModel]).
+ * ([CopernicusClarity]), chlorophyll ([CopernicusChlorophyll]) and the ocean model's sea level ([CopernicusModel]).
  */
 object CopernicusTiles {
     const val HOST = "wmts.marine.copernicus.eu"

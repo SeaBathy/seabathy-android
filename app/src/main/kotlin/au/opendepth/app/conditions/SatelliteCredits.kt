@@ -3,7 +3,7 @@ package au.opendepth.app.conditions
 /** The credits the saved satellite maps need, by who made each one. */
 object SatelliteCredits {
     /** Copernicus Marine's gap-free ocean colour, behind water clarity and chlorophyll. */
-    const val COPERNICUS_OCEAN_COLOUR = "Generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00279"
+    const val COPERNICUS_OCEAN_COLOUR = "Generated using E.U. Copernicus Marine Service Information; https://doi.org/10.48670/moi-00279"
 
     /**
      * The credits for [satellites] (the observed ones: the ocean model's sea level is credited

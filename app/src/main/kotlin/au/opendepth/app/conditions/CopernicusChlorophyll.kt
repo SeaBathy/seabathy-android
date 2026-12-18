@@ -9,9 +9,10 @@ import kotlin.math.pow
  * a value every day. NOAA's 5-day blend of single satellites is the backup ([ConditionsClient]).
  *
  * Read from the service's open map tiles ([CopernicusTiles]) in a plain grey scale on a log
- * scale. The shades don't follow the range asked for (0.01 to 30 mg/m³) exactly, so the grey
- * levels were fitted to the service's own point values (GetFeatureInfo) in December 2026: 16
- * points over two tiles off Sydney and the Gold Coast, from 0.06 to 1.3 mg/m³, the worst 5% out.
+ * scale. The shades run from 0.01 to 30 mg/m³ as asked, but not evenly in between (the scale bends
+ * above about 1 mg/m³), so the grey levels are read through a table of the service's own point
+ * values (GetFeatureInfo) at the same pixels, December 2026: off Sydney, the Gold Coast, Port
+ * Phillip, Adelaide and the open South Pacific, from 0.011 to 14.5 mg/m³, the worst about 4% out.
  * Land comes back clear.
  *
  * No open service has chlorophyll by the hour: one picture a day is the most there is.
@@ -22,9 +23,9 @@ object CopernicusChlorophyll {
         "OCEANCOLOUR_GLO_BGC_L4_NRT_009_102/cmems_obs-oc_glo_bgc-plankton_nrt_l4-gapfree-multi-4km_P1D_202311/CHL"
     private const val STYLE = "cmap:gray,range:0.01/30,logScale"
 
-    /** log10 of mg/m³ for a grey level (see above): log10(chl) = LOG_AT_ZERO + grey × LOG_PER_LEVEL. */
-    const val LOG_PER_LEVEL = 0.014881
-    const val LOG_AT_ZERO = -1.942064
+    /** Grey levels and log10 of mg/m³ there (see above), straight lines between; 255 is the range's top. */
+    private val GREYS = doubleArrayOf(0.0, 10.0, 48.0, 85.0, 138.0, 168.0, 193.0, 225.0, 255.0)
+    private val LOGS = doubleArrayOf(-1.946, -1.764, -1.235, -0.678, 0.104, 0.486, 0.786, 1.163, 1.477)
 
     /** Finer tiles than this add nothing to 4 km data. */
     private const val MAX_ZOOM = 7
@@ -40,8 +41,11 @@ object CopernicusChlorophyll {
 
     /** Chlorophyll in mg/m³ for a pixel; NaN for land and no data (clear). */
     fun mgPerM3(argb: Int): Float {
-        val grey = CopernicusTiles.grey(argb) ?: return Float.NaN
-        return 10.0.pow(LOG_AT_ZERO + grey * LOG_PER_LEVEL).toFloat()
+        val grey = (CopernicusTiles.grey(argb) ?: return Float.NaN).coerceIn(0.0, 255.0)
+        var k = 1
+        while (k < GREYS.size - 1 && grey > GREYS[k]) k++
+        val f = (grey - GREYS[k - 1]) / (GREYS[k] - GREYS[k - 1])
+        return 10.0.pow(LOGS[k - 1] + f * (LOGS[k] - LOGS[k - 1])).toFloat()
     }
 
     /**

@@ -311,7 +311,7 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
 
 /**
  * [source]: who made the picture, where more than one service can ([COPERNICUS] or [NASA] for
- * water clarity), so the credits name the right one. Null when not recorded: other kinds, and
+ * water clarity, [COPERNICUS] or not recorded (NOAA's) for chlorophyll), so the credits name the right one. Null when not recorded: other kinds, and
  * pictures saved before it was kept.
  */
 class SatelliteGrid(
@@ -342,7 +342,7 @@ class SatelliteGrid(
     fun sampleToShore(lat: Double, lng: Double): Float = grid.sample(values, 0, lat, lng, strict = false)
 
     companion object {
-        /** Copernicus Marine's gap-free daily water clarity ([CopernicusClarity]). */
+        /** Copernicus Marine's gap-free daily water clarity and chlorophyll ([CopernicusClarity], [CopernicusChlorophyll]). */
         const val COPERNICUS = "copernicus"
         /** NASA's Aqua MODIS water clarity (from NOAA CoastWatch's servers). */
         const val NASA = "nasa"

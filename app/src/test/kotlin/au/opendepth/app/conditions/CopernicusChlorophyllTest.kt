@@ -64,11 +64,17 @@ class CopernicusChlorophyllTest {
     @Test
     fun `grey levels give the service's own values back within 6 percent, and clear is land`() {
         // Grey level and the service's point value (mg/m³) at the same pixel, December 2026.
-        val measured = listOf(48 to 0.0582, 53 to 0.0676, 70 to 0.1268, 99 to 0.3505, 108 to 0.4695, 124 to 0.7896, 138 to 1.2708)
+        val measured = listOf(
+            0 to 0.01132, 2 to 0.01273, 6 to 0.01517, 10 to 0.01724, 48 to 0.0582, 53 to 0.0676, 70 to 0.1268,
+            75 to 0.1506, 85 to 0.2093, 92 to 0.2711, 99 to 0.3505, 101 to 0.3698, 108 to 0.4695, 121 to 0.7100,
+            124 to 0.7896, 138 to 1.2708, 160 to 2.449, 168 to 3.061, 193 to 6.103, 207 to 8.917, 225 to 14.54
+        )
         for ((grey, value) in measured) {
             val got = CopernicusChlorophyll.mgPerM3(greyPixel(grey))
             assertEquals("grey $grey", 1.0, got / value, 0.06)
         }
+        // The top of the range asked for, and no further.
+        assertEquals(30f, CopernicusChlorophyll.mgPerM3(greyPixel(255)), 0.1f)
         assertTrue(CopernicusChlorophyll.mgPerM3(0).isNaN())
         // Darker is less: the scale runs one way.
         assertTrue(CopernicusChlorophyll.mgPerM3(greyPixel(40)) < CopernicusChlorophyll.mgPerM3(greyPixel(41)))
