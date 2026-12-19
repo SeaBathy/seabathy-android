@@ -1019,6 +1019,30 @@ class ConditionsFeature(
         return if (sources.isEmpty()) emptyList() else listOf("Sea: " + sources.joinToString(", "))
     }
 
+    private val seaDrapeTiles by lazy { SeaDrapeTiles(coastline) }
+
+    /**
+     * The sea layer on the time bar, at the bar's time, as a map for the 3D seabed's Map list
+     * (empty when nothing is shown). Only the colours: lines and flow stay on the 2D chart.
+     */
+    fun terrainDrapes(): List<au.opendepth.app.terrain.TerrainDrape> {
+        val a = area ?: return emptyList()
+        val choice = colour
+        if (!shown || released || choice == ColourChoice.NONE) return emptyList()
+        val satellite = choice.satellite?.let { a.satellites[it] }
+        if ((choice.satellite != null && satellite == null) || (choice.forecast && a.forecast == null)) return emptyList()
+        val time = timeMillis
+        val whenText = if (satellite != null && !choice.forecast) day(satellite.dateMillis)
+        else DisplayTime.format("EEE HH:mm", time, Locale.getDefault()) + zoneTag(time)
+        val band = targetBand?.takeIf { choice.isTemperature }?.let { it.first..it.second }
+        val reader = seaDrapeTiles.reader(
+            a, lazy { scaleFor(a, choice) },
+            clipped = lazy { sampler(a, choice, time, clipped = true) },
+            plain = lazy { sampler(a, choice, time) }, band = band
+        )
+        return listOf(ConditionsTiles.drape(a, choice, time, satellite?.dateMillis, whenText, credits().joinToString(" · "), reader))
+    }
+
     // Showing ----------------------------------------------------------------------
 
     private fun setShown(value: Boolean, byUser: Boolean = true) {

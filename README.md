@@ -124,7 +124,8 @@ survey lies, not every metre of it.
 2. One finger rotates, two fingers pan and zoom, double-tap flies in. Tap anywhere for the
    depth and slope there; a small ball marks the spot until you tap **Clear**.
 3. **View**: height (1:1 to 100×), camera presets, detail. **Map**: depth colours, satellite,
-   your offline packs or your own map link, with a blend slider. **Depth**: show just one
+   your offline packs, your own map link or the sea conditions shown on the chart (at the time
+   bar's time), with a blend slider. **Depth**: show just one
    depth band at full detail. **Contours** and **Light** do what they say.
 </details>
 
@@ -369,6 +370,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Height from true scale (1:1) to 100×; show one depth band at the survey's full detail
 - Depth or slope colours, contours with depth labels, sun, shadows, sea surface, depth profiles
 - Satellite, offline packs or your own map on the terrain, sharper as you zoom in
+- The sea conditions layer at the time bar's time (current, wind, waves, sea temperature...) draped over the seabed
 - Waypoints in 3D, a marker where you tap, and a live boat marker with a line to the seabed and follow mode
 - Detail adapts to the phone's memory, and steps down by itself if a phone struggles
 </details>

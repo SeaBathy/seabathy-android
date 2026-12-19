@@ -111,6 +111,10 @@ Open-Meteo.com (CC BY 4.0), with E.U. Copernicus Marine Service Information", or
 the backup "NOAA GFS and WaveWatch III (via PacIOOS, University of Hawaii)") and of the
 tides it draws (Maritime Safety Queensland, TICON-4 or the Open-Meteo tide model, worded
 as on the tide screen).
+From 1.6.4 the Android app can also drape the sea layer shown on the chart over its 3D
+seabed: drawn on the phone from the same saved data (nothing more is downloaded, the shore cut
+by the coastline already saved), and the 3D view's map credit is the same "Sea: ..." line the
+chart shows for it.
 
 | Data | Source | Terms |
 | --- | --- | --- |

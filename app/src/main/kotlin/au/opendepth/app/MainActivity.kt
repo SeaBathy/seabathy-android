@@ -665,7 +665,7 @@ class MainActivity : AppCompatActivity() {
                 // Off -> locate, through the same permission flow as the GPS button.
                 if (gpsController.mode == GpsController.Mode.OFF) cycleGps()
             },
-            mapLayers = { overlays.terrainDrapes() },
+            mapLayers = { overlays.terrainDrapes() + conditions.terrainDrapes() },
             onSaveOffline = { source, bounds, maxZoom ->
                 requestNotificationPermissionIfNeeded()
                 offlineDownloads.beginDownload(source, bounds, maxZoom)

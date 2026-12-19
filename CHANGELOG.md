@@ -161,6 +161,11 @@
   into the chartplotter export, and the model's currents (two small downloads a day, only while
   this is on) are kept for offline. For a day without them saved, the forecast's own currents stand
   in, from about when it was downloaded. A guide only.
+- **Sea conditions in 3D**: the sea layer on the time bar can be draped over the 3D seabed. In the
+  3D view's Map list it is named with its time ("Current speed, Tue 14:00"; a satellite map by its
+  day), drawn on the phone from the sea conditions already saved, clear over land and outside the
+  area, with its credit; the blend slider works as for other maps. Only the colours: lines and
+  moving flow stay on the 2D chart. Nothing extra is downloaded, and it isn't offered for saving.
 
 ## 1.6.3 — 2026-12-17
 
