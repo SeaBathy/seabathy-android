@@ -52,7 +52,9 @@ object SyncMerge {
         /** Tracks new here, whose points must be fetched. */
         val tracksToFetch: List<TrackSummary>,
         /** Every photo any device's records name (remote photos outside it may be cleared). */
-        val photosReferenced: Set<String>
+        val photosReferenced: Set<String>,
+        /** Every track id any device lists (remote track points outside it may be cleared). */
+        val tracksReferenced: Set<String> = emptySet()
     ) {
         val changed: Boolean get() = waypoints.changed || catches.changed || tracks.changed
         val conflicts: Int get() = waypoints.conflicts + catches.conflicts + tracks.conflicts
@@ -93,7 +95,8 @@ object SyncMerge {
             tracks = tracks,
             photosToFetch = named - local.photos,
             tracksToFetch = tracks.items.filter { it.id !in localTracks },
-            photosReferenced = referenced
+            photosReferenced = referenced,
+            tracksReferenced = tracks.items.map { it.id }.toSet() + local.tracks.map { it.id } + others.flatMap { f -> f.tracks.map { it.id } }
         )
     }
 

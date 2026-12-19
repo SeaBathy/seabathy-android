@@ -131,9 +131,15 @@ class SyncFeature(
         preferences.edit().putLong(SyncKeys.LAST_TRY, System.currentTimeMillis()).apply()
         if (manual) callbacks.toast("Syncing…")
         running = scope.launch {
-            val message = runCatching { importFrom(Uri.parse(folder), manual) }
-                .onFailure { DiagnosticLog.logError(TAG, "sync FAILED", it) }
-                .getOrElse { if (manual) "Couldn't reach the sync folder. On a cloud drive, check the phone is online and try again" else null }
+            val message = try {
+                importFrom(Uri.parse(folder), manual)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The screen closed (turned, say): nothing to report, and nothing more to do here.
+                throw e
+            } catch (e: Exception) {
+                DiagnosticLog.logError(TAG, "sync FAILED", e)
+                if (manual) "Couldn't reach the sync folder. On a cloud drive, check the phone is online and try again" else null
+            }
             // This device's file next, whatever came in.
             scheduleExport(context)
             refreshTrackChanges()
@@ -175,7 +181,10 @@ class SyncFeature(
             withContext(Dispatchers.IO) {
                 fetchPhotos(folder, merged.photosToFetch)
                 applyTracks(folder, merged, store)
-                if (folder.allRead) clearOldPhotos(folder, merged.photosReferenced, now)
+                if (folder.allRead) {
+                    clearOldPhotos(folder, merged.photosReferenced, now)
+                    clearOldTracks(folder, merged.tracksReferenced, recording, now)
+                }
             }
             if (callbacks.isEditing() || fingerprint() != before) continue
             apply(merged, now)
@@ -332,6 +341,18 @@ class SyncFeature(
         val resolver = context.contentResolver
         for (child in folder.photos) {
             if (child.isDir || child.name in referenced || child.name.startsWith(SyncFile.UNFINISHED)) continue
+            if (child.modified <= 0L || now - child.modified < PHOTO_KEEP_MS) continue
+            runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(folder.tree, child.id)) }
+        }
+    }
+
+    /** Track points no device's tracks name any more (deleted everywhere), more than 30 days old, are deleted. */
+    private fun clearOldTracks(folder: Folder, referenced: Set<String>, recording: String?, now: Long) {
+        val resolver = context.contentResolver
+        for ((name, child) in folder.tracks) {
+            if (!name.endsWith(".csv")) continue
+            val id = name.removeSuffix(".csv")
+            if (id in referenced || id == recording || name.startsWith(SyncFile.UNFINISHED)) continue
             if (child.modified <= 0L || now - child.modified < PHOTO_KEEP_MS) continue
             runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(folder.tree, child.id)) }
         }

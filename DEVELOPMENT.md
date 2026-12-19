@@ -286,7 +286,7 @@ is applied on the main thread only when no waypoint or catch editor is open (and
 changed meanwhile; otherwise it merges again). Photos are taken only with plain names, a JPEG
 start and under 10 MB. Writing is WorkManager work (`sync-export`) queued when the app leaves the
 screen; it reads the phone's data and changes nothing but `sync_last_export`, and never writes the
-track being recorded. Remote photos no device names are deleted after 30 days. All `sync_*`
+track being recorded. Remote photos and track points no device names are deleted after 30 days. All `sync_*`
 settings stay out of backups (`AppBackup.SKIP`). With sync on, daily backups are named
 `SeaBathy-backup-YYYY-MM-DD-<tag>.zip` (the first 6 characters of the device id) and each device
 prunes only its own. Routes aren't synced.

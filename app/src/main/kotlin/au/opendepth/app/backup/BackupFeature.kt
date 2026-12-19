@@ -53,6 +53,8 @@ class BackupFeature(
     }
 
     private val pickFolder = activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val forSync = syncAfterPick
+        syncAfterPick = false
         if (uri == null) return@registerForActivityResult
         runCatching {
             activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -63,8 +65,7 @@ class BackupFeature(
         preferences.edit().putString(AppBackup.KEY_FOLDER, uri.toString()).putLong(AppBackup.KEY_LAST, 0L).apply()
         schedule(activity.applicationContext, force = true)
         toast("Daily backup on: the first one is being saved now")
-        if (syncAfterPick) sync?.turnOn()
-        syncAfterPick = false
+        if (forSync) sync?.turnOn()
         show()
     }
 
@@ -88,12 +89,16 @@ class BackupFeature(
             "Daily backup",
             if (folder == null) "Off: pick a folder (Google Drive, OneDrive, SD card…) to turn it on"
             else "On, to ${folderName(folder)}" + if (last > 0) " · last ${day(last)}" else ""
-        ) { pickFolder.launch(null) })
+        ) {
+            syncAfterPick = false
+            pickFolder.launch(null)
+        })
         if (folder != null) {
             val syncing = sync?.isOn == true
             panels.addRow(body, panels.row("Turn daily backup off", "Backups already saved stay in the folder" + if (syncing) ". Sync stops too" else "") {
                 runCatching { activity.contentResolver.releasePersistableUriPermission(Uri.parse(folder), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-                preferences.edit().remove(AppBackup.KEY_FOLDER).remove(AppBackup.KEY_LAST).apply()
+                // Sync uses the same folder: it stops too, and isn't turned back on by a folder picked later.
+                preferences.edit().remove(AppBackup.KEY_FOLDER).remove(AppBackup.KEY_LAST).putBoolean(SyncKeys.ON, false).apply()
                 show()
             })
         }

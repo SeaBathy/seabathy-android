@@ -170,6 +170,19 @@ class SyncMergeTest {
         assertEquals(setOf("there.jpg", "fish.jpg"), r.photosToFetch)
         assertEquals(listOf("t2"), r.tracksToFetch.map { it.id })
         assertTrue("here.jpg" in r.photosReferenced)
+        assertEquals(setOf("t1", "t2"), r.tracksReferenced)
+    }
+
+    @Test
+    fun `a track deleted everywhere is no longer referenced`() {
+        val r = SyncMerge.merge(
+            local(tracks = listOf(track("t1", "Mine", now - 2 * day))),
+            listOf(file("a", tracks = listOf(track("t2", "Theirs", now - day)), tDeleted = mapOf("t1" to now - day, "t3" to now - day))),
+            now - 3 * day, now
+        )
+        // t1 is still here until the deletion is applied, so its points stay in the folder for now.
+        assertEquals(setOf("t1", "t2"), r.tracksReferenced)
+        assertTrue("t3" !in r.tracksReferenced)
     }
 
     @Test

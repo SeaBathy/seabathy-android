@@ -132,8 +132,12 @@ class TrackStore(
     fun renameSynced(summary: TrackSummary): Boolean {
         val list = loadIndex()
         val i = list.indexOfFirst { it.id == summary.id }
-        if (i < 0 || list[i].changedMillis >= summary.changedMillis || list[i].name == summary.name) return false
-        list[i] = list[i].copy(name = summary.name, renamed = summary.renamed, updated = summary.updated)
+        if (i < 0) return false
+        val mine = list[i]
+        // Equal times went to the other device in the merge (the higher device id), so it is taken here too.
+        if (mine.changedMillis > summary.changedMillis) return false
+        if (mine.name == summary.name && mine.renamed == summary.renamed && mine.updated == summary.updated) return false
+        list[i] = mine.copy(name = summary.name, renamed = summary.renamed, updated = summary.updated)
         saveIndex()
         return true
     }

@@ -77,6 +77,14 @@ class TrackStoreSyncTest {
         assertTrue(s.renameSynced(theirs.copy(name = "Renamed", renamed = 4_000L, updated = 4_000L)))
         assertEquals("Renamed", s.summary("t9")!!.name)
 
+        // An equal change time went to the other device in the merge: taken here too, so both agree.
+        assertTrue(s.renameSynced(theirs.copy(name = "Same time", renamed = 4_000L, updated = 4_000L)))
+        assertEquals("Same time", s.summary("t9")!!.name)
+        // The same name with newer times: the times are taken, so the next sync sees nothing new.
+        assertTrue(s.renameSynced(theirs.copy(name = "Same time", renamed = 4_200L, updated = 4_200L)))
+        assertEquals(4_200L, s.summary("t9")!!.updated)
+        assertFalse(s.renameSynced(theirs.copy(name = "Same time", renamed = 4_200L, updated = 4_200L)))
+
         // A deletion older than the last change here is refused; a newer one deletes without a new note.
         assertFalse(s.deleteSynced("t9", 3_500L))
         assertTrue(s.deleteSynced("t9", 4_500L))
