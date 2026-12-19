@@ -8,6 +8,37 @@ object SatelliteCredits {
     /** NOAA's Geo-polar Blended day and night sea temperature ([SatelliteKind.SEA_TEMP_BLEND]). */
     const val GEO_POLAR_BLEND = "Sea temperature: NOAA Geo-polar Blended SST (GHRSST), via NOAA CoastWatch"
 
+    /** The satellite sea temperature ([SatelliteKind.SEA_TEMP]) from NASA JPL's MUR, its main source. */
+    const val MUR_SST = "Sea temperature: NASA JPL MUR SST via NOAA CoastWatch"
+    /** From its first backup, NOAA Coral Reef Watch's CoralTemp. */
+    const val CORAL_TEMP_SST = "Sea temperature: NOAA Coral Reef Watch CoralTemp, via NOAA OceanWatch"
+    /** From its second, NOAA's Geo-polar Blended night-time map. */
+    const val GEO_POLAR_SST = "Sea temperature: NOAA Geo-polar Blended SST (GHRSST, night), via NOAA CoastWatch"
+
+    /**
+     * The credit for a satellite sea temperature from [source] ([SatelliteGrid.MUR] or a backup):
+     * MUR's when it wasn't recorded (pictures saved before 1.6.4), as the app credited them then.
+     */
+    fun seaTemp(source: String?): String = when (source) {
+        SatelliteGrid.CORAL_TEMP -> CORAL_TEMP_SST
+        SatelliteGrid.GEO_POLAR -> GEO_POLAR_SST
+        else -> MUR_SST
+    }
+
+    /** The chart's short name for the satellite sea temperature's maker, by [source]. */
+    private fun seaTempShort(source: String?): String = when (source) {
+        SatelliteGrid.CORAL_TEMP -> "NOAA Coral Reef Watch CoralTemp"
+        SatelliteGrid.GEO_POLAR -> "NOAA Geo-polar Blended SST"
+        else -> "NASA JPL MUR"
+    }
+
+    /**
+     * The full credit for one saved [picture], by who made it: for "About this layer" and anything
+     * else that names one picture's source.
+     */
+    fun ofPicture(picture: SatelliteGrid): String =
+        if (picture.kind == SatelliteKind.SEA_TEMP) seaTemp(picture.source) else of(mapOf(picture.kind to picture)).joinToString("; ")
+
     /**
      * The credits for [satellites] (the observed ones: the ocean model's sea level is credited
      * while its paths show). Water clarity is Copernicus Marine's, or NASA's when that can't be had:
@@ -25,7 +56,7 @@ object SatelliteCredits {
                 it != SatelliteKind.SEA_TEMP_BLEND && it != SatelliteKind.SEA_TEMP_HOURLY
         }
         if (noaaKinds || clarityNasa || chlorophyllNoaa) add("NOAA CoastWatch")
-        if (SatelliteKind.SEA_TEMP in satellites) add("NASA JPL MUR")
+        satellites[SatelliteKind.SEA_TEMP]?.let { add(seaTempShort(it.source)) }
         if (clarity?.maybeCopernicus == true || chlorophyllCopernicus) add(COPERNICUS_OCEAN_COLOUR)
         if (clarityNasa || chlorophyllNoaa) add("NASA Ocean Biology (Aqua MODIS)")
         // NOAA's chlorophyll blend may hold Sentinel-3A OLCI's pictures; the sea level holds Sentinel-6's.

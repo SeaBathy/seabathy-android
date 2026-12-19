@@ -169,4 +169,25 @@ class LayerExplainersTest {
             "32275d4050db5ae6f1000d7713350b9b09e0a2eff2c4523c49042a4447541b01"
         )
     }
+
+    @Test
+    fun `a satellite map is credited to who made the saved picture`() {
+        val grid = au.opendepth.app.conditions.GeoGrid(doubleArrayOf(-34.0, -33.9), doubleArrayOf(151.3, 151.4))
+        fun picture(kind: au.opendepth.app.conditions.SatelliteKind, source: String?) =
+            au.opendepth.app.conditions.SatelliteGrid(kind, grid, 0L, FloatArray(4) { 1f }, source)
+        val noaaChl = LayerExplainers.forColour(ColourChoice.CHLOROPHYLL, picture(au.opendepth.app.conditions.SatelliteKind.CHLOROPHYLL, null))!!
+        assertFalse(noaaChl.credit.contains("moi-00279"))
+        assertTrue(noaaChl.credit.contains("NOAA CoastWatch"))
+        val copernicus = LayerExplainers.forColour(ColourChoice.CHLOROPHYLL, picture(au.opendepth.app.conditions.SatelliteKind.CHLOROPHYLL, "copernicus"))!!
+        assertEquals(SatelliteCredits.COPERNICUS_OCEAN_COLOUR, copernicus.credit)
+        val nasa = LayerExplainers.forColour(ColourChoice.WATER_CLARITY, picture(au.opendepth.app.conditions.SatelliteKind.WATER_CLARITY, "nasa"))!!
+        assertTrue(nasa.credit.contains("NASA Ocean Biology"))
+        assertFalse(nasa.credit.contains("moi-00279"))
+        val coral = picture(au.opendepth.app.conditions.SatelliteKind.SEA_TEMP, "coraltemp")
+        assertEquals(SatelliteCredits.CORAL_TEMP_SST, LayerExplainers.forColour(ColourChoice.SEA_TEMP_SATELLITE, coral)!!.credit)
+        assertEquals(SatelliteCredits.CORAL_TEMP_SST, LayerExplainers.forColour(ColourChoice.SEA_TEMP_BREAKS, coral)!!.credit)
+        // A picture of another kind, or none, leaves the usual credit.
+        assertEquals(SatelliteCredits.COPERNICUS_OCEAN_COLOUR, LayerExplainers.forColour(ColourChoice.CHLOROPHYLL, coral)!!.credit)
+        assertEquals(SatelliteCredits.MUR_SST, LayerExplainers.forColour(ColourChoice.SEA_TEMP_SATELLITE)!!.credit)
+    }
 }

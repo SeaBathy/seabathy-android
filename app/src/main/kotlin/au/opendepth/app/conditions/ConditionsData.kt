@@ -371,6 +371,12 @@ class SatelliteGrid(
         const val COPERNICUS = "copernicus"
         /** NASA's Aqua MODIS water clarity (from NOAA CoastWatch's servers). */
         const val NASA = "nasa"
+        /** The satellite sea temperature's sources, best first ([ConditionsClient.satelliteUrls]): NASA JPL's MUR. */
+        const val MUR = "mur"
+        /** Its first backup: NOAA Coral Reef Watch's CoralTemp (from NOAA OceanWatch). */
+        const val CORAL_TEMP = "coraltemp"
+        /** Its second: NOAA's Geo-polar Blended night-time sea temperature. */
+        const val GEO_POLAR = "geo-polar"
     }
 }
 

@@ -218,4 +218,17 @@ class WindOutlookTest {
         assertTrue(a.copyWith(satellites = emptyMap(), belowDepthM = 50).outlook === o)
         assertNull(a.copyWith(outlook = null).outlook)
     }
+
+    @Test
+    fun `the outlook is credited to Open-Meteo even beside the backup forecast`() {
+        val backup = forecast(48)
+        val o = outlook(now + 2 * day, now + 15 * day)
+        // The backup alone (no gusts): not Open-Meteo's, until its kept outlook shows.
+        assertFalse(WindOutlook.openMeteoShown(backup, isBackup = true, shownOutlook = null))
+        assertTrue(WindOutlook.openMeteoShown(backup, isBackup = true, shownOutlook = o))
+        // The main forecast, or the backup's sea under Open-Meteo's wind (with gusts).
+        assertTrue(WindOutlook.openMeteoShown(backup, isBackup = false, shownOutlook = null))
+        assertTrue(WindOutlook.openMeteoShown(o, isBackup = true, shownOutlook = null))
+        assertFalse(WindOutlook.openMeteoShown(null, isBackup = false, shownOutlook = null))
+    }
 }

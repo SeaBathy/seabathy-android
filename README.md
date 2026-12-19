@@ -253,7 +253,7 @@ the crosshair, if it has none), with the tide, sun and moon then, and the wind a
 **Catch log:** tap **Catch** under the top bar when you land a fish: it is logged at the boat (press
 and hold to log it at the crosshair) with the sea temperature, current, wind, tide, moon, bite time
 and charted depth there, read from what is already on the phone. Add the species, kept or released,
-notes and a photo. Catches show on the chart (not in 3D yet); Settings → Boat & navigation → **Catch
+notes and a photo. Catches show on the chart (not in 3D yet); Settings → Boat and navigation → **Catch
 log** lists them by species and shares them as GPX.
 </details>
 
@@ -434,8 +434,9 @@ Simrad, Lowrance and B&G are trademarks of their owners; SeaBathy is not affilia
 SeaBathy has no accounts, ads or analytics, and sends nothing to this project. When you use
 an online map or data service, your phone asks that service directly, so it sees your IP
 address and the area or position asked about (tides and sea conditions can follow the GPS
-position on their own when set to). Surveys, waypoints, catches and tracks stay on your phone. The
-debug log is only shared if you share it.
+position on their own when set to). Surveys, waypoints, catches and tracks stay on your phone,
+unless you turn on the daily backup or sync, which copy them to the folder you pick (your own cloud
+or SD card); nothing goes through SeaBathy. The debug log is only shared if you share it.
 
 **Offline downloads:** the built-in offline sources are satellite maps whose licences
 allow it (Sentinel-2 cloudless in small areas, AIMS, DEA and USGS). You can also download from any other map or link; that's your choice and your

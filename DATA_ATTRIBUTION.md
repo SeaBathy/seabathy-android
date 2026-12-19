@@ -225,10 +225,15 @@ The structure finder, drift planner, chartplotter export and catch log download 
   (credited above).
 - The chartplotter export writes what is on screen (waypoints, structure marks, contours traced from the
   depth layer, the sea conditions' lines, no-take zone edges) to a GPX file shared from the phone. Each
-  source keeps its own terms above; the file says it is not for navigation.
+  source keeps its own terms above; the file says it is not for navigation. When it holds sea conditions
+  lines, its metadata names what they were worked out from, as the chart credits it: the satellite
+  pictures by who made each, "Generated using E.U. Copernicus Marine Service Information" with the DOI
+  (moi-00016) for eddy forecast paths and model current lines, the ocean colour DOI (moi-00279) for
+  Copernicus chlorophyll fronts, and Open-Meteo (CC BY 4.0) for lines from the forecast's currents.
 - The catch log keeps, with each catch, values read from what is already on the phone: the saved sea
   conditions (Open-Meteo, CC BY 4.0, with E.U. Copernicus Marine Service Information; or NOAA via PacIOOS;
-  satellite sea temperature from NASA JPL MUR SST via NOAA CoastWatch), the tides (Maritime Safety
+  satellite sea temperature from NASA JPL MUR SST via NOAA CoastWatch, or the backup that answered:
+  NOAA Coral Reef Watch CoralTemp or NOAA Geo-polar Blended, each credited as such), the tides (Maritime Safety
   Queensland, TICON-4 or the tide model, each CC BY 4.0) and the depth layer shown (its own credit). Each
   catch shows the credits of the values it carries. Shared as GPX, the file's metadata names only the
   sources its catches use, with the licence link, says the values were picked and rounded by SeaBathy,

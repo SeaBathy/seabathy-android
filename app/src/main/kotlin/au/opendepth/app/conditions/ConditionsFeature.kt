@@ -103,7 +103,7 @@ class ConditionsFeature(
         /** The tide at [millis] for the values box's Tide line, when a tide curve is loaded; null otherwise. */
         fun tideAt(millis: Long): au.opendepth.app.tides.TideBoxLine.Line? = null
         /** "About this layer" for the sea map shown (the card's info button). */
-        fun aboutLayer(choice: ColourChoice) {}
+        fun aboutLayer(choice: ColourChoice, picture: SatelliteGrid?) {}
         /** The map key, from a tap on the card's colour key. */
         fun showMapKey() {}
     }
@@ -466,7 +466,7 @@ class ConditionsFeature(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(smallButton("i") { callbacks.aboutLayer(colour) }.apply { contentDescription = "About this sea map" })
+            addView(smallButton("i") { callbacks.aboutLayer(colour, colour.satellite?.let { area?.satellites?.get(it) }) }.apply { contentDescription = "About this sea map" })
             addView(smallButton("⚙") { show() }.apply { contentDescription = "Sea conditions settings" })
             addView(smallButton("✕") { setShown(false) }.apply { contentDescription = "Hide sea conditions" })
         }
@@ -1029,7 +1029,8 @@ class ConditionsFeature(
     private fun boxSourceOf(a: ConditionsArea): String? {
         val f = a.forecast ?: return null
         val names = buildList {
-            if (!a.isBackup || f.has(ForecastField.GUST)) add("Open-Meteo.com (CC BY 4.0)")
+            // The wind outlook is Open-Meteo's, even beside the backup forecast.
+            if (WindOutlook.openMeteoShown(f, a.isBackup, shownOutlook(a))) add("Open-Meteo.com (CC BY 4.0)")
             if (a.isBackup) add("NOAA GFS, WaveWatch III (PacIOOS)") else if (a.windFromBackup) add("NOAA GFS (PacIOOS)")
         }
         return "Data: " + names.joinToString(", ")
@@ -1041,8 +1042,9 @@ class ConditionsFeature(
         if (!shown) return emptyList()
         val sources = buildList {
             val f = a.forecast
-            // The main service: all of the forecast, its sea alone under the backup's wind, or under the backup its wind alone (the one with gusts).
-            if (f != null && (!a.isBackup || f.has(ForecastField.GUST))) add("Open-Meteo (CC BY 4.0): Copernicus Marine, Météo-France, ECMWF, DWD, NOAA")
+            // The main service: all of the forecast, its sea alone under the backup's wind, or under the backup its wind alone (the one with gusts);
+            // and the wind outlook, always its own, which may be kept beside a backup forecast.
+            if (WindOutlook.openMeteoShown(f, a.isBackup, shownOutlook(a))) add("Open-Meteo (CC BY 4.0): Copernicus Marine, Météo-France, ECMWF, DWD, NOAA")
             // The backup forecast, or its wind standing in for the main one's.
             if (f != null && a.isBackup) add("NOAA GFS and WaveWatch III (PacIOOS)")
             else if (f != null && a.windFromBackup) add("NOAA GFS (PacIOOS)")
@@ -3139,8 +3141,9 @@ class ConditionsFeature(
                     callbacks.toast("Saved: the wind outlook comes with the next update, or tap Update now")
                     engine.evaluate()
                 }
-                // Turned off, the saved outlook leaves the map at once.
+                // Turned off, the saved outlook leaves the map at once (and its credit, beside a backup forecast).
                 if (shown) redraw()
+                callbacks.creditsChanged()
                 refreshDialog()
             }
         })

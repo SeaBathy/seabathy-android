@@ -3,6 +3,8 @@ package au.opendepth.app.fishing
 import au.opendepth.app.conditions.Astro
 import au.opendepth.app.conditions.ConditionsFeature
 import au.opendepth.app.conditions.PointSeries
+import au.opendepth.app.conditions.SatelliteCredits
+import au.opendepth.app.conditions.SatelliteGrid
 import au.opendepth.app.conditions.SeaReading
 import au.opendepth.app.model.Catch
 import au.opendepth.app.model.CatchRecord
@@ -44,7 +46,8 @@ object CatchRecords {
     const val CC_BY = "https://creativecommons.org/licenses/by/4.0/"
     const val NO_SEA = "No sea conditions saved here"
 
-    const val SATELLITE_SST_CREDIT = "Sea temperature: NASA JPL MUR SST via NOAA CoastWatch"
+    /** The satellite sea temperature's credit from its main source (MUR); a backup's is [SatelliteCredits.seaTemp]'s. */
+    const val SATELLITE_SST_CREDIT = SatelliteCredits.MUR_SST
     const val MSQ_CREDIT = "Tides: Maritime Safety Queensland predictions, © State of Queensland (Department of Transport and Main Roads), CC BY 4.0"
     const val GAUGE_CREDIT = "Tides worked out from ${GaugeIndex.CREDIT}"
     const val TIDE_MODEL_CREDIT = "Tide model: Weather data by Open-Meteo.com (CC BY 4.0), with E.U. Copernicus Marine Service Information"
@@ -121,7 +124,11 @@ object CatchRecords {
         val satellite = r?.seaTempC != null && r.seaTempIsSatellite
         val tempFrom = when {
             r?.seaTempC == null -> null
-            satellite -> r.seaTempDateMillis?.let { "$SATELLITE ${Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate()}" } ?: SATELLITE
+            satellite -> listOfNotNull(
+                SATELLITE,
+                r.seaTempDateMillis?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString() },
+                r.seaTempSource?.takeIf { it in SEA_TEMP_SOURCES }
+            ).joinToString(" ")
             else -> FORECAST
         }
         val forecastUsed = r != null && (r.currentKn != null || r.windKn != null || r.gustKn != null || r.waveM != null || (r.seaTempC != null && !satellite))
@@ -204,9 +211,23 @@ object CatchRecords {
     fun satelliteDay(seaTempFrom: String?): String? {
         val from = seaTempFrom ?: return null
         if (!from.startsWith(SATELLITE)) return null
-        val day = runCatching { LocalDate.parse(from.removePrefix(SATELLITE).trim()) }.getOrNull() ?: return null
+        val word = from.removePrefix(SATELLITE).trim().substringBefore(' ')
+        val day = runCatching { LocalDate.parse(word) }.getOrNull() ?: return null
         return day.format(DAY_MONTH)
     }
+
+    /** Who made a satellite temperature ([SatelliteGrid.MUR] or a backup) by [seaTempFrom]; null for the forecast's or when not recorded. */
+    fun satelliteSource(seaTempFrom: String?): String? {
+        val from = seaTempFrom ?: return null
+        if (!from.startsWith(SATELLITE)) return null
+        return from.trim().substringAfterLast(' ').takeIf { it in SEA_TEMP_SOURCES }
+    }
+
+    /** The satellite temperature's credit for a record, by who made it; null when it isn't the satellite's. */
+    private fun satelliteCredit(r: CatchRecord): String? =
+        if (r.seaTempC != null && r.seaTempFrom?.startsWith(SATELLITE) == true) SatelliteCredits.seaTemp(satelliteSource(r.seaTempFrom)) else null
+
+    private val SEA_TEMP_SOURCES = setOf(SatelliteGrid.MUR, SatelliteGrid.CORAL_TEMP, SatelliteGrid.GEO_POLAR)
 
     private val DAY_MONTH: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 
@@ -270,7 +291,7 @@ object CatchRecords {
                     SEA_BACKUP_WIND -> add(PointSeries.BACKUP_WIND_CREDIT)
                 }
             }
-            if (r.seaTempC != null && r.seaTempFrom?.startsWith(SATELLITE) == true) add(SATELLITE_SST_CREDIT)
+            satelliteCredit(r)?.let(::add)
             // With a height, or for the tide screen's line kept beside the record ([Catch.conditions]).
             tideCredit(r.tideSource)?.let(::add)
             if (r.chartDepthM != null) add(depthCredit(r.depthCredit))
@@ -307,7 +328,7 @@ object CatchRecords {
         val records = catches.mapNotNull { it.record }
         val sea = LinkedHashSet<String>()
         records.forEach { r -> r.seaFrom?.split(',')?.filter { it.isNotEmpty() }?.let(sea::addAll) }
-        val satellite = records.any { it.seaTempC != null && it.seaTempFrom?.startsWith(SATELLITE) == true }
+        val satellite = records.mapNotNull(::satelliteCredit).distinct()
         val parts = mutableListOf<String>()
         if (SEA_OPEN_METEO in sea) {
             parts += "Sea and weather values: Weather data by Open-Meteo.com (https://open-meteo.com), CC BY 4.0 ($CC_BY), " +
@@ -315,7 +336,7 @@ object CatchRecords {
         }
         if (SEA_BACKUP in sea) parts += "Wind and waves: NOAA GFS and WaveWatch III (via PacIOOS, University of Hawaii)"
         else if (SEA_BACKUP_WIND in sea) parts += "Wind: NOAA GFS (via PacIOOS, University of Hawaii)"
-        if (satellite) parts += "sea temperature: NASA JPL MUR SST via NOAA CoastWatch"
+        satellite.forEach { credit -> parts += credit.replaceFirstChar { it.lowercase() } }
         val out = mutableListOf<String>()
         if (parts.isNotEmpty()) {
             out += parts.joinToString("; ") + ". Values picked from saved forecasts and rounded by SeaBathy (changed from the original)."

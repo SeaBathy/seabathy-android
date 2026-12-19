@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import au.opendepth.app.conditions.ColourChoice
 import au.opendepth.app.conditions.ConditionsArea
 import au.opendepth.app.conditions.Contours
+import au.opendepth.app.conditions.SatelliteKind
 import au.opendepth.app.diagnostics.DiagnosticLog
 import au.opendepth.app.geotiff.DepthSource
 import au.opendepth.app.map.MapHolder
@@ -228,9 +229,19 @@ class PlotterExport(
                         }
                     }
                     val seaLines = if (withSea) sea?.linesGeoJson?.let { PlotterLines.seaLines(it, temperature.label) } else null
+                    // What the sea lines in the file came from, for its credits.
+                    val seaSources = HashSet<PlotterLines.SeaSource>()
                     if (seaLines != null) {
-                        seaLines.first.forEach { l -> PlotterGpx.clip(l.points, box.west, box.south, box.east, box.north).forEach { lines += PlotterGpx.Line(l.name, it, group = GROUP_SEA) } }
-                        seaLines.second.filter { box.contains(it.lat, it.lng) }.forEach { points += PlotterGpx.Point(it.name, it.lat, it.lng) }
+                        seaLines.first.forEach { l ->
+                            PlotterGpx.clip(l.points, box.west, box.south, box.east, box.north).forEach {
+                                lines += PlotterGpx.Line(l.name, it, group = GROUP_SEA)
+                                seaSources += l.source
+                            }
+                        }
+                        seaLines.second.filter { box.contains(it.lat, it.lng) }.forEach {
+                            points += PlotterGpx.Point(it.name, it.lat, it.lng)
+                            seaSources += it.source
+                        }
                     }
                     if (withBreaks && sea != null && sea.colour == ColourChoice.SEA_TEMP_BREAKS) {
                         sea.area.breaks?.let { breaks ->
@@ -247,7 +258,10 @@ class PlotterExport(
                                 val threshold = maxOf(MIN_BREAK_PER_KM, inView[(inView.size * 0.85).toInt().coerceAtMost(inView.size - 1)].toDouble())
                                 val label = String.format(Locale.US, "Temperature break (over %.2f %s/km)", temperature.ofDifference(threshold), temperature.label)
                                 for (line in Contours.lines(breaks.grid, values, doubleArrayOf(threshold), minPoints = 6, rounding = 1)) {
-                                    PlotterGpx.clip(line.points, box.west, box.south, box.east, box.north).forEach { lines += PlotterGpx.Line(label, it, group = GROUP_BREAKS) }
+                                    PlotterGpx.clip(line.points, box.west, box.south, box.east, box.north).forEach {
+                                        lines += PlotterGpx.Line(label, it, group = GROUP_BREAKS)
+                                        seaSources += PlotterLines.SeaSource.SEA_TEMP
+                                    }
                                 }
                             }
                         }
@@ -266,7 +280,8 @@ class PlotterExport(
                     PlotterGpx.build(
                         points, lines,
                         PlotterGpx.Limits(toleranceM = (widthM / TOLERANCE_PER_WIDTH).coerceAtLeast(1.0)),
-                        description = "From SeaBathy. Not for navigation: structure marks and channel lines are an automatic guess from chart depths; zones are a guide only."
+                        description = "From SeaBathy. Not for navigation: structure marks and channel lines are an automatic guess from chart depths; zones are a guide only." +
+                            (sea?.let { s -> PlotterLines.seaCredit(seaSources, s.area.satellites, temperatureLinesFrom(s.colour)) }?.let { " $it" } ?: "")
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -358,6 +373,13 @@ class PlotterExport(
             addView(switch)
             if (enabled) setOnClickListener { switch.toggle() } else alpha = 0.5f
         }
+
+    /**
+     * The pictures the sea temperature lines over [colour] may be traced on: the satellite's
+     * surface temperature, or the temperature at depth over its own map ([au.opendepth.app.conditions.OverLayer]).
+     */
+    private fun temperatureLinesFrom(colour: ColourChoice): Set<SatelliteKind> =
+        if (colour == ColourChoice.TEMP_BELOW) setOf(SatelliteKind.SEA_TEMP, SatelliteKind.TEMP_BELOW) else setOf(SatelliteKind.SEA_TEMP)
 
     private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
 

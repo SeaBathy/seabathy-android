@@ -5,6 +5,7 @@ import au.opendepth.app.conditions.ColourChoice
 import au.opendepth.app.conditions.HourlySeaTemp
 import au.opendepth.app.conditions.PointSeries
 import au.opendepth.app.conditions.SatelliteCredits
+import au.opendepth.app.conditions.SatelliteGrid
 import au.opendepth.app.map.DetailMap
 import au.opendepth.app.map.FishingInfo
 import au.opendepth.app.map.MarineZonesController
@@ -43,15 +44,30 @@ object LayerExplainers {
     private const val MODEL_NEAR_SHORE = "Worked out by models about 8 km apart: near the shore, round headlands and in " +
         "narrow channels the real sea can be quite different."
     private const val CLOUD_GAPS = "Cloud hides the sea from the satellite, so some days have gaps."
-    private const val MUR_CREDIT = "Sea temperature: NASA JPL MUR SST, via NOAA CoastWatch"
+    private const val MUR_CREDIT = SatelliteCredits.MUR_SST
     private const val SEA_LEVEL_CREDIT = "Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products"
     private const val HYCOM_CREDIT = "HYCOM Consortium (ESPC-D-V02 ocean model)"
     private const val SALINITY_CREDIT = "Salinity: NOAA CoastWatch (SMAP, SMOS)"
 
     // Sea conditions -------------------------------------------------------------------------
 
-    /** The explainer for a sea conditions map; null for [ColourChoice.NONE], which shows nothing. */
-    fun forColour(choice: ColourChoice): Explainer? = when (choice) {
+    /**
+     * The explainer for a sea conditions map; null for [ColourChoice.NONE], which shows nothing.
+     * With the area's saved [picture] for the map, a satellite map whose maker can change (sea
+     * temperature and its breaks, chlorophyll, water clarity: each has backups) is credited to the
+     * one that made it, as the chart's credit line is ([SatelliteCredits.of]).
+     */
+    fun forColour(choice: ColourChoice, picture: SatelliteGrid? = null): Explainer? {
+        val e = forColourPlain(choice) ?: return null
+        val p = picture?.takeIf { it.kind == choice.satellite } ?: return e
+        return when (choice) {
+            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.CHLOROPHYLL, ColourChoice.WATER_CLARITY ->
+                e.copy(credit = SatelliteCredits.ofPicture(p))
+            else -> e
+        }
+    }
+
+    private fun forColourPlain(choice: ColourChoice): Explainer? = when (choice) {
         ColourChoice.NONE -> null
         ColourChoice.CURRENT -> forecast(
             choice.label,

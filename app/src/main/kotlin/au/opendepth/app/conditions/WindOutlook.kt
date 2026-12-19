@@ -80,6 +80,14 @@ object WindOutlook {
         outlook?.takeIf { forecastEndMillis != null && it.endMillis > forecastEndMillis }
 
     /**
+     * Whether what shows needs Open-Meteo's credit: its forecast (all of it, or under the backup
+     * forecast its wind, the one with gusts), or the [shownOutlook], which is always Open-Meteo's,
+     * even when kept beside a backup forecast ([keep]).
+     */
+    fun openMeteoShown(forecast: ForecastGrid?, isBackup: Boolean, shownOutlook: ForecastGrid?): Boolean =
+        (forecast != null && (!isBackup || forecast.has(ForecastField.GUST))) || shownOutlook != null
+
+    /**
      * The times the slider steps through on the Wind map: the forecast's hours, then the outlook's
      * 3-hour steps after the forecast's last hour. In order, none twice.
      */

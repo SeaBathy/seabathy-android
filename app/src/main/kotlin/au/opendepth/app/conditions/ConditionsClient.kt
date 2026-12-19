@@ -365,6 +365,8 @@ class ConditionsClient(
             }
         }
         val (found, foundAt) = latestSatellite(kind, south, west, north, east, belowDepthM)
+        // The sea temperature's backups are other makers' data: noted, so the credits name the one that answered.
+        if (kind == SatelliteKind.SEA_TEMP) return seaTempSourceOf(foundAt)?.let { found.from(it) } ?: found
         if (kind != SatelliteKind.WATER_CLARITY) return found
         // NASA's, so the credits say so.
         val picture = found.from(SatelliteGrid.NASA)
@@ -583,6 +585,14 @@ class ConditionsClient(
 
         private fun hostOf(url: String) = url.substringAfter("://").substringBefore('/')
         private fun datasetOf(url: String) = url.substringAfter("/griddap/").substringBefore(".csv").substringBefore(".nc")
+
+        /** Which of the sea temperature's sources ([SatelliteGrid.MUR] and its backups) [url] asks; null for none of them. */
+        fun seaTempSourceOf(url: String?): String? = when (url?.let(::datasetOf)) {
+            "jplMURSST41" -> SatelliteGrid.MUR
+            "CRW_sst_v3_1" -> SatelliteGrid.CORAL_TEMP
+            "noaacwBLENDEDsstDNDaily" -> SatelliteGrid.GEO_POLAR
+            else -> null
+        }
         private const val POINTS_PER_REQUEST = 48
         const val MAX_SATELLITE_SIDE = 250
         /** Five days of pictures come back as one row per point per day. */

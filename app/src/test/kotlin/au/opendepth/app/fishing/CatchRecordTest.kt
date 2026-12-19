@@ -2,6 +2,8 @@ package au.opendepth.app.fishing
 
 import au.opendepth.app.conditions.Astro
 import au.opendepth.app.conditions.PointSeries
+import au.opendepth.app.conditions.SatelliteCredits
+import au.opendepth.app.conditions.SatelliteGrid
 import au.opendepth.app.conditions.SeaReading
 import au.opendepth.app.model.Catch
 import au.opendepth.app.model.CatchRecord
@@ -300,5 +302,27 @@ class CatchRecordTest {
         val old = unread.copy(id = "o", created = now - 72 * hour)
         val typed = unread.copy(id = "t", conditions = listOf("High 1.9 m at 06:10"))
         assertEquals(listOf("u"), CatchRecords.needingRead(listOf(unread, read, old, typed), now).map { it.id })
+    }
+
+    @Test
+    fun `a satellite temperature from a backup is credited to the backup`() {
+        val coral = record(sea = reading().copy(seaTempSource = SatelliteGrid.CORAL_TEMP), tideM = null, depthM = null)
+        assertEquals("satellite 2026-12-16 coraltemp", coral.seaTempFrom)
+        // The day still reads.
+        assertEquals("16 Dec", CatchRecords.satelliteDay(coral.seaTempFrom))
+        assertEquals(SatelliteGrid.CORAL_TEMP, CatchRecords.satelliteSource(coral.seaTempFrom))
+        assertTrue(SatelliteCredits.CORAL_TEMP_SST in CatchRecords.credits(coral))
+        assertFalse(CatchRecords.credits(coral).any { "MUR" in it })
+        val text = CatchRecords.gpxCredit(listOf(Catch(id = "a", takenMillis = day, lat = -33.85, lng = 151.25, record = coral)))!!
+        assertTrue(text.contains("sea temperature: NOAA Coral Reef Watch CoralTemp"))
+        assertFalse(text.contains("MUR"))
+
+        val geo = record(sea = reading().copy(seaTempSource = SatelliteGrid.GEO_POLAR))
+        assertTrue(SatelliteCredits.GEO_POLAR_SST in CatchRecords.credits(geo))
+        // MUR's, or a record from before the source was kept: MUR, as then.
+        assertTrue(CatchRecords.SATELLITE_SST_CREDIT in CatchRecords.credits(record(sea = reading().copy(seaTempSource = SatelliteGrid.MUR))))
+        assertTrue(CatchRecords.SATELLITE_SST_CREDIT in CatchRecords.credits(CatchRecord(seaTempC = 22.0, seaTempFrom = "satellite 2026-12-16")))
+        assertNull(CatchRecords.satelliteSource("satellite 2026-12-16"))
+        assertNull(CatchRecords.satelliteSource(CatchRecords.FORECAST))
     }
 }

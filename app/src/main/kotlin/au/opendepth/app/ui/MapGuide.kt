@@ -96,8 +96,9 @@ class MapGuide(
 
     fun aboutLayer(layer: OverlayLayer, isDepth: Boolean) = LayerExplainers.show(activity, LayerExplainers.forLayer(layer, isDepth))
 
-    fun aboutColour(choice: ColourChoice) {
-        val e = LayerExplainers.forColour(choice)
+    /** [picture]: the area's saved picture for the map, so the credit names who made it. */
+    fun aboutColour(choice: ColourChoice, picture: au.opendepth.app.conditions.SatelliteGrid? = null) {
+        val e = LayerExplainers.forColour(choice, picture)
         if (e != null) LayerExplainers.show(activity, e)
         // Lines or arrows alone: the button still answers rather than doing nothing.
         else android.widget.Toast.makeText(activity, "No sea map shown: pick one in Show on the map", android.widget.Toast.LENGTH_SHORT).show()

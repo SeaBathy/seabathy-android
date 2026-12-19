@@ -644,7 +644,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 override fun barTimeChanged() = navFeature.tides.refreshChip()
                 override fun tideAt(millis: Long) = navFeature.tides.boxLine(millis)
-                override fun aboutLayer(choice: au.opendepth.app.conditions.ColourChoice) = mapGuide.aboutColour(choice)
+                override fun aboutLayer(choice: au.opendepth.app.conditions.ColourChoice, picture: au.opendepth.app.conditions.SatelliteGrid?) =
+                    mapGuide.aboutColour(choice, picture)
                 override fun showMapKey() = mapGuide.showMapKey()
             }
         )

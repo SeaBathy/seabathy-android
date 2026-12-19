@@ -403,6 +403,12 @@ UTC,m,degrees_north,degrees_east,mg m^-3
         // The MUR server asked once (no waiting to ask again), then the 5 km data on another server.
         assertEquals(2, asked.size)
         assertTrue("oceanwatch.pifsc.noaa.gov" in asked.last() && "CRW_sst_v3_1" in asked.last())
+        // Noted as Coral Reef Watch's, so it is credited as theirs, not MUR's.
+        assertEquals(SatelliteGrid.CORAL_TEMP, sst.source)
+        assertEquals(listOf("NOAA CoastWatch", "NOAA Coral Reef Watch CoralTemp"), SatelliteCredits.of(mapOf(SatelliteKind.SEA_TEMP to sst)))
+        assertEquals(SatelliteGrid.MUR, ConditionsClient.seaTempSourceOf(ConditionsClient.satelliteUrls(SatelliteKind.SEA_TEMP, -20.0, 149.0, -19.9, 149.1).first()))
+        assertEquals(SatelliteGrid.GEO_POLAR, ConditionsClient.seaTempSourceOf(ConditionsClient.satelliteUrls(SatelliteKind.SEA_TEMP, -20.0, 149.0, -19.9, 149.1).last()))
+        assertNull(ConditionsClient.seaTempSourceOf(null))
     }
 
     @Test

@@ -1,8 +1,15 @@
 package au.opendepth.app.fishing
 
+import au.opendepth.app.conditions.ConditionsFeature
+import au.opendepth.app.conditions.GeoGrid
+import au.opendepth.app.conditions.SatelliteCredits
+import au.opendepth.app.conditions.SatelliteGrid
+import au.opendepth.app.conditions.SatelliteKind
 import au.opendepth.app.map.DepthContours
 import au.opendepth.app.nav.DepthUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,5 +97,64 @@ class PlotterLinesTest {
         assertEquals("Temperature front 2.5 °F (major)", PlotterLines.seaLines(
             """{"type":"FeatureCollection","features":[${line("front1", "2.5°")}]}""", "°F"
         ).first.single().name)
+    }
+
+    private fun picture(kind: SatelliteKind, source: String? = null) =
+        SatelliteGrid(kind, GeoGrid(doubleArrayOf(-27.0, -26.9), doubleArrayOf(153.0, 153.1)), 0L, FloatArray(4) { 1f }, source)
+
+    @Test
+    fun `each sea line says what it was worked out from`() {
+        fun line(kind: String, extra: String = "") =
+            """{"type":"Feature","properties":{"kind":"$kind","label":""$extra},"geometry":{"type":"LineString","coordinates":[[153.1,-27.1],[153.2,-27.2]]}}"""
+        val json = """{"type":"FeatureCollection","features":[""" + listOf(
+            line("temp"), line("band"), line("warm_light"), line("cold"), line("front1"), line("chl2"),
+            line("path_warm", ""","until":"25 Dec""""), line("meet1", ""","from":"model","day":"19 Dec""""),
+            line("meet2", ""","from":"forecast""""),
+            """{"type":"Feature","properties":{"kind":"eddy_day","label":"+3 d","eddy":"warm"},"geometry":{"type":"Point","coordinates":[153.3,-27.3]}}""",
+            """{"type":"Feature","properties":{"kind":"cold","label":"C -20 cm"},"geometry":{"type":"Point","coordinates":[153.3,-27.3]}}"""
+        ).joinToString(",") + "]}"
+        val (lines, points) = PlotterLines.seaLines(json, "°C")
+        val s = PlotterLines.SeaSource.entries.associateBy { it.name }
+        assertEquals(
+            listOf("TEMPERATURE_LINES", "TEMPERATURE_LINES", "SEA_LEVEL", "SEA_LEVEL", "SEA_TEMP", "CHLOROPHYLL", "EDDY_FORECAST", "OCEAN_MODEL", "FORECAST").map { s.getValue(it) },
+            lines.map { it.source }
+        )
+        assertEquals(listOf(PlotterLines.SeaSource.EDDY_FORECAST, PlotterLines.SeaSource.SEA_LEVEL), points.map { it.source })
+    }
+
+    @Test
+    fun `the file credits Copernicus Marine for the model's lines and its chlorophyll, and Open-Meteo for the forecast's`() {
+        val satellites = mapOf(
+            SatelliteKind.SEA_TEMP to picture(SatelliteKind.SEA_TEMP, SatelliteGrid.CORAL_TEMP),
+            SatelliteKind.SEA_LEVEL to picture(SatelliteKind.SEA_LEVEL),
+            SatelliteKind.CHLOROPHYLL to picture(SatelliteKind.CHLOROPHYLL, SatelliteGrid.COPERNICUS)
+        )
+        val temp = setOf(SatelliteKind.SEA_TEMP)
+        val model = PlotterLines.seaCredit(setOf(PlotterLines.SeaSource.EDDY_FORECAST, PlotterLines.SeaSource.OCEAN_MODEL), satellites, temp)!!
+        assertTrue(model.contains(ConditionsFeature.EDDY_FORECAST_CREDIT))
+        assertTrue(model.contains("AVISO+"))
+        assertFalse(model.contains("Open-Meteo"))
+        assertFalse(model.contains("moi-00279"))
+        // Credited once, however many of its lines.
+        assertEquals(1, Regex("moi-00016").findAll(model).count())
+
+        val chl = PlotterLines.seaCredit(setOf(PlotterLines.SeaSource.CHLOROPHYLL), satellites, temp)!!
+        assertTrue(chl.contains(SatelliteCredits.COPERNICUS_OCEAN_COLOUR))
+        assertFalse(chl.contains("moi-00016"))
+        // NOAA's blend instead: credited as that, not as Copernicus Marine's.
+        val noaa = PlotterLines.seaCredit(setOf(PlotterLines.SeaSource.CHLOROPHYLL), mapOf(SatelliteKind.CHLOROPHYLL to picture(SatelliteKind.CHLOROPHYLL)), temp)!!
+        assertFalse(noaa.contains("moi-00279"))
+        assertTrue(noaa.contains("NOAA CoastWatch"))
+
+        val forecast = PlotterLines.seaCredit(setOf(PlotterLines.SeaSource.FORECAST), satellites, temp)!!
+        assertTrue(forecast.contains("Open-Meteo.com"))
+        assertTrue(forecast.contains("CC BY 4.0"))
+
+        // The temperature lines name the backup that made the picture.
+        val lines = PlotterLines.seaCredit(setOf(PlotterLines.SeaSource.TEMPERATURE_LINES), satellites, temp)!!
+        assertTrue(lines.contains(SatelliteCredits.CORAL_TEMP_SST))
+        assertFalse(lines.contains("MUR"))
+
+        assertNull(PlotterLines.seaCredit(emptySet(), satellites, temp))
     }
 }

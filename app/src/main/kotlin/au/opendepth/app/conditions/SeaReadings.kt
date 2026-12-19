@@ -21,7 +21,9 @@ data class SeaReading(
     val gustKn: Double?,
     val waveM: Double?,
     val wavePeriodS: Double?,
-    val swellM: Double?
+    val swellM: Double?,
+    /** Who made the satellite's temperature ([SatelliteGrid.MUR] or a backup), where recorded; null for the model's. */
+    val seaTempSource: String? = null
 ) {
     /** Nothing at all is known here. */
     val isEmpty: Boolean
@@ -71,7 +73,8 @@ object SeaReadings {
             gustKn = sample(ForecastField.GUST)?.times(KNOTS_PER_MS),
             waveM = waveM,
             wavePeriodS = if (waveM != null) sample(ForecastField.WAVE_PERIOD) else null,
-            swellM = sample(ForecastField.SWELL_HEIGHT)
+            swellM = sample(ForecastField.SWELL_HEIGHT),
+            seaTempSource = if (satC != null) satellite?.source else null
         )
     }
 

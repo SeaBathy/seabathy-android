@@ -51,7 +51,11 @@ data class Catch(
  */
 data class CatchRecord(
     val seaTempC: Double? = null,
-    /** "satellite 2026-12-16" (the day the satellite saw, UTC) or "forecast". */
+    /**
+     * "satellite 2026-12-16" (the day the satellite saw, UTC), with who made it after when that
+     * was recorded ("satellite 2026-12-16 coraltemp", [au.opendepth.app.conditions.SatelliteGrid.MUR]
+     * and its backups), or "forecast".
+     */
     val seaTempFrom: String? = null,
     val currentKn: Double? = null,
     /** Where the current runs to, degrees true. */
