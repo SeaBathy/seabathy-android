@@ -53,6 +53,9 @@ class ConditionsClient(
      */
     private val satelliteBytes: (String) -> ByteArray = ::httpGetPatientBytes
 ) {
+    /** Copernicus Marine's tiles: at most [CopernicusTiles.TILES_AT_ONCE] at once across the app, whichever picture asks. */
+    private val copernicusBytes: (String) -> ByteArray = CopernicusTiles.shared(satelliteBytes)
+
     /** Satellite servers that failed just now (host → until when they're left alone). */
     private val downHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -333,7 +336,7 @@ class ConditionsClient(
         if (gapFreeReader != null && (downHosts[CopernicusTiles.HOST] ?: 0L) <= clock()) {
             // Copernicus Marine's gap-free picture first: every bit of sea every day, cloud or not.
             try {
-                val gapFree = gapFreeReader(south, west, north, east, clock(), pause, satelliteBytes)
+                val gapFree = gapFreeReader(south, west, north, east, clock(), pause, copernicusBytes)
                 if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
             } catch (e: IOException) {
                 if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusTiles.HOST] = clock() + HOST_DOWN_MS
@@ -365,7 +368,7 @@ class ConditionsClient(
     private fun modelSeaLevel(south: Double, west: Double, north: Double, east: Double): SatelliteGrid {
         if ((downHosts[CopernicusModel.HOST] ?: 0L) > clock()) throw IOException("${SatelliteKind.MODEL_SEA_LEVEL.label}: its server is down just now")
         try {
-            return CopernicusModel.forecast(south, west, north, east, clock(), SEA_LEVEL_PAD, pause, satelliteBytes)
+            return CopernicusModel.forecast(south, west, north, east, clock(), SEA_LEVEL_PAD, pause, copernicusBytes)
         } catch (e: IOException) {
             if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
             throw e
@@ -374,13 +377,13 @@ class ConditionsClient(
 
     /**
      * The Copernicus Marine ocean model's daily surface current, [kind]'s part (east or north), a
-     * grid a day from three days back to a week ahead, a degree wider than the area: for where the
+     * grid a day from three days back to a week ahead, [CopernicusModel.CURRENT_PAD] degrees wider than the area: for where the
      * currents meet ([Convergence]). Its server down or swamped is left alone for a while, as above.
      */
     private fun modelCurrent(kind: SatelliteKind, south: Double, west: Double, north: Double, east: Double): SatelliteGrid {
         if ((downHosts[CopernicusModel.HOST] ?: 0L) > clock()) throw IOException("${kind.label}: its server is down just now")
         try {
-            return CopernicusModel.currents(kind, south, west, north, east, clock(), CopernicusModel.CURRENT_PAD, pause, satelliteBytes)
+            return CopernicusModel.currents(kind, south, west, north, east, clock(), CopernicusModel.CURRENT_PAD, pause, copernicusBytes)
         } catch (e: IOException) {
             if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
             throw e

@@ -86,6 +86,26 @@ class EddyForecastTest {
     }
 
     @Test
+    fun `with the satellite map a day older than the model, the marks are still on their own days`() {
+        val lat = -34.0
+        val sat = sla(bump(lat, 154.0, 30.0))
+        // The model starts the day after the map's, its eddy moving 10 km a day from where the map has it.
+        val values = FloatArray(grid.size * 10)
+        for (k in 0 until 10) bump(lat, 154.0 - east(10.0 * k, lat), 30.0).copyInto(values, k * grid.size)
+        val m = SatelliteGrid(SatelliteKind.MODEL_SEA_LEVEL, grid, slaDay + day, values, SatelliteGrid.COPERNICUS, 10)
+        // Today is the model's day 1: "+3 d" is its day 4, 40 km on, and "+7 d" its day 8, 80 km on.
+        val now = slaDay + 2 * day
+        val features = EddyForecast.mapFeatures(sat, m, Contours.eddies(grid, sat.values), now, box[0], box[1], box[2], box[3], light = false) { "" }
+        fun kmOn(label: String): Double {
+            val mark = features.single { "\"label\":\"$label\"" in it }
+            val lng = Regex("""\[([-0-9.]+),([-0-9.]+)\]""").find(mark)!!.groupValues[1].toDouble()
+            return EddyForecast.km(lat, 154.0, lat, lng)
+        }
+        assertEquals(40.0, kmOn("+3 d"), 6.0)
+        assertEquals(80.0, kmOn("+7 d"), 6.0)
+    }
+
+    @Test
     fun `an eddy jumping further than 35 km a day isn't followed`() {
         val lat = -34.0
         val sat = sla(bump(lat, 154.0, 30.0))

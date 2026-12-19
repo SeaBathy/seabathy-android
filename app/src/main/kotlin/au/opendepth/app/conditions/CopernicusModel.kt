@@ -54,8 +54,14 @@ object CopernicusModel {
     /** The currents' days before today (UTC): the water is followed back three days from today's noon. */
     const val CURRENT_DAYS_BEFORE = 3
     const val CURRENT_DAYS_AHEAD = 7
-    /** Degrees past the area each side, so water followed back from its edge stays on the grid. */
-    const val CURRENT_PAD = 1.0
+    /**
+     * Degrees past the area each side, so water followed back three days from near its edge mostly
+     * stays on the grid: 2 degrees (about 220 km) is three days at 0.85 m/s. Faster water (a boundary
+     * current at 1 to 2 m/s) can still leave it; [Convergence.ftle] then carries it on at its last
+     * speed and gives its neighbours the time it was followed for. More would cost detail: an area's
+     * tiles a day are at most [MAX_TILES_PER_DAY], so a wider grid is read from coarser ones.
+     */
+    const val CURRENT_PAD = 2.0
 
     /** Sea surface height in cm for a pixel; NaN for land and no data (clear). */
     fun centimetres(argb: Int): Float {

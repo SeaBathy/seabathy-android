@@ -845,6 +845,8 @@ class WeatherEngine(
      * Whether [old]'s sea values (waves, swell, currents, sea temperature) are still the newest
      * there are for the block [b] and reach the days wanted: then only the wind is downloaded.
      * Anything not known (the sea models' status, what was seen at the last download) says no.
+     * Nor when they don't reach back over the time bar's past hours ([ConditionsClient.MAP_PAST_HOURS]):
+     * one saved with only a few (by the alerts, or before 1.6.4) would leave the hindcast's sea blank.
      */
     private fun seaIsLatest(old: ConditionsArea, id: String, b: DoubleArray, s: WeatherSettings, now: Long): Boolean {
         val forecast = old.forecast ?: return false
@@ -853,6 +855,7 @@ class WeatherEngine(
         return !old.isBackup && newest <= seen &&
             old.middleContains((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) &&
             forecast.endMillis - now >= (s.days * 24 - LATEST_SLACK_HOURS) * HOUR_MS &&
+            forecast.startMillis <= now - (ConditionsClient.MAP_PAST_HOURS - 1) * HOUR_MS &&
             forecast.has(ForecastField.WAVE_HEIGHT)
     }
 
@@ -870,6 +873,9 @@ class WeatherEngine(
     /**
      * The pictures to fetch: all of them once a day; sooner only missing ones (the main ones, and any
      * whose server failed), tried again after an hour, and any saved one that's old (see [staleSaved]).
+     * The ocean model's kinds are also asked again after an hour when their server failed with an
+     * older copy saved, or when the copy is days behind ([modelBehind]); and its two current parts
+     * always together, as the lines need both from the same days.
      */
     private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long): List<SatelliteKind> {
         // The ocean model's sea level only while the eddy forecast is on: off, the next fetch is skipped.
@@ -888,10 +894,16 @@ class WeatherEngine(
         val tried = kv.get(KEY_SATELLITES_TRIED + area.id)?.split(',')?.toSet()
             ?: (area.satellites.keys.map { it.name } + again).toSet()
         val round = kv.get(KEY_SATELLITES_ROUND + area.id)?.split(',')?.toSet().orEmpty()
-        return all.filter {
-            if (it !in area.satellites) it.name !in tried || ((it.required || it.name in again) && age > SATELLITE_RETRY_MS)
-            else staleSaved(area, it, now) && it.name !in round && age > SATELLITE_RETRY_MS
+        val due = all.filter {
+            val saved = area.satellites[it]
+            if (saved == null) it.name !in tried || ((it.required || it.name in again) && age > SATELLITE_RETRY_MS)
+            else age > SATELLITE_RETRY_MS && (
+                (staleSaved(area, it, now) && it.name !in round) ||
+                    (it.isModel && (it.name in again || modelBehind(saved, now)))
+                )
         }
+        val pair = listOf(SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V)
+        return if (due.any { it in pair }) (due + pair).distinct() else due
     }
 
     /**
@@ -969,6 +981,21 @@ class WeatherEngine(
         }
 
         private fun ago(millis: Long, now: Long): String = ConditionsFeature.ago(millis, now)
+
+        /**
+         * Whether the ocean model's saved [grid] starts more than a day before a fetch now would
+         * ([CopernicusModel.DAYS_BEFORE], [CopernicusModel.CURRENT_DAYS_BEFORE]): kept from days ago,
+         * as when its setting was off and is on again. False for any other kind.
+         */
+        fun modelBehind(grid: SatelliteGrid, now: Long): Boolean {
+            val before = when (grid.kind) {
+                SatelliteKind.MODEL_SEA_LEVEL -> CopernicusModel.DAYS_BEFORE
+                SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V -> CopernicusModel.CURRENT_DAYS_BEFORE
+                else -> return false
+            }
+            val day = 86_400_000L
+            return CopernicusTiles.dayOf(grid.dateMillis) < CopernicusTiles.dayOf(now) - (before + 1) * day
+        }
     }
 }
 

@@ -36,6 +36,8 @@ class WeatherEngineTest {
         var satellites = 0
         var seaQueries = 0
         var fail: (() -> Throwable)? = null
+        /** Hours from before now the forecast gives: the time bar's, as the app asks (the alerts ask for 3). */
+        var pastHours = ConditionsClient.MAP_PAST_HOURS
         /** The backup is off unless a test turns it on. */
         var backupFail: (() -> Throwable)? = { IOException("no backup in this test") }
         /** What a picture's server does, by picture. */
@@ -77,10 +79,10 @@ class WeatherEngineTest {
             return answer(south, west, north, east, days * 24 + 1)
         }
 
-        /** As the service answers: from three hours back to [ahead] hours on. */
+        /** As the service answers: from [pastHours] back to [ahead] hours on. */
         private fun answer(south: Double, west: Double, north: Double, east: Double, ahead: Int): ForecastGrid {
             val grid = GeoGrid(DoubleArray(5) { south + (north - south) * it / 4 }, DoubleArray(5) { west + (east - west) * it / 4 })
-            val times = LongArray(ahead + 3) { now - 3 * hour + it * hour }
+            val times = LongArray(ahead + pastHours) { now - pastHours * hour + it * hour }
             val n = times.size * grid.size
             return ForecastGrid(grid, times, mapOf(
                 ForecastField.WIND_U to FloatArray(n) { 5f }, ForecastField.WIND_V to FloatArray(n) { 0f },
@@ -311,6 +313,36 @@ class WeatherEngineTest {
         assertEquals(3, net.forecasts)
         assertEquals(1, net.windOnly)
         assertTrue(engine.spotArea!!.forecast!!.endMillis > first.forecast!!.endMillis)
+    }
+
+    @Test
+    fun seaValuesWithoutTheTimeBarsPastHoursAreDownloadedAgainNotKept() {
+        net.hoursAhead = 2 * 24 + 13
+        val seaRun = now - hour
+        net.run = seaRun
+        engine.checkRun(force = true)
+        // Saved with only three hours from before (as the alerts ask, or 1.6.3 did).
+        net.pastHours = 3
+        engine.setSpot(atSea)
+        assertEquals(1, net.forecasts)
+        net.pastHours = ConditionsClient.MAP_PAST_HOURS
+        // Six hours on, a new wind run and no new sea run: the whole forecast, so the hindcast has its sea.
+        advance(6 * hour)
+        net.run = now
+        net.seaRun = seaRun
+        engine.checkRun(force = true)
+        engine.setSpot(atSea)
+        assertEquals(2, net.forecasts)
+        assertEquals(0, net.windOnly)
+        val f = engine.spotArea!!.forecast!!
+        assertTrue(f.startMillis <= now - (ConditionsClient.MAP_PAST_HOURS - 1) * hour)
+        // That one reaches back over the time bar: the next wind run is the wind alone.
+        advance(6 * hour)
+        net.run = now
+        engine.checkRun(force = true)
+        engine.setSpot(atSea)
+        assertEquals(3, net.forecasts)
+        assertEquals(1, net.windOnly)
     }
 
     @Test
@@ -896,6 +928,30 @@ class WeatherEngineTest {
         assertEquals(1, net.forecasts)
     }
 
+    @Test
+    fun aModelKeptFromDaysAgoIsFetchedAgainSoonWhenTurnedBackOn() {
+        settings = settings.copy(eddyForecast = true)
+        // As the service gives it: the model's days start two days back.
+        net.pictureAge = { if (it.isModel) 2 * 24 * hour else 0L }
+        engine.setSpot(atSea)
+        assertEquals(1, modelAsks())
+        // Off for three days, the other pictures coming as usual: the model's copy stays saved.
+        settings = settings.copy(eddyForecast = false)
+        repeat(3) {
+            advance(24 * hour)
+            engine.setSpot(atSea)
+        }
+        assertEquals(1, modelAsks())
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_SEA_LEVEL])
+        // On again: within the next couple of hours, not at the next day's round.
+        settings = settings.copy(eddyForecast = true)
+        sail(2)
+        assertEquals(2, modelAsks())
+        // Now up to date: no more until the round.
+        sail(6)
+        assertEquals(2, modelAsks())
+    }
+
     // Where the currents meet: the ocean model's daily currents -------------------------------
 
     private fun currentAsks() = net.kindsAsked.count { it == SatelliteKind.MODEL_CURRENT_U || it == SatelliteKind.MODEL_CURRENT_V }
@@ -927,6 +983,28 @@ class WeatherEngineTest {
         advance(14 * hour)
         engine.setSpot(atSea)
         assertEquals(4, currentAsks())
+    }
+
+    @Test
+    fun aCurrentPartWhoseServerFailedIsAskedAgainSoonWithTheOtherPart() {
+        settings = settings.copy(currentsMeet = true)
+        engine.setSpot(atSea)
+        assertEquals(2, currentAsks())
+        // The next day's round: the east part comes, the north part's server is busy (yesterday's stays).
+        advance(21 * hour)
+        net.satelliteFail = { kind -> if (kind == SatelliteKind.MODEL_CURRENT_V) IOException("503") else null }
+        engine.setSpot(atSea)
+        assertEquals(4, currentAsks())
+        val a = engine.spotArea!!
+        assertTrue(a.satellites.getValue(SatelliteKind.MODEL_CURRENT_U).dateMillis != a.satellites.getValue(SatelliteKind.MODEL_CURRENT_V).dateMillis)
+        // Within the next couple of hours, both parts again, from the same days; then quiet.
+        net.satelliteFail = null
+        sail(2)
+        assertEquals(6, currentAsks())
+        val b = engine.spotArea!!
+        assertEquals(b.satellites.getValue(SatelliteKind.MODEL_CURRENT_U).dateMillis, b.satellites.getValue(SatelliteKind.MODEL_CURRENT_V).dateMillis)
+        sail(6)
+        assertEquals(6, currentAsks())
     }
 
     @Test

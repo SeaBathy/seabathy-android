@@ -210,16 +210,49 @@ class CopernicusTilesTest {
 
     @Test
     fun `the client asks the model for currents and leaves a swamped server alone`() {
-        var asked = 0
+        val asked = java.util.concurrent.atomic.AtomicInteger()
         val client = ConditionsClient(pause = {}, clock = { now },
-            satelliteBytes = { asked++; throw java.net.SocketTimeoutException("slow") })
-        repeat(2) { runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_U, -34.0, 151.0, -33.5, 151.5) } }
+            satelliteBytes = { asked.incrementAndGet(); throw java.net.SocketTimeoutException("slow") })
+        runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_U, -34.0, 151.0, -33.5, 151.5) }
+        // The first day's few tiles, asked for side by side; nothing after.
+        val first = asked.get()
+        assertTrue("$first", first in 1..CopernicusTiles.TILES_AT_ONCE)
+        runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_U, -34.0, 151.0, -33.5, 151.5) }
         runCatching { client.satellite(SatelliteKind.MODEL_CURRENT_V, -34.0, 151.0, -33.5, 151.5) }
-        assertEquals(1, asked)
+        assertEquals(first, asked.get())
         val ok = ConditionsClient(pause = {}, clock = { now }, satelliteBytes = { tile(113) })
         val u = ok.satellite(SatelliteKind.MODEL_CURRENT_V, -34.0, 151.0, -33.5, 151.5)
         assertEquals(SatelliteKind.MODEL_CURRENT_V, u.kind)
         assertEquals(11, u.days)
+    }
+
+    @Test
+    fun `the model's kinds fetched side by side, by two clients, ask for three tiles at once at most`() {
+        val busy = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val png = tile(113)
+        val fetch: (String) -> ByteArray = {
+            val n = busy.incrementAndGet()
+            most.accumulateAndGet(n) { a, b -> maxOf(a, b) }
+            asked.incrementAndGet()
+            Thread.sleep(3)
+            busy.decrementAndGet()
+            png
+        }
+        val a = ConditionsClient(pause = {}, clock = { now }, satelliteBytes = fetch)
+        val b = ConditionsClient(pause = {}, clock = { now }, satelliteBytes = fetch)
+        val kinds = listOf(a to SatelliteKind.MODEL_SEA_LEVEL, a to SatelliteKind.MODEL_CURRENT_U, a to SatelliteKind.MODEL_CURRENT_V,
+            b to SatelliteKind.MODEL_CURRENT_U, b to SatelliteKind.MODEL_CURRENT_V)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(kinds.size)
+        try {
+            val jobs = kinds.map { (client, kind) -> pool.submit<SatelliteGrid> { client.satellite(kind, -35.8, 149.4, -32.2, 153.6) } }
+            jobs.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("${asked.get()} tiles", asked.get() > 5 * CopernicusTiles.TILES_AT_ONCE)
+        assertTrue("${most.get()} at once", most.get() <= CopernicusTiles.TILES_AT_ONCE)
     }
 
     @Test

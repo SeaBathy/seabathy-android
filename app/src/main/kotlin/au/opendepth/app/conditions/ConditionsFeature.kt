@@ -2985,7 +2985,9 @@ class ConditionsFeature(
                 eddyForecast = choices[i]
                 preferences.edit().putBoolean(KEY_EDDY_FORECAST, eddyForecast).apply()
                 if (eddyForecast) {
-                    val saved = (area ?: spotArea)?.satellites?.containsKey(SatelliteKind.MODEL_SEA_LEVEL) == true
+                    // One kept from before it was turned off, days ago, is asked for again too (WeatherEngine.modelBehind).
+                    val saved = (area ?: spotArea)?.satellites?.get(SatelliteKind.MODEL_SEA_LEVEL)
+                        ?.let { !WeatherEngine.modelBehind(it, System.currentTimeMillis()) } == true
                     if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
                     else if (!saved) callbacks.toast("Saved: the next update gets the eddy forecast")
                 }
@@ -3014,7 +3016,8 @@ class ConditionsFeature(
                 meetMode = choices[i]
                 preferences.edit().putString(KEY_MEET, meetMode.name).apply()
                 if (wasOff) {
-                    val saved = (area ?: spotArea)?.satellites?.containsKey(SatelliteKind.MODEL_CURRENT_U) == true
+                    val saved = (area ?: spotArea)?.satellites?.get(SatelliteKind.MODEL_CURRENT_U)
+                        ?.let { !WeatherEngine.modelBehind(it, System.currentTimeMillis()) } == true
                     if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
                     else if (!saved) callbacks.toast("Saved: the next update gets the ocean model's currents")
                 }

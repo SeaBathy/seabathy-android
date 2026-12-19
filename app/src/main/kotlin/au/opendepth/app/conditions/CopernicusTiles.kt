@@ -18,8 +18,30 @@ import kotlin.math.tan
 object CopernicusTiles {
     const val HOST = "wmts.marine.copernicus.eu"
 
-    /** Tiles asked for at once: the service is easily overloaded. */
+    /**
+     * Tiles asked for at once: the service is easily overloaded. Across the whole app, not only
+     * within one [fetchTiles]: the pictures are fetched side by side (sea level and both current
+     * parts of the model, chlorophyll and water clarity), each with its own few at once, so the
+     * service is reached through [shared].
+     */
     const val TILES_AT_ONCE = 3
+
+    /** Tiles being fetched from the service right now, by every reader in the app. */
+    private val inFlight = java.util.concurrent.Semaphore(TILES_AT_ONCE, true)
+
+    /**
+     * [fetch] with every tile of the app's own going through one gate: at most [TILES_AT_ONCE]
+     * asked for at once, whichever picture or client asks. The pauses while the service is busy
+     * ([fetchPatiently]) are taken outside it, so a waiting tile doesn't hold up the others.
+     */
+    fun shared(fetch: (String) -> ByteArray): (String) -> ByteArray = { url ->
+        inFlight.acquire()
+        try {
+            fetch(url)
+        } finally {
+            inFlight.release()
+        }
+    }
 
     /**
      * Times a tile is asked for while the service says it's busy (500, 502, 503), and the first pause

@@ -18,9 +18,13 @@ import kotlin.math.sqrt
  *
  * The particles are followed in km on a flat plane laid on the area's middle, with RK4 steps of
  * [STEP_HOURS], the current blended between the four nearest points and, in time, between the
- * days (each a day's mean, so taken at its noon). A particle that meets land or the edge of the
- * currents is dropped, and no value is given where it or its neighbours were. A guide only: the
- * model's currents are about 9 km apart and don't know the tide.
+ * days (each a day's mean, so taken at its noon). A particle that meets land is dropped, and no
+ * value is given where it or its neighbours were. One that leaves the currents' grid (fast water
+ * near the area's edge) is carried on by the current at the nearest point of the grid's edge,
+ * which keeps the stretching along the edge and adds none across it; a value is given only where
+ * the water was followed on the grid itself for at least [MIN_FOLLOWED_HOURS]. Without that, a
+ * strip upstream of a fast current would get no lines at all. A guide only: the model's currents
+ * are about 9 km apart and don't know the tide.
  */
 object Convergence {
     /** How far back the water is followed. */
@@ -28,6 +32,8 @@ object Convergence {
     /** The offline stand-in (the forecast's hourly currents) needs at least this much. */
     const val MIN_WINDOW_HOURS = 48
     const val STEP_HOURS = 3
+    /** Water followed on the grid for less than this before it left gives no value (too short to tell). */
+    const val MIN_FOLLOWED_HOURS = 24
     /** Particles this far apart (a third of the model's spacing), at most [MAX_SIDE] a side. */
     const val PARTICLE_KM = 3.0
     const val MAX_SIDE = 180
@@ -52,6 +58,12 @@ object Convergence {
     /** The surface current at a place and time: east and north in m/s into [out]; false where there's none. */
     fun interface Currents {
         fun at(lat: Double, lng: Double, timeMillis: Long, out: DoubleArray): Boolean
+
+        /**
+         * For a place off the currents' grid: the nearest place on its edge, lat and lng into
+         * [into], and true. False for a place on the grid (where [at] giving none means land).
+         */
+        fun toGrid(lat: Double, lng: Double, into: DoubleArray): Boolean = false
     }
 
     /**
@@ -66,6 +78,15 @@ object Convergence {
         private val lngStep = (g.east - g.west) / max(1, g.cols - 1)
         val firstNoon: Long get() = u.dateMillis
         val lastNoon: Long get() = u.dateMillis + (u.days - 1) * DAY_MS
+
+        override fun toGrid(lat: Double, lng: Double, into: DoubleArray): Boolean {
+            val y = (lat - g.south) / latStep
+            val x = (lng - g.west) / lngStep
+            if (y >= 0 && x >= 0 && y <= g.rows - 1 && x <= g.cols - 1) return false
+            into[0] = g.south + y.coerceIn(0.0, (g.rows - 1).toDouble()) * latStep
+            into[1] = g.west + x.coerceIn(0.0, (g.cols - 1).toDouble()) * lngStep
+            return true
+        }
 
         override fun at(lat: Double, lng: Double, timeMillis: Long, out: DoubleArray): Boolean {
             val pos = (timeMillis - u.dateMillis).toDouble() / DAY_MS
@@ -115,6 +136,14 @@ object Convergence {
 
     /** The forecast's hourly currents (Open-Meteo's, the tide in them), for when the model's aren't saved. */
     class ForecastCurrents(private val f: ForecastGrid) : Currents {
+        override fun toGrid(lat: Double, lng: Double, into: DoubleArray): Boolean {
+            val g = f.grid
+            if (lat in g.south..g.north && lng in g.west..g.east) return false
+            into[0] = lat.coerceIn(g.south, g.north)
+            into[1] = lng.coerceIn(g.west, g.east)
+            return true
+        }
+
         override fun at(lat: Double, lng: Double, timeMillis: Long, out: DoubleArray): Boolean {
             if (timeMillis < f.startMillis || timeMillis > f.endMillis) return false
             val e = f.sample(ForecastField.CURRENT_U, lat, lng, timeMillis)
@@ -178,17 +207,27 @@ object Convergence {
         val fx = DoubleArray(n)
         val fy = DoubleArray(n)
         val alive = BooleanArray(n)
+        /** How long each particle was followed on the grid itself, in ms (the whole window unless it left). */
+        val followed = LongArray(n)
 
         val steps = max(1, Math.round(windowMs.toDouble() / (STEP_HOURS * HOUR_MS)).toInt())
         val hHours = -windowMs.toDouble() / HOUR_MS / steps
         val hMs = -windowMs / steps
         val out = DoubleArray(2)
-        // The current at a point on the plane, in km/h; false where there's none.
-        val k = DoubleArray(8)
-        fun vel(x: Double, y: Double, t: Long, into: Int): Boolean {
-            if (!currents.at(lat0 + y / KM_PER_DEG, lng0 + x / kmPerLng, t, out)) return false
-            k[into] = out[0] * KMH
-            k[into + 1] = out[1] * KMH
+        val edge = DoubleArray(2)
+        // The current at a point on the plane, in km/h; false where there's none (land). Off the
+        // grid, the current at the nearest point of its edge, and [offGrid] says so.
+        val k = DoubleArray(2)
+        var offGrid = false
+        fun vel(x: Double, y: Double, t: Long): Boolean {
+            val lat = lat0 + y / KM_PER_DEG
+            val lng = lng0 + x / kmPerLng
+            if (!currents.at(lat, lng, t, out)) {
+                if (!currents.toGrid(lat, lng, edge) || !currents.at(edge[0], edge[1], t, out)) return false
+                offGrid = true
+            }
+            k[0] = out[0] * KMH
+            k[1] = out[1] * KMH
             return true
         }
         val k1 = DoubleArray(2); val k2 = DoubleArray(2); val k3 = DoubleArray(2); val k4 = DoubleArray(2)
@@ -200,16 +239,20 @@ object Convergence {
                 var y = y0 + r * spacing
                 var t = endMillis
                 var ok = true
+                offGrid = false
+                var time = windowMs
                 for (s in 0 until steps) {
                     val tHalf = t + hMs / 2
-                    if (!vel(x, y, t, 0)) { ok = false; break }
+                    if (!vel(x, y, t)) { ok = false; break }
                     take(k1)
-                    if (!vel(x + hHours / 2 * k1[0], y + hHours / 2 * k1[1], tHalf, 0)) { ok = false; break }
+                    if (!vel(x + hHours / 2 * k1[0], y + hHours / 2 * k1[1], tHalf)) { ok = false; break }
                     take(k2)
-                    if (!vel(x + hHours / 2 * k2[0], y + hHours / 2 * k2[1], tHalf, 0)) { ok = false; break }
+                    if (!vel(x + hHours / 2 * k2[0], y + hHours / 2 * k2[1], tHalf)) { ok = false; break }
                     take(k3)
-                    if (!vel(x + hHours * k3[0], y + hHours * k3[1], t + hMs, 0)) { ok = false; break }
+                    if (!vel(x + hHours * k3[0], y + hHours * k3[1], t + hMs)) { ok = false; break }
                     take(k4)
+                    // The time on the grid ends with the first step that reached off it.
+                    if (offGrid && time == windowMs) time = endMillis - t
                     x += hHours / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0])
                     y += hHours / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
                     t += hMs
@@ -218,11 +261,14 @@ object Convergence {
                 alive[i] = ok
                 fx[i] = x
                 fy[i] = y
+                followed[i] = time
             }
         }
 
         // FTLE from the spread of each particle's neighbours: ln(sqrt(largest eigenvalue of FᵀF)) / T.
+        // None where any of them was on the grid itself for less than [MIN_FOLLOWED_HOURS].
         val days = windowMs.toDouble() / DAY_MS
+        val shortest = min(MIN_FOLLOWED_HOURS * HOUR_MS, windowMs)
         val ftle = DoubleArray(n) { Double.NaN }
         for (r in 1 until rows - 1) for (c in 1 until cols - 1) {
             val i = r * cols + c
@@ -231,6 +277,7 @@ object Convergence {
             val nn = i + cols
             val s = i - cols
             if (!alive[i] || !alive[e] || !alive[w] || !alive[nn] || !alive[s]) continue
+            if (minOf(followed[i], followed[e], followed[w], followed[nn], followed[s]) < shortest) continue
             val dXdx = (fx[e] - fx[w]) / (2 * spacing)
             val dYdx = (fy[e] - fy[w]) / (2 * spacing)
             val dXdy = (fx[nn] - fx[s]) / (2 * spacing)

@@ -131,6 +131,27 @@ class ConvergenceTest {
     }
 
     @Test
+    fun `fast water that came from off the grid still gives values and its line`() {
+        // A strong current east (0.6 m/s, 52 km a day) over water gathering along y = 0, the grid only
+        // 0.3 degrees past the area: followed back three days, every particle leaves the grid to the west.
+        val m = model(pad = 0.3) { _, y, _ -> 0.6 to (-perKm * 40.0 * tanh(y / 40.0)) }
+        val f = field(m)
+        val values = finite(f)
+        assertTrue("${values.size} values", values.size > 300)
+        // The rate along y = 0 is still the pull's own, not more.
+        assertEquals(alpha, values.max(), alpha * 0.05)
+        // Water on the grid itself for under a day (the area's west strip) gives none.
+        val westKm = 0.3 * kmPerLng
+        for (r in 0 until f.grid.rows) for (c in 0 until f.grid.cols) {
+            val fromEdgeKm = westKm + (f.grid.lngs[c] - west) * kmPerLng
+            if (fromEdgeKm < 0.6 * 86.4 * 0.9) assertTrue("${f.grid.lngs[c]}", f.ftle[f.grid.index(r, c)].isNaN())
+        }
+        val line = Convergence.lines(f).first()
+        val lats = (0 until line.points.size / 2).map { line.points[2 * it + 1] }
+        assertTrue("lats $lats", lats.all { abs(it - lat0) < 0.06 })
+    }
+
+    @Test
     fun `currents between two days are blended in a straight line, each day at its noon`() {
         val m = model(days = 2) { _, _, k -> if (k == 0) 0.2 to -0.1 else 0.6 to 0.3 }
         val c = currents(m)
