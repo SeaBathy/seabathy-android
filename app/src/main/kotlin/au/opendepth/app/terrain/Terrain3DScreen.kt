@@ -244,6 +244,8 @@ class Terrain3DScreen(
         grid = null
         payload = null
         source = null
+        // The Map list's readers can hold a whole sea-conditions area: let go of them too.
+        drapes = emptyMap()
         releaseLayer()
     }
 
@@ -311,6 +313,8 @@ class Terrain3DScreen(
         grid = null
         payload = null
         source = null
+        // The Map list's readers can hold a whole sea-conditions area: let go of them too.
+        drapes = emptyMap()
         releaseLayer()
     }
 
