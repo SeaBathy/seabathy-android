@@ -97,6 +97,12 @@ class OverlayLayerController(
     private val onMessage: (String) -> Unit,
     /** A layer was shown or hidden (its credit and the depth readout change; the list itself doesn't). */
     private val onVisibilityChanged: () -> Unit = {},
+    /**
+     * Colours refitted to the screen as the chart moved ([setRamp] with persistNow false): only
+     * what shows the colours needs redoing. The depths are the same, so the route and measure
+     * depth checks and the crosshair depth ([onStackChanged]) are left alone.
+     */
+    private val onRampRefitted: () -> Unit = {},
     /** The unit depths are written in on contour lines, as chosen in Boat & navigation. */
     depthUnit: () -> DepthUnit = { DepthUnit.METRES }
 ) {
@@ -947,13 +953,15 @@ class OverlayLayerController(
         val saveRamp = {
             if (persistNow) persist() else followedRampsUnsaved = true
         }
+        // A refit changes only the colours: a lighter callback than a change to the stack.
+        val changed = if (persistNow) onStackChanged else onRampRefitted
         val depthSource = depthSources[id]
         if (depthSource == null) {
             // A hidden layer whose file is closed: the colours are saved, and drawn when it is shown.
             if (id in asleep) {
                 if (layer.gdalOnDemand) emptySavedColourTiles(layer)
                 saveRamp()
-                onStackChanged()
+                changed()
             }
             return
         }
@@ -970,7 +978,7 @@ class OverlayLayerController(
             if (drawnAlike && effectiveRamp.followsScreen) {
                 tileServer?.updateGdalRamp(id, effectiveRamp)
                 saveRamp()
-                onStackChanged()
+                changed()
                 return
             }
             // Tiles drawn with the old colours are in this cache and in MapLibre's: the
@@ -989,13 +997,13 @@ class OverlayLayerController(
                 layers.firstOrNull { it.id == id }?.let { attach(it, mapHolder.generation) }
             }
             saveRamp()
-            onStackChanged()
+            changed()
             return
         }
 
         if (!drawnAlike) redrawInMemory(layer, depthSource, effectiveRamp)
         saveRamp()
-        onStackChanged()
+        changed()
     }
 
     /** Set when colours refitted to the screen were not saved yet; see [saveFollowedRamps]. */

@@ -488,6 +488,8 @@ class MainActivity : AppCompatActivity() {
             onStackChanged = ::onOverlayStackChanged,
             onMessage = ::showAlert,
             onVisibilityChanged = ::onOverlayVisibilityChanged,
+            // The layer list shows each depth layer's colour range.
+            onRampRefitted = { if (::layerPanel.isInitialized) layerPanel.rebuild() },
             // Read when lines are drawn, by which time the settings are loaded.
             depthUnit = { if (::navFeature.isInitialized) navFeature.settings.units.depth else au.opendepth.app.nav.DepthUnit.METRES }
         )
@@ -917,7 +919,8 @@ class MainActivity : AppCompatActivity() {
                 val waypoint = waypointOverlay.waypointIdAt(position)
                     ?.let { waypointStore.byId(it) }
                 // Zoomed out, a numbered circle of close waypoints zooms in to them.
-                val cluster = if (waypoint == null) waypointOverlay.clusterAt(position) else null
+                // Only with no tool on: in the route, waypoint and measure tools the tap does the tool's job.
+                val cluster = if (waypoint == null && tool == ToolMode.NONE) waypointOverlay.clusterAt(position) else null
                 when {
                     cluster != null -> {
                         if (gpsController.releaseFollow()) updateGpsButton()

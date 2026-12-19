@@ -117,8 +117,10 @@ class DetailMapLayer(
         if (style.getLayer(MODELS) == null) runCatching {
             if (style.getSource(SOURCE) == null) style.addSource(GeoJsonSource(SOURCE, MapLayerIds.EMPTY_GEOJSON))
             var previous: String? = null
+            // Over the sea picture when it is on, else just above the user's layers.
+            val base = MapLayerIds.areasBase { style.getLayer(it) != null }
             for (layer in layers(style)) {
-                val anchor = previous ?: MapLayerIds.OVERLAY_ANCHOR
+                val anchor = previous ?: base
                 if (style.getLayer(anchor) != null) style.addLayerAbove(layer, anchor) else style.addLayer(layer)
                 previous = layer.id
             }
@@ -252,7 +254,7 @@ class DetailMapLayer(
         const val KEY_PICKING_STANDARD = "detail_map_picking_standard"
 
         private const val SOURCE = "detail-map-src"
-        private const val MODELS = "detail-map-models"
+        private const val MODELS = MapLayerIds.DETAIL_MAP_BOTTOM
         private const val SURVEYS = "detail-map-surveys"
         private const val OUTLINES = "detail-map-outlines"
         private const val REGIONS = "detail-map-regions"

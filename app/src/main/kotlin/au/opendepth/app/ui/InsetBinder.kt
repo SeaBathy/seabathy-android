@@ -155,6 +155,9 @@ object InsetBinder {
             val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             spacer.layoutParams.height =
                 maxOf(keyboard, navigation) + view.context.dp(SHEET_EXTRA_PADDING_DP)
+            // Clear of the status bar: a sheet taller than the screen scrolls its fields instead.
+            (view.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin =
+                insets.getInsets(WindowInsetsCompat.Type.statusBars()).top + view.context.dp(SHEET_EXTRA_PADDING_DP)
             view.requestLayout()
             insets
         }

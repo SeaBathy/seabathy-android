@@ -140,8 +140,10 @@ class FishingLayersController(
             style.addImage(REEF_ICON, reefIcon())
             // Each area goes just above the one before it, the first just above the user's layers.
             var previous: String? = null
+            // Over the sea picture when it is on (it would tint the samples and seagrass), else just above the user's layers.
+            val base = MapLayerIds.areasBase { style.getLayer(it) != null }
             fun area(layer: Layer) {
-                val anchor = previous ?: MapLayerIds.OVERLAY_ANCHOR
+                val anchor = previous ?: base
                 if (style.getLayer(anchor) != null) style.addLayerAbove(layer, anchor) else style.addLayer(layer)
                 previous = layer.id
             }
@@ -525,7 +527,19 @@ class FishingLayersController(
     fun clearSeabedSamples(): Long {
         sampleRequest.incrementAndGet()
         sampleLoader.forget()
-        return sampleStore.clear()
+        val freed = sampleStore.clear()
+        // The dots on the map came from the deleted tiles, and a new basemap would put them back
+        // from [lastSamplesJson]: both emptied, then the chart on screen looked at again (online,
+        // the layer being on, its tiles are fetched afresh).
+        main.post {
+            if (released) return@post
+            sampleRequest.incrementAndGet()
+            lastSamplesJson = null
+            sampleLoader.shown = emptySet()
+            runCatching { mapHolder.style?.getSourceAs<GeoJsonSource>(SAMPLES_SOURCE)?.setGeoJson(MapLayerIds.EMPTY_GEOJSON) }
+            refreshSeabedSamples()
+        }
+        return freed
     }
 
     // Seagrass: a tap asks the service ----------------------------------------------------------------
@@ -609,7 +623,7 @@ class FishingLayersController(
         private const val NSW_SOURCE = "fishing-nswreef-src"
         private const val SEAGRASS_SOURCE = "seagrass-src"
         private const val SAMPLES_SOURCE = "fishing-samples-src"
-        private const val SEAGRASS = "fishing-seagrass"
+        private const val SEAGRASS = MapLayerIds.FISHING_AREAS_BOTTOM
         private const val SAMPLES = "fishing-samples"
         private const val WRECKS = "fishing-wrecks"
         private const val REEF_POINTS = "fishing-reefs"

@@ -662,6 +662,20 @@
             android:paddingEnd="20dp"
             android:paddingBottom="18dp">
 
+            <!-- The fields scroll when the sheet is taller than the screen (a phone on its side,
+                 the keyboard up); the buttons below stay in view. -->
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/wptDialogFields"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scrollbars="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -788,6 +802,8 @@
                 android:text="@string/placeholder_dash"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />
+            </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
 
             <LinearLayout
                 android:layout_width="match_parent"

@@ -72,6 +72,31 @@ object MapLayerIds {
     const val OFFLINE_TEST_POINT = "offline-test-point"
     const val OFFLINE_TEST_LABEL = "offline-test-label"
 
+    /**
+     * The sea-conditions picture (sea temperature, chlorophyll and the like): over the user's
+     * layers, under the detail map, the fishing areas and the conditions' own lines and arrows,
+     * so seagrass, the seabed samples and the areas keep their colours over it.
+     */
+    const val SEA_PICTURE = "conditions-image"
+
+    /** The lowest layer of the detail map, and of the fishing areas (just above it). */
+    const val DETAIL_MAP_BOTTOM = "detail-map-models"
+    const val FISHING_AREAS_BOTTOM = "fishing-seagrass"
+
+    /**
+     * What the detail map's and the fishing areas' lowest layer goes just above: the sea picture
+     * when it is on the map, else [OVERLAY_ANCHOR]. [has] says whether a layer is on the style.
+     */
+    fun areasBase(has: (String) -> Boolean): String = if (has(SEA_PICTURE)) SEA_PICTURE else OVERLAY_ANCHOR
+
+    /**
+     * The layer the sea picture goes just below: the lowest of the detail map and the fishing
+     * areas on the map, else the first of [conditionsAbove] (the conditions' lines, arrows) on it;
+     * null puts it just above [OVERLAY_ANCHOR]. Either may go on first: the order comes out the same.
+     */
+    fun seaPictureBelow(has: (String) -> Boolean, conditionsAbove: List<String>): String? =
+        (listOf(DETAIL_MAP_BOTTOM, FISHING_AREAS_BOTTOM) + conditionsAbove).firstOrNull(has)
+
     fun sourceFor(layerId: String): String = "$layerId-src"
 
     fun layerFor(layerId: String): String = "$layerId-layer"

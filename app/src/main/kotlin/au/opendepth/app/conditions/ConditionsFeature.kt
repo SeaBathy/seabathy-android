@@ -1315,8 +1315,8 @@ class ConditionsFeature(
                     PropertyFactory.rasterResampling(Property.RASTER_RESAMPLING_LINEAR),
                     PropertyFactory.rasterFadeDuration(0f)
                 )
-                // Under the arrows, above every imported layer.
-                val above = listOf(CONTOUR_CASING_LAYER, CONTOUR_LINE_LAYER, ARROW_LAYER).firstOrNull { style.getLayer(it) != null }
+                // Above every imported layer; under the detail map, the fishing areas, the lines and the arrows.
+                val above = MapLayerIds.seaPictureBelow({ style.getLayer(it) != null }, listOf(CONTOUR_CASING_LAYER, CONTOUR_LINE_LAYER, ARROW_LAYER))
                 if (above != null) style.addLayerBelow(layer, above)
                 else style.addLayerAbove(layer, MapLayerIds.OVERLAY_ANCHOR)
             }
@@ -3788,7 +3788,7 @@ class ConditionsFeature(
         private fun hhmm(millis: Long?): String = if (millis == null) "—" else DisplayTime.format("HH:mm", millis, Locale.getDefault())
         private fun shortDay(millis: Long): String = DisplayTime.format("d MMM", millis, Locale.getDefault())
 
-        private const val IMAGE_LAYER = "conditions-image"
+        private const val IMAGE_LAYER = MapLayerIds.SEA_PICTURE
         private const val ARROW_SOURCE = "conditions-arrows-src"
         /** While the map moves the box is filled at most this often, ms. */
         private const val BOX_MOVE_MS = 150L

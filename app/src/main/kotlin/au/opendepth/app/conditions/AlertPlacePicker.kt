@@ -13,6 +13,8 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import au.opendepth.app.ui.AppTheme
 import au.opendepth.app.ui.UiRadius
 import au.opendepth.app.ui.dp
@@ -52,11 +54,27 @@ class AlertPlacePicker(
         bar = buildBar().also {
             root.addView(it, CoordinatorLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.BOTTOM
-                // Clear of a side rail (phone on its side).
-                val frame = au.opendepth.app.ui.ChartFrame.of(root)
-                setMargins(context.dp(12) + (frame?.startInset() ?: 0), 0, context.dp(12) + (frame?.endInset() ?: 0), context.dp(24))
+                setMargins(context.dp(12), 0, context.dp(12), context.dp(24))
             })
             it.elevation = context.dpF(32f)
+            // Clear of a side rail (phone on its side), worked out again each time the insets
+            // change, so turning the phone moves the bar with the rail, as AreaPicker's does;
+            // and of a navigation bar or camera cutout, as the chart draws edge to edge.
+            ViewCompat.setOnApplyWindowInsetsListener(it) { view, insets ->
+                val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val frame = au.opendepth.app.ui.ChartFrame.of(root)
+                (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
+                    params.setMargins(
+                        context.dp(12) + maxOf(edges.left, frame?.startInset() ?: 0),
+                        0,
+                        context.dp(12) + maxOf(edges.right, frame?.endInset() ?: 0),
+                        maxOf(context.dp(24), edges.bottom + context.dp(8))
+                    )
+                    view.layoutParams = params
+                }
+                insets
+            }
+            ViewCompat.requestApplyInsets(it)
         }
         map.addOnCameraMoveListener(cameraListener)
         // Zoomed so the circle fits comfortably.
