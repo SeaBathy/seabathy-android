@@ -288,7 +288,9 @@ class NavigationFeature(
         frame?.onChange(placeTop)
         frame?.clearSides(navHud.view, activity.dp(8), activity.dp(8))
         frame?.clearSides(statusChips, activity.dp(10), 0)
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeCompass() }
+        // After every layout, not only when the screen's size changes: switching the rail's side or the
+        // sideways layout in Settings moves the compass's corner and the views above it without a rotation.
+        root.viewTreeObserver.addOnGlobalLayoutListener { placeCompass() }
 
         views.btnRouteUndo.setOnClickListener { routes.undo(); refreshRoute() }
         views.btnRouteClear.setOnClickListener { routes.clear(); refreshRoute() }

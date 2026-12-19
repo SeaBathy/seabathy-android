@@ -114,11 +114,15 @@ object InsetBinder {
     private fun applyStartMargin(host: View, frame: ChartFrame?) {
         val params = host.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val start = params.marginStart
+        val end = params.marginEnd
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { margins ->
                 val side = start + maxOf(edges(insets).left, frame?.startInset() ?: 0)
-                if (margins.marginStart != side) {
+                // The full credit line wraps before a side rail on the right instead of running under it.
+                val endSide = end + (frame?.endInset() ?: 0)
+                if (margins.marginStart != side || margins.marginEnd != endSide) {
                     margins.marginStart = side
+                    margins.marginEnd = endSide
                     view.layoutParams = margins
                 }
             }
