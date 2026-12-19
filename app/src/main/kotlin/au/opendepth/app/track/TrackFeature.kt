@@ -231,6 +231,9 @@ class TrackFeature(
         chip.visibility = View.VISIBLE
     }
 
+    /** For the map key: a track is on the chart (shown or recording), and whether it is coloured by speed. */
+    val keyState: Pair<Boolean, Boolean> get() = (shownId != null || TrackRecorder.isRecording(activity)) to speedColours
+
     /** Redraws the trails after a style rebuild. */
     fun refreshMap() {
         applySpeedColours()

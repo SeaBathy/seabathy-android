@@ -84,6 +84,38 @@ class PanelDialogs(private val context: Context) {
         setOnClickListener { onClick() }
     }
 
+    /**
+     * A settings row ([row]) with a "?" at its end that opens what the row's layer is ([onInfo]):
+     * tapping the row itself still does [onClick]. The row's text is [infoRowLabel].
+     */
+    fun rowWithInfo(
+        title: String,
+        value: String = "",
+        onInfo: () -> Unit,
+        onClick: () -> Unit
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
+        addView(row(title, value, onClick = onClick).apply { background = null },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(TextView(context).apply {
+            text = "?"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "About $title"
+            setTextColor(palette.primaryText)
+            background = context.roundedBackground(palette.surface, palette.border, UiRadius.CONTROL)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onInfo() }
+        }, LinearLayout.LayoutParams(context.dp(40), context.dp(40)).apply { marginEnd = context.dp(10) })
+    }
+
+    /** The text of a [rowWithInfo] row, to change its value later. */
+    fun infoRowLabel(row: LinearLayout): TextView = row.getChildAt(0) as TextView
+
     /** Adds [view] to [parent] with the standard row spacing. */
     fun addRow(parent: LinearLayout, view: View, bottomMarginDp: Int = 9) {
         parent.addView(

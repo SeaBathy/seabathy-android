@@ -17,6 +17,8 @@ internal fun tilePresetRow(
     palette: UiPalette,
     preset: XyzTilePreset,
     actionLabel: String,
+    /** A "?" before the action that says what the map is ("About this layer"); none when null. */
+    onInfo: (() -> Unit)? = null,
     onChoose: () -> Unit
 ): View = LinearLayout(context).apply {
     orientation = LinearLayout.HORIZONTAL
@@ -54,6 +56,22 @@ internal fun tilePresetRow(
         },
         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     )
+
+    onInfo?.let { info ->
+        addView(
+            TextView(context).apply {
+                text = "?"
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                contentDescription = "About ${preset.label}"
+                setTextColor(palette.primaryText)
+                background = context.roundedBackground(palette.surface, palette.border, UiRadius.CONTROL)
+                setOnClickListener { info() }
+            },
+            LinearLayout.LayoutParams(context.dp(36), context.dp(36)).apply { marginEnd = context.dp(8) }
+        )
+    }
 
     addView(
         TextView(context).apply {

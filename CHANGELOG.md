@@ -182,6 +182,13 @@
   chart keeps its full height. Automatic uses it on a phone on its side but not a tablet; Always
   side rail when sideways, or Top bar always. The tide chip, values box, cards and credits keep
   clear of it.
+- **Guided tour** on first start (replay in Settings > About), **About this layer** on every layer,
+  and a **Map key** for the layers that are on. The tour points at each main button in turn (Skip
+  ends it). About this layer says what a layer shows, where it comes from, how fresh it is and what
+  to keep in mind, with its credit: ABOUT on each layer in the Layers drawer, "?" on the Settings >
+  Australia rows, Where the detail is and the online map layers, and "i" on the sea conditions card.
+  The Map key (beside Settings in the Layers drawer, or tap the sea conditions' colour key) shows
+  what each colour, line and mark on the chart means, in the same colours the chart uses.
 
 ## 1.6.3 — 2026-12-17
 

@@ -131,7 +131,7 @@ class TimeMarksView(
 
     override fun performClick(): Boolean = super.performClick()
 
-    private companion object {
+    internal companion object {
         const val DAY_MS = 86_400_000L
         const val TOUCH_DP = 14
         const val PAST = 0xFF2A323C.toInt()

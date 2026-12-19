@@ -36,7 +36,9 @@ class LayerPanelBinder(
     /** A chart layer's settings, to make it again with changes. */
     private val onEditChart: ((OverlayLayer) -> Unit)? = null,
     /** Shares a chart layer as a GeoJSON file. */
-    private val onShareChart: ((OverlayLayer) -> Unit)? = null
+    private val onShareChart: ((OverlayLayer) -> Unit)? = null,
+    /** "About this layer": what it shows, where from, how fresh. */
+    private val onAbout: ((OverlayLayer) -> Unit)? = null
 ) {
     private val palette = AppTheme.palette
 
@@ -224,28 +226,14 @@ class LayerPanelBinder(
             // Up and down only when there's somewhere to go: none with one layer, and the top
             // layer's ▲ and the bottom layer's ▼ are dimmed.
             val stack = controller.stackTopFirst
-            if (stack.size > 1) {
-                val index = stack.indexOfFirst { it.id == layer.id }
-                addView(chip("▲", "Move ${layer.name} up") { controller.move(layer.id, 1) }.apply { setUsable(index > 0) })
-                addView(chip("▼", "Move ${layer.name} down") { controller.move(layer.id, -1) }.apply { setUsable(index < stack.size - 1) })
+            val index = stack.indexOfFirst { it.id == layer.id }
+            val labels = topRowLabels(stack.size, onAbout != null)
+            val firstRight = labels.first { it != UP && it != DOWN }
+            for (label in labels) {
+                // Up and down on the left, the rest on the right.
+                if (label == firstRight) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                addTopChip(label, layer, index, stack.size)
             }
-
-            addView(
-                View(context),
-                LinearLayout.LayoutParams(0, 1, 1f)
-            )
-
-            addView(chip("RENAME", "Rename ${layer.name}") { renameLayer(layer) })
-
-            addView(
-                chip("REMOVE", "Remove ${layer.name}", destructive = true) {
-                    panels.confirm(
-                        title = "Remove ${layer.name}?",
-                        message = "Remove this layer from the map? Your original file is not deleted.",
-                        confirmLabel = "Remove"
-                    ) { controller.remove(layer.id) }
-                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = 0 }
-            )
         })
 
         // Depth layers: their own tools on a second row (a hidden one too, though its file is closed),
@@ -287,6 +275,25 @@ class LayerPanelBinder(
                     addView(wideChip(chip("SHARE", "Share ${layer.name} as a GeoJSON file") { share(layer) }, last = true))
                 }
             })
+        }
+    }
+
+    /** One chip of a layer's first row ([topRowLabels]). */
+    private fun LinearLayout.addTopChip(label: String, layer: OverlayLayer, index: Int, stackSize: Int) {
+        when (label) {
+            UP -> addView(chip(UP, "Move ${layer.name} up") { controller.move(layer.id, 1) }.apply { setUsable(index > 0) })
+            DOWN -> addView(chip(DOWN, "Move ${layer.name} down") { controller.move(layer.id, -1) }.apply { setUsable(index < stackSize - 1) })
+            ABOUT -> addView(chip(ABOUT, "About ${layer.name}") { onAbout?.invoke(layer) })
+            RENAME -> addView(chip(RENAME, "Rename ${layer.name}") { renameLayer(layer) })
+            REMOVE -> addView(
+                chip(REMOVE, "Remove ${layer.name}", destructive = true) {
+                    panels.confirm(
+                        title = "Remove ${layer.name}?",
+                        message = "Remove this layer from the map? Your original file is not deleted.",
+                        confirmLabel = "Remove"
+                    ) { controller.remove(layer.id) }
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = 0 }
+            )
         }
     }
 
@@ -376,6 +383,25 @@ class LayerPanelBinder(
     internal companion object {
         const val OPACITY_STEPS = 100
         const val MAX_NAME_LENGTH = 60
+        const val UP = "▲"
+        const val DOWN = "▼"
+        const val ABOUT = "ABOUT"
+        const val RENAME = "RENAME"
+        const val REMOVE = "REMOVE"
+
+        /**
+         * The chips on a layer's first row, left to right: up and down when there is more than
+         * one layer, then (after a gap) ABOUT when it can be shown, RENAME and REMOVE.
+         */
+        fun topRowLabels(stackSize: Int, about: Boolean): List<String> = buildList {
+            if (stackSize > 1) {
+                add(UP)
+                add(DOWN)
+            }
+            if (about) add(ABOUT)
+            add(RENAME)
+            add(REMOVE)
+        }
 
         fun formatOpacity(fraction: Float): String =
             "${(fraction.coerceIn(0f, 1f) * 100).roundToInt()}%"

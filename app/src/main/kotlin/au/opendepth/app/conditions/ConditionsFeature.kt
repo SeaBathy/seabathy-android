@@ -102,6 +102,10 @@ class ConditionsFeature(
         fun barTimeChanged() {}
         /** The tide at [millis] for the values box's Tide line, when a tide curve is loaded; null otherwise. */
         fun tideAt(millis: Long): au.opendepth.app.tides.TideBoxLine.Line? = null
+        /** "About this layer" for the sea map shown (the card's info button). */
+        fun aboutLayer(choice: ColourChoice) {}
+        /** The map key, from a tap on the card's colour key. */
+        fun showMapKey() {}
     }
 
     private val store = ConditionsStore(File(activity.filesDir, "conditions"))
@@ -374,6 +378,8 @@ class ConditionsFeature(
     private val legendHigh = legendLabel(Gravity.END)
     private val legend = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
+        contentDescription = "Colour key: tap for the map key"
+        setOnClickListener { callbacks.showMapKey() }
         addView(legendBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, activity.dp(8)).apply { topMargin = activity.dp(4) })
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -454,6 +460,7 @@ class ConditionsFeature(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(smallButton("i") { callbacks.aboutLayer(colour) }.apply { contentDescription = "About this sea map" })
             addView(smallButton("⚙") { show() }.apply { contentDescription = "Sea conditions settings" })
             addView(smallButton("✕") { setShown(false) }.apply { contentDescription = "Hide sea conditions" })
         }
@@ -1801,6 +1808,26 @@ class ConditionsFeature(
         TimeLine.Phase.NOW -> " (now)"
         TimeLine.Phase.HINDCAST -> " (hindcast)"
         TimeLine.Phase.FORECAST -> ""
+    }
+
+    /**
+     * What the map key needs ([au.opendepth.app.ui.MapKey.Sea]): the colours with their key as the
+     * card shows them, the kinds of line on the map and whether the time bar shows; null while the
+     * sea conditions are hidden.
+     */
+    fun keySnapshot(): au.opendepth.app.ui.MapKey.Sea? {
+        val a = area ?: return null
+        if (!shown || released || card.visibility != View.VISIBLE) return null
+        val colours = legend.visibility == View.VISIBLE && colour != ColourChoice.NONE
+        val scale = if (colours) scaleFor(a, colour) else null
+        return au.opendepth.app.ui.MapKey.Sea(
+            choice = colour,
+            gradient = scale?.let { sc -> (0 until KEY_STEPS).map { sc.colourAt(it / (KEY_STEPS - 1.0)) } },
+            low = legendLow.text.toString(),
+            high = legendHigh.text.toString(),
+            lineKinds = au.opendepth.app.ui.MapKey.kindsIn(shownContours),
+            timeBar = timeRow.visibility == View.VISIBLE
+        )
     }
 
     /**
@@ -3308,17 +3335,17 @@ class ConditionsFeature(
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
             ).withFilter(Expression.all(isLine, kindIn(ContourKinds.TEMPERATURE))))
             add(LineLayer(CONTOUR_LINE_LAYER, CONTOUR_SOURCE).withProperties(
-                PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xE60B1622.toInt()),
+                PropertyFactory.lineColor(Expression.match(kind, Expression.color(TEMP_LINE_COLOUR),
                     Expression.stop("minor", Expression.color(0xCC0B1622.toInt())),
-                    Expression.stop("band", Expression.color(0xFFFFFFFF.toInt())),
-                    Expression.stop("warm", Expression.color(0xFF8E1616.toInt())),
+                    Expression.stop("band", Expression.color(BAND_LINE_COLOUR)),
+                    Expression.stop("warm", Expression.color(WARM_EDDY_COLOUR)),
                     Expression.stop("warm_light", Expression.color(0xE6FFFFFF.toInt())))),
                 PropertyFactory.lineWidth(width(1.1f, "minor" to 0.6f, "band" to 2.4f, "warm" to 1.5f, "warm_light" to 1.3f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
             ).withFilter(Expression.all(isLine, kindIn(ContourKinds.LINES))))
             add(LineLayer(CONTOUR_DASH_LAYER, CONTOUR_SOURCE).withProperties(
-                PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xFF1B3A8C.toInt()),
+                PropertyFactory.lineColor(Expression.match(kind, Expression.color(COLD_EDDY_COLOUR),
                     Expression.stop("cold_light", Expression.color(0xE6FFFFFF.toInt())))),
                 PropertyFactory.lineWidth(width(1.5f, "cold_light" to 1.3f)),
                 PropertyFactory.lineDasharray(arrayOf(3f, 2f))
@@ -3326,8 +3353,8 @@ class ConditionsFeature(
             // Eddy forecast paths: thin dashes, red and blue on the sea level map, light over the others.
             add(LineLayer(EDDY_PATH_LAYER, CONTOUR_SOURCE).withProperties(
                 PropertyFactory.lineColor(Expression.match(kind, Expression.color(0xE6FFFFFF.toInt()),
-                    Expression.stop("path_warm", Expression.color(0xFFD8281E.toInt())),
-                    Expression.stop("path_cold", Expression.color(0xFF1E4FD8.toInt())))),
+                    Expression.stop("path_warm", Expression.color(WARM_PATH_COLOUR)),
+                    Expression.stop("path_cold", Expression.color(COLD_PATH_COLOUR)))),
                 PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(5, 1.2f), Expression.stop(11, 2.4f))),
                 PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -3711,9 +3738,18 @@ class ConditionsFeature(
         private const val CONTOUR_MEET_CASING_LAYER = "conditions-meet-casing"
         private const val CONTOUR_MEET_LAYER = "conditions-meet"
         /** The lines where the currents meet: a lime no sea map's colours use. */
-        private const val MEET_COLOUR = 0xFFC6FF3D.toInt()
+        internal const val MEET_COLOUR = 0xFFC6FF3D.toInt()
+        /** Steps along the map key's colour bar. */
+        private const val KEY_STEPS = 16
         /** The fronts' colour: a magenta no sea map's colours use. */
-        private const val FRONT_COLOUR = 0xFFFF2BD0.toInt()
+        internal const val FRONT_COLOUR = 0xFFFF2BD0.toInt()
+        /** Temperature lines, the target band's edges, and eddy outlines and paths (also the map key's, see ui/MapKey). */
+        internal const val TEMP_LINE_COLOUR = 0xE60B1622.toInt()
+        internal const val BAND_LINE_COLOUR = 0xFFFFFFFF.toInt()
+        internal const val WARM_EDDY_COLOUR = 0xFF8E1616.toInt()
+        internal const val COLD_EDDY_COLOUR = 0xFF1B3A8C.toInt()
+        internal const val WARM_PATH_COLOUR = 0xFFD8281E.toInt()
+        internal const val COLD_PATH_COLOUR = 0xFF1E4FD8.toInt()
         /** Sea level lines drawn round eddies, cm from average. */
         private val EDDY_LEVELS_CM = doubleArrayOf(-30.0, -20.0, -10.0, 10.0, 20.0, 30.0)
         private const val KEY_CONTOUR_STEP = "conditions_contour_step"

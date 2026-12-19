@@ -17,6 +17,8 @@
     <string name="section_map_layers">Map layers</string>
     <string name="section_waypoints">Waypoints</string>
     <string name="section_basemap">Basemap</string>
+    <string name="action_map_key">Map key</string>
+    <string name="cd_map_key">Map key: what the colours and marks on the chart mean</string>
     <string name="action_settings">Settings</string>
 
     <!-- Cards -->

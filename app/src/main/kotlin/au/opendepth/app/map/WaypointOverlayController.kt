@@ -281,7 +281,7 @@ class WaypointOverlayController(
         Expression.stop(LABEL_MIN_ZOOM + LABEL_FADE_IN_SPAN, 1f)
     )
 
-    private companion object {
+    internal companion object {
         const val TAG = "SeaBathyWaypoints"
         const val WHITE = "#FFFFFF"
         const val BLACK = "#000000"

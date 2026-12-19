@@ -91,7 +91,9 @@ class SettingsPanel(
         /** The offline test is on (no internet used). */
         val offlineTestOn: () -> Boolean = { false },
         /** Turns the offline test on (after asking) or off. */
-        val onOfflineTest: (() -> Unit)? = null
+        val onOfflineTest: (() -> Unit)? = null,
+        /** Shows the guided tour again (Settings > About). */
+        val onGuidedTour: (() -> Unit)? = null
     )
 
     /**
@@ -337,7 +339,7 @@ class SettingsPanel(
             callbacks.detailMap?.let { detail ->
                 fun detailLabel() = if (detail.always) "On: coloured by how sharp the depth data is" else "Off: shown while you draw a seabed box"
                 lateinit var detailRow: TextView
-                detailRow = panels.row("Where the detail is", detailLabel()) {
+                panels.rowWithInfo("Where the detail is", detailLabel(), onInfo = { LayerExplainers.show(context, LayerExplainers.DETAIL_MAP) }) {
                     panels.showChoicePanel(
                         title = "Where the detail is",
                         labels = listOf("Off", "On"),
@@ -346,7 +348,10 @@ class SettingsPanel(
                         detail.setAlways(index == 1)
                         detailRow.text = "Where the detail is\n${detailLabel()}"
                     }
-                }.also { panels.addRow(body, it) }
+                }.also {
+                    detailRow = panels.infoRowLabel(it)
+                    panels.addRow(body, it)
+                }
             }
             panels.addRow(
                 body,
@@ -504,7 +509,9 @@ class SettingsPanel(
                 )
             )
             callbacks.zones?.let { zones ->
-                panels.addRow(body, panels.row("Marine park zones", zones.mode.label + if (zones.mode == au.opendepth.app.map.ZoneMode.OFF) ": no-take zones in green" else "") {
+                fun about(e: Explainer) = { LayerExplainers.show(context, e) }
+                panels.addRow(body, panels.rowWithInfo("Marine park zones", zones.mode.label + if (zones.mode == au.opendepth.app.map.ZoneMode.OFF) ": no-take zones in green" else "",
+                    onInfo = about(LayerExplainers.ZONES)) {
                     val modes = au.opendepth.app.map.ZoneMode.entries
                     panels.showChoicePanel("Marine park zones", modes.map { it.label }, modes.indexOf(zones.mode)) { i ->
                         fun set() {
@@ -515,12 +522,13 @@ class SettingsPanel(
                         if (modes[i] != au.opendepth.app.map.ZoneMode.OFF && !zones.acknowledged) callbacks.confirmZones { set() } else set()
                     }
                 })
-                panels.addRow(body, panels.row("Reef and island names", if (zones.names) "On" else "Off: named reefs, islands, shoals and banks") {
+                panels.addRow(body, panels.rowWithInfo("Reef and island names", if (zones.names) "On" else "Off: named reefs, islands, shoals and banks",
+                    onInfo = about(LayerExplainers.NAMES)) {
                     zones.setNames(!zones.names)
                     callbacks.onZonesChanged()
                     reopen()
                 })
-                panels.addRow(body, panels.row("Boat ramps", if (zones.ramps) "On" else "Off") {
+                panels.addRow(body, panels.rowWithInfo("Boat ramps", if (zones.ramps) "On" else "Off", onInfo = about(LayerExplainers.RAMPS)) {
                     zones.setRamps(!zones.ramps)
                     callbacks.onZonesChanged()
                     reopen()
@@ -531,26 +539,32 @@ class SettingsPanel(
                 })
             }
             callbacks.fishing?.let { fishing ->
-                fun toggle(title: String, on: Boolean, off: String, set: (Boolean) -> Unit) =
-                    panels.addRow(body, panels.row(title, if (on) "On" else "Off: $off") {
+                fun toggle(id: String, title: String, on: Boolean, off: String, set: (Boolean) -> Unit) {
+                    val onClick = {
                         set(!on)
                         callbacks.onZonesChanged()
                         reopen()
-                    })
-                toggle("Shipwrecks", fishing.wrecks, "about 5,700 wrecks. Many positions are approximate", fishing::setWrecks)
-                toggle("Artificial reefs", fishing.reefs, "reefs built for fishing in Queensland, and the Gold Coast reef", fishing::setReefs)
-                toggle("Shark nets and drumlines", fishing.sharkGear, "Queensland Shark Control Program gear", fishing::setSharkGear)
-                toggle("Fishing closures", fishing.closures,
+                    }
+                    val row = LayerExplainers.forFishing(id)?.let { e ->
+                        panels.rowWithInfo(title, if (on) "On" else "Off: $off", onInfo = { LayerExplainers.show(context, e) }, onClick = onClick)
+                    } ?: panels.row(title, if (on) "On" else "Off: $off", onClick = onClick)
+                    panels.addRow(body, row)
+                }
+                toggle(LayerExplainers.WRECKS, "Shipwrecks", fishing.wrecks, "about 5,700 wrecks. Many positions are approximate", fishing::setWrecks)
+                toggle(LayerExplainers.REEFS, "Artificial reefs", fishing.reefs, "reefs built for fishing in Queensland, and the Gold Coast reef", fishing::setReefs)
+                toggle(LayerExplainers.SHARK_GEAR, "Shark nets and drumlines", fishing.sharkGear, "Queensland Shark Control Program gear", fishing::setSharkGear)
+                toggle(LayerExplainers.CLOSURES, "Fishing closures", fishing.closures,
                     "closed areas, fishing limits, no-anchoring and fish habitat areas (Qld, WA, Great Barrier Reef)", fishing::setClosures)
-                toggle("NSW seabed reefs", fishing.nswReefs,
+                toggle(LayerExplainers.NSW_REEFS, "NSW seabed reefs", fishing.nswReefs,
                     "reef mapped from lidar and sonar. Loads as you zoom in, kept for offline", fishing::setNswReefs)
-                toggle("Seagrass", fishing.seagrass, "mapped seagrass beds (Seamap Australia). Online only", fishing::setSeagrass)
-                toggle("Seabed samples (mud, sand, gravel)", fishing.seabedSamples,
+                toggle(LayerExplainers.SEAGRASS, "Seagrass", fishing.seagrass, "mapped seagrass beds (Seamap Australia). Online only", fishing::setSeagrass)
+                toggle(LayerExplainers.SEABED_SAMPLES, "Seabed samples (mud, sand, gravel)", fishing.seabedSamples,
                     "Geoscience Australia samples. Load as you zoom in, kept for offline", fishing::setSeabedSamples)
             }
-            rows[ROW_NAV_MARKS] = panels.row(
+            panels.rowWithInfo(
                 "Buoys and beacons (beta)",
-                if (callbacks.showNavMarks()) "On" else "Off"
+                if (callbacks.showNavMarks()) "On" else "Off",
+                onInfo = { LayerExplainers.show(context, LayerExplainers.NAV_MARKS) }
             ) {
                 panels.showChoicePanel(
                     title = "Buoys and beacons (beta)",
@@ -559,7 +573,10 @@ class SettingsPanel(
                 ) { index ->
                     callbacks.onShowNavMarksChanged(index == 1) { refresh() }
                 }
-            }.also { panels.addRow(body, it) }
+            }.also {
+                rows[ROW_NAV_MARKS] = panels.infoRowLabel(it)
+                panels.addRow(body, it)
+            }
         }
 
         fun dataAndBackup(body: android.widget.LinearLayout) {
@@ -623,6 +640,12 @@ class SettingsPanel(
                     openLink(AppLinks.GUIDE_URL)
                 }
             )
+            callbacks.onGuidedTour?.let { tour ->
+                panels.addRow(body, panels.row("Guided tour", "A quick look at the main buttons on the chart") {
+                    closeAll()
+                    tour()
+                })
+            }
             panels.addRow(
                 body,
                 panels.row("Share SeaBathy", "Send a link to a friend or your fishing club") {
@@ -667,8 +690,8 @@ class SettingsPanel(
             Triple("Waypoints and backup", "Backup, photos, GPX and KML, storage, debug log", ::dataAndBackup),
             Triple(
                 "About",
-                if (au.opendepth.app.BuildConfig.PLAY_STORE) "Help, share, rate, safety and terms, privacy, licences"
-                else "Help, share, safety and terms, privacy, licences",
+                if (au.opendepth.app.BuildConfig.PLAY_STORE) "Help, guided tour, share, rate, safety and terms, privacy, licences"
+                else "Help, guided tour, share, safety and terms, privacy, licences",
                 ::about
             )
         )

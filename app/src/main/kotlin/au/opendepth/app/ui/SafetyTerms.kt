@@ -60,8 +60,12 @@ object SafetyTerms {
 
     fun accepted(prefs: SharedPreferences) = prefs.getInt(KEY, 0) >= VERSION
 
-    /** Shows the agreement if it hasn't been accepted yet; it can't be dismissed without a choice. */
-    fun showIfNeeded(activity: Activity, prefs: SharedPreferences) {
+    /**
+     * Shows the agreement if it hasn't been accepted yet; it can't be dismissed without a choice.
+     * [onAgreed] runs after "I agree" closes the card, with the version agreed before (0 on a
+     * fresh install): the guided tour starts from there.
+     */
+    fun showIfNeeded(activity: Activity, prefs: SharedPreferences, onAgreed: ((termsBefore: Int) -> Unit)? = null) {
         if (accepted(prefs) || activity.isFinishing) return
         val card = InfoCard(activity).apply {
             badge = "Before you start"
@@ -71,7 +75,9 @@ object SafetyTerms {
             extra = fullTermsRow(activity)
             actions += InfoCard.Action("Close app") { activity.finish() }
             actions += InfoCard.Action("I agree", primary = true) {
+                val before = prefs.getInt(KEY, 0)
                 prefs.edit().putInt(KEY, VERSION).apply()
+                onAgreed?.invoke(before)
             }
         }
         card.show().apply {

@@ -409,6 +409,9 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Waypoints with icons, colours, notes, groups, search and sorting by name, nearest or newest, grouped into numbered circles when zoomed out; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
 - A scale bar, a course arrow on the boat, and a storage screen showing what the app keeps
 - A side rail when the phone is on its side, for phones mounted at the helm: the buttons run down one side (MOB at the foot) so the chart keeps its full height (Settings → Map display → Sideways layout, Rail side)
+- A guided tour of the main buttons on first start (again from Settings > About), "About this layer"
+  on every layer (what it shows, where from, how fresh, with its credit) and a Map key for the
+  colours, lines and marks of the layers that are on
 - Licences and credits screen in Settings
 </details>
 

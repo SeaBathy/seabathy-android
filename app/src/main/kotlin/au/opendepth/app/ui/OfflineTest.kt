@@ -325,7 +325,7 @@ class OfflineTest(
         else topBar.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "OfflineTest"
         const val MAX_ROWS = 24
         /** The timer fires a moment after the end, so the gate already reads off. */

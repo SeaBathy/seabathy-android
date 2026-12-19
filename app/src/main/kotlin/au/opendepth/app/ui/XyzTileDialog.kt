@@ -45,7 +45,8 @@ class XyzTileDialog(
         XyzTilePresets.ALL.forEach { preset ->
             panels.addRow(
                 body,
-                tilePresetRow(context, palette, preset, actionLabel = "ADD") {
+                tilePresetRow(context, palette, preset, actionLabel = "ADD",
+                    onInfo = LayerExplainers.forPreset(preset.id)?.let { e -> { LayerExplainers.show(context, e) } }) {
                     dialog.dismiss()
                     callbacks.onAddPreset(preset)
                 }

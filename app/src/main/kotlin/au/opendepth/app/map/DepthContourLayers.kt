@@ -371,7 +371,7 @@ class DepthContourLayers(
         )
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "DepthContours"
         const val LINE_COLOUR = "#05121F"
 

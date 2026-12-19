@@ -277,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         preferences = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
         views = MainViews(this)
         // The one agreement that covers every feature (see SafetyTerms); posted so it sits above startup cards.
-        window.decorView.post { au.opendepth.app.ui.SafetyTerms.showIfNeeded(this, preferences) }
+        window.decorView.post { au.opendepth.app.ui.SafetyTerms.showIfNeeded(this, preferences) { mapGuide.onTermsAgreed(it) } }
         if (au.opendepth.app.backup.AppBackup.takeRestoreFailed(filesDir)) {
             DiagnosticLog.log(TAG, "the backup chosen before the restart couldn't be restored: nothing was changed")
             window.decorView.post { showAlert("Couldn't restore the backup, so nothing was changed. The phone may be short of space: free some and restore it again.") }
@@ -640,6 +640,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 override fun barTimeChanged() = navFeature.tides.refreshChip()
                 override fun tideAt(millis: Long) = navFeature.tides.boxLine(millis)
+                override fun aboutLayer(choice: au.opendepth.app.conditions.ColourChoice) = mapGuide.aboutColour(choice)
+                override fun showMapKey() = mapGuide.showMapKey()
             }
         )
         // The tide chip shows the tide at the time picked on the sea conditions time bar (the chip only).
@@ -766,7 +768,8 @@ class MainActivity : AppCompatActivity() {
             onShowLayer = ::showLayer,
             onFindStructure = fishingTools.structure::find,
             onEditChart = ::editChart,
-            onShareChart = ::shareChart
+            onShareChart = ::shareChart,
+            onAbout = { mapGuide.aboutLayer(it, overlays.isDepthLayer(it)) }
         )
 
         waypointEditDialog = WaypointEditDialog(this, panels, coordinateEditor, java.io.File(filesDir, PHOTOS_DIR))
@@ -1225,6 +1228,7 @@ class MainActivity : AppCompatActivity() {
     // Side panel actions ---------------------------------------------------
 
     private fun bindPanelActions() {
+        views.btnMapKey.setOnClickListener { mapGuide.showMapKey() }
         views.btnSettings.setOnClickListener {
             settingsPanel.show(
                 SettingsPanel.Callbacks(
@@ -1292,6 +1296,7 @@ class MainActivity : AppCompatActivity() {
                     detailMap = detailMap,
                     offlineTestOn = { offlineTest.isOn },
                     onOfflineTest = { sidePanel.close(); offlineTest.toggle() },
+                    onGuidedTour = { mapGuide.replayTour() },
                     confirmZones = ::confirmZones,
                     onZonesChanged = ::zonesChanged,
                     onShowNavMarksChanged = { wanted, done ->
@@ -1888,6 +1893,41 @@ class MainActivity : AppCompatActivity() {
     /** Where the depth data is sharp: in the seabed box pickers and Settings → Depths. */
     private lateinit var detailMap: au.opendepth.app.map.DetailMapLayer
     private var noTake: au.opendepth.app.map.NoTakeZones? = null
+
+    /** The guided tour, "About this layer" and the map key (see MapGuide). */
+    private val mapGuideLazy = lazy {
+        au.opendepth.app.ui.MapGuide(this, preferences, views, object : au.opendepth.app.ui.MapGuide.Sources {
+            override fun tideChip() = navFeature.tides.chipView
+            override fun seaBox() = conditions.boxView
+            override fun units() = navFeature.settings.units
+            override fun closePanels() {
+                panels.dismissAll()
+                sidePanel.close()
+            }
+            override fun keyState(): au.opendepth.app.ui.MapKey.State {
+                val (track, bySpeed) = navFeature.tracks.keyState
+                return au.opendepth.app.ui.MapKey.State(
+                    depthLayers = overlays.stackTopFirst.filter { it.visible && overlays.isDepthLayer(it) }.map {
+                        au.opendepth.app.ui.MapKey.DepthLayer(it.name, it.ramp ?: au.opendepth.app.model.DepthRampSettings(), it.contourSettings.on)
+                    },
+                    shallowMarkMetres = au.opendepth.app.geotiff.ShallowWater.markMetres,
+                    zoneMode = zones.mode, names = zones.names, ramps = zones.ramps,
+                    fishing = au.opendepth.app.ui.MapGuide.fishingOn(fishing),
+                    navMarks = navMarks.visible,
+                    detailMap = detailMap.shown,
+                    marks = au.opendepth.app.ui.MapKey.Marks(
+                        waypoints = waypointGroups.visible(waypointStore.all).isNotEmpty(), clusters = waypointOverlay.clustering,
+                        route = routeController.routePoints.isNotEmpty(), navigating = navFeature.isNavigating,
+                        track = track, trackBySpeed = bySpeed,
+                        catches = catchLog.shownOnChart && catchLog.store.all.isNotEmpty()
+                    ),
+                    sea = conditions.keySnapshot(),
+                    offlineTest = au.opendepth.app.util.NetworkGate.offlineTest
+                )
+            }
+        })
+    }
+    private val mapGuide by mapGuideLazy
 
     /** Settings → Online and offline maps → Offline test: made at the first style, when everything it reads is ready. */
     private val offlineTestLazy = lazy {
@@ -2741,6 +2781,7 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onPause() {
+        if (mapGuideLazy.isInitialized()) mapGuide.stopTour()
         mapHolder.map?.cameraPosition?.let {
             cameraSettings.saveCameraPosition(it)
             // Also in the main settings, once per pause (not every 10 s): a backup takes the chart's place from there.
@@ -2815,6 +2856,7 @@ class MainActivity : AppCompatActivity() {
     /** Not recreated on rotation (see the manifest): the top bar becomes a side rail, or back. */
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (mapGuideLazy.isInitialized()) mapGuide.stopTour()
         if (::helm.isInitialized) helm.apply(newConfig)
     }
 

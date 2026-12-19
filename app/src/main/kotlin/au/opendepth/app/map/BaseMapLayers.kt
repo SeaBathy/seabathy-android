@@ -23,11 +23,12 @@ import org.maplibre.android.style.sources.GeoJsonSource
  */
 object BaseMapLayers {
 
-    private const val ACCENT = "#00C8B4"
+    /** The route's colour (and the map key's, see ui/MapKey). */
+    internal const val ACCENT = "#00C8B4"
     private const val MEASURE = "#F59E0B"
-    private const val NAV = "#E040FB"
+    internal const val NAV = "#E040FB"
     private const val WHITE = "#FFFFFF"
-    private const val TRACK = "#F43F5E"
+    internal const val TRACK = "#F43F5E"
 
     // A dark outline under the route and measure lines: without it a teal
     // route vanishes over teal depth colours (and amber over amber).
