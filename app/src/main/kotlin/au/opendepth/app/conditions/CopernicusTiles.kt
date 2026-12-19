@@ -98,9 +98,15 @@ object CopernicusTiles {
         }
     }
 
-    /** A failure that says the server is down or swamped: it's left alone for a while ([ConditionsClient.HOST_DOWN_MS]). */
+    /**
+     * A failure that says the server is down or swamped: it's left alone for a while
+     * ([ConditionsClient.HOST_DOWN_MS]). A name that didn't look up counts (a lookup that hangs
+     * would hold up every picture), but not the offline test's: that's the phone, not the server.
+     * See [ConditionsClient.connectionBack] for a name that didn't look up for want of signal.
+     */
     fun isHostTrouble(e: Throwable): Boolean =
-        e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.UnknownHostException ||
+        e is java.net.SocketTimeoutException || e is java.net.ConnectException ||
+            (e is java.net.UnknownHostException && e !is au.opendepth.app.util.NetworkGate.OfflineTestException) ||
             e is ConditionsClient.ServiceBusyException || e is ConditionsClient.ServiceLimitException
 
     /** [url]'s bytes, asked for again after a pause while the service says it's busy. */

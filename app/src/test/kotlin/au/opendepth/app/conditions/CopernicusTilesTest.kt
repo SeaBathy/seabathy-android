@@ -264,4 +264,12 @@ class CopernicusTilesTest {
         assertTrue(values.all { kotlin.math.abs(it - expected) < 1e-6f })
         assertEquals(1, picture.days)
     }
+
+    @Test
+    fun `the offline test isn't counted against the server`() {
+        assertTrue(!CopernicusTiles.isHostTrouble(au.opendepth.app.util.NetworkGate.OfflineTestException(null)))
+        assertTrue(CopernicusTiles.isHostTrouble(java.net.UnknownHostException(CopernicusTiles.HOST)))
+        assertTrue(CopernicusTiles.isHostTrouble(java.net.SocketTimeoutException()))
+        assertTrue(CopernicusTiles.isHostTrouble(java.net.ConnectException()))
+    }
 }

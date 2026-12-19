@@ -345,6 +345,12 @@ class ConditionsFeature(
     /** Counts each look at the marks, so a slower, older one never replaces a newer one's lines. */
     private var marksAsked = 0
     private val marksRefresh = Runnable { refreshMarkLabels() }
+    /**
+     * The marks on screen as last asked of the map. A step of the time bar or of play redraws
+     * but doesn't change them: asking the map again each time (a search of the whole screen per
+     * layer, on the main thread) made play and dragging stutter where there are many wrecks.
+     */
+    private val markQuery = ReusedQuery<MarkQuery?>(MARK_QUERY_REUSE_MS) { android.os.SystemClock.uptimeMillis() }
 
     /** When the box was last filled during a move (uptime), see [BOX_MOVE_MS]. */
     private var boxMovedAt = 0L
@@ -724,6 +730,7 @@ class ConditionsFeature(
         // Every change of the camera, however it came about: a mouse wheel moves the map with no
         // gesture, so nothing says it has come to rest. A moment after the last change counts as that.
         (mapView as? org.maplibre.android.maps.MapView)?.addOnCameraDidChangeListener {
+            markQuery.forget()
             ticker.removeCallbacks(cameraSettled)
             ticker.postDelayed(cameraSettled, CAMERA_SETTLE_MS)
         }
@@ -839,6 +846,7 @@ class ConditionsFeature(
      */
     fun marksChanged() {
         if (released) return
+        markQuery.forget()
         ticker.removeCallbacks(marksRefresh)
         ticker.postDelayed(marksRefresh, MARKS_CHANGED_MS)
         ticker.postDelayed(marksRefresh, MARKS_CHANGED_LATE_MS)
@@ -867,6 +875,9 @@ class ConditionsFeature(
      * only a return from offline (seen by [online]) checks straight away.
      */
     fun onConnectivityRestored() {
+        // Said on every change of network too: a server whose name didn't look up a moment ago
+        // (no signal) is asked again at the next update, whether or not offline was seen.
+        client.connectionBack()
         if (!wasOffline) return
         wasOffline = false
         onlineAt = 0L
@@ -968,6 +979,7 @@ class ConditionsFeature(
         }.onFailure { DiagnosticLog.logError(TAG, "installing arrow layer FAILED", it) }
         installContourLayers(style)
         installMarkLabels(style)
+        markQuery.forget()
         // A new style starts with an empty source.
         shownContours = null
         shownArrows = null
@@ -998,6 +1010,7 @@ class ConditionsFeature(
         cameraListening = true
         map.addOnCameraMoveListener {
             flowLines.cameraMoved()
+            markQuery.forget()
             // A move calls this up to 30 times a second; the box keeps up a few times a second, and
             // is filled once more when the map stops (cameraSettled).
             val now = android.os.SystemClock.uptimeMillis()
@@ -1147,8 +1160,9 @@ class ConditionsFeature(
         drawingKey = key
         drawingArrows = arrowChoice
         drawingStyle = directionStyle
-        // The marks on screen now (asked of the map here, on the main thread), read for the same time as the arrows.
-        val marks = markCandidates()
+        // The marks on screen (asked of the map on the main thread, again only when they may have
+        // changed), read for the same time as the arrows.
+        val marks = markQuery.get(::markCandidates)
         val markFormat = NavFormat(u)
         val marksTicket = ++marksAsked
         drawJob?.cancel()
@@ -1234,7 +1248,7 @@ class ConditionsFeature(
     private fun refreshMarkLabels() {
         val a = area
         if (!shown || a == null || released) return
-        val q = markCandidates()
+        val q = markQuery.fresh(::markCandidates)
         val time = timeMillis
         val format = NavFormat(units())
         val ticket = ++marksAsked
@@ -2963,6 +2977,7 @@ class ConditionsFeature(
         panels.addRow(body, panels.row("Readings at marks", if (markReadings) "On: sea temperature, current and wind at waypoints, wrecks and artificial reefs on screen (zoomed in)" else "Off") {
             markReadings = !markReadings
             preferences.edit().putBoolean(KEY_MARK_READINGS, markReadings).apply()
+            markQuery.forget()
             if (markReadings) refreshMarkLabels() else showMarks(MapLayerIds.EMPTY_GEOJSON, ++marksAsked)
             refreshDialog()
         })
@@ -3683,6 +3698,8 @@ class ConditionsFeature(
         /** After a change to the marks, they're looked at again this soon, and once more later for a layer still being drawn. */
         private const val MARKS_CHANGED_MS = 400L
         private const val MARKS_CHANGED_LATE_MS = 2_500L
+        /** The marks on screen are asked of the map again after this at the latest, for a layer drawn a moment late. */
+        private const val MARK_QUERY_REUSE_MS = 2_000L
         private const val KEY_SPOT_GPS = "conditions_spot_gps"
         private const val KEY_SPOT = "conditions_spot"
         private const val KEY_AUTO = "conditions_keep_updated"

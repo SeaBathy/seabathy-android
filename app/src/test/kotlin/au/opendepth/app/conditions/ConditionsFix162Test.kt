@@ -128,6 +128,32 @@ class ConditionsFix162Test {
         assertEquals(SatelliteGrid.NASA, first.source)
         client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
         assertEquals(1, copernicus)
+        // The connection came back: it was the phone's signal, so the server is asked again.
+        client.connectionBack()
+        client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        assertEquals(2, copernicus)
+    }
+
+    @Test
+    fun `a server that timed out stays left alone when the connection comes back`() {
+        var copernicus = 0
+        val client = ConditionsClient(pause = {}, clock = { now }, satelliteHttp = { daily },
+            satelliteBytes = { copernicus++; throw java.net.SocketTimeoutException("Read timed out") })
+        client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        val asked = copernicus
+        client.connectionBack()
+        client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        assertEquals(asked, copernicus)
+    }
+
+    @Test
+    fun `the offline test doesn't leave Copernicus alone once it ends`() {
+        var copernicus = 0
+        val client = ConditionsClient(pause = {}, clock = { now }, satelliteHttp = { daily },
+            satelliteBytes = { copernicus++; throw au.opendepth.app.util.NetworkGate.OfflineTestException(CopernicusTiles.HOST) })
+        client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        client.satellite(SatelliteKind.WATER_CLARITY, -27.04, 153.2, -27.0, 153.24)
+        assertEquals(2, copernicus)
     }
 
     @Test

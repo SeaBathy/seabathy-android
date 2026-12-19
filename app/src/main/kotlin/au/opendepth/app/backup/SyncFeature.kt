@@ -212,7 +212,9 @@ class SyncFeature(
      * The waypoints, catches and deletions as they are, to tell whether they changed while a merge
      * ran: a track deleted meanwhile changes the deletions, so the merge is done again without it.
      */
-    private fun fingerprint(): Int = (gson.toJson(waypoints.all) + gson.toJson(catches.all) + tombstones.all()).hashCode()
+    private fun fingerprint(): Int =
+        (au.opendepth.app.data.ContentHash.of(waypoints.all.toList(), gson) * 31 + au.opendepth.app.data.ContentHash.of(catches.all.toList(), gson)) * 31 +
+            tombstones.all().hashCode()
 
     /** Puts a merge's result in place; [readAt] is when it read this device's records. Main thread. */
     private fun apply(r: SyncMerge.Result, now: Long, readAt: Long) {

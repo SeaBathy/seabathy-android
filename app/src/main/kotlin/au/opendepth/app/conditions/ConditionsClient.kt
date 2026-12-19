@@ -58,6 +58,26 @@ class ConditionsClient(
 
     /** Satellite servers that failed just now (host → until when they're left alone). */
     private val downHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Of [downHosts], those left alone only because their name didn't look up: cleared by [connectionBack]. */
+    private val unlookedHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** [host] is left alone for a while after [e] (see [CopernicusTiles.isHostTrouble]). */
+    private fun markDown(host: String, e: Throwable) {
+        downHosts[host] = clock() + HOST_DOWN_MS
+        if (e is java.net.UnknownHostException) unlookedHosts += host else unlookedHosts -= host
+    }
+
+    /**
+     * The phone's connection came back (or the offline test ended): a server left alone only
+     * because its name didn't look up (no signal for a moment) is asked again, not left out of the
+     * next update for half an hour. One that timed out or said it was busy stays left alone.
+     */
+    fun connectionBack() {
+        for (host in unlookedHosts.toList()) {
+            unlookedHosts -= host
+            downHosts.remove(host)
+        }
+    }
 
     /** Data sets found to have stopped updating (see [STALE_MS]): asked last from then on. */
     private val staleDatasets: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -339,7 +359,7 @@ class ConditionsClient(
                 val gapFree = gapFreeReader(south, west, north, east, clock(), pause, copernicusBytes)
                 if (clock() - gapFree.dateMillis <= STALE_MS) return gapFree
             } catch (e: IOException) {
-                if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusTiles.HOST] = clock() + HOST_DOWN_MS
+                if (CopernicusTiles.isHostTrouble(e)) markDown(CopernicusTiles.HOST, e)
             } catch (e: Exception) {
                 // A picture it couldn't read: NOAA's or NASA's, below.
             }
@@ -370,7 +390,7 @@ class ConditionsClient(
         try {
             return CopernicusModel.forecast(south, west, north, east, clock(), SEA_LEVEL_PAD, pause, copernicusBytes)
         } catch (e: IOException) {
-            if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
+            if (CopernicusTiles.isHostTrouble(e)) markDown(CopernicusModel.HOST, e)
             throw e
         }
     }
@@ -385,7 +405,7 @@ class ConditionsClient(
         try {
             return CopernicusModel.currents(kind, south, west, north, east, clock(), CopernicusModel.CURRENT_PAD, pause, copernicusBytes)
         } catch (e: IOException) {
-            if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
+            if (CopernicusTiles.isHostTrouble(e)) markDown(CopernicusModel.HOST, e)
             throw e
         }
     }

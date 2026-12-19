@@ -190,11 +190,13 @@ class ForecastRequestTest {
         assertTrue("$first", first is LimitReachedException)
         val until = (first as LimitReachedException).untilMillis
         assertTrue(until > now.get() && until <= now.get() + hour + 60_000L)
-        // Asked again straight away: refused here, with nothing sent.
+        // Asked again straight away: refused here, with nothing sent. The first call's wind
+        // request runs beside its sea request on another thread and goes to the other service,
+        // so it may still be on its way after the sea's limit came back: at most that one.
         asked.clear()
         assertTrue(runCatching { c.forecast(grid, 2) }.exceptionOrNull() is LimitReachedException)
         assertTrue(runCatching { c.seaAt(listOf(-20.0 to 150.0)) }.exceptionOrNull() is LimitReachedException)
-        assertEquals(0, asked.size)
+        assertTrue(asked.toString(), asked.none(::marine) && asked.count(::wind) <= 1 && asked.all(::wind))
     }
 
     @Test

@@ -42,12 +42,13 @@ class WaypointStore(
     internal fun stampChanged(now: Long) {
         for (w in items) {
             val before = saved[w.id]
+            val mark = fingerprint(w)
             if (before == null) {
                 if (w.updated == null) w.updated = now
-            } else if (before != fingerprint(w)) {
+            } else if (before != mark) {
                 w.updated = now
             }
-            saved[w.id] = fingerprint(w)
+            saved[w.id] = mark
         }
     }
 
@@ -119,7 +120,10 @@ class WaypointStore(
     private companion object {
         val gson = Gson()
 
-        /** A waypoint's fields but its change time, so editing anything else shows. */
-        fun fingerprint(w: Waypoint): Int = gson.toJson(w.copy(updated = null)).hashCode()
+        /**
+         * A waypoint's fields but its change time, so editing anything else shows. Every save does
+         * this for each waypoint on the main thread, so it's the record's own hash, not its JSON's.
+         */
+        fun fingerprint(w: Waypoint): Int = ContentHash.of(w.copy(updated = null), gson)
     }
 }

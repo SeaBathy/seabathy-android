@@ -71,4 +71,32 @@ class WaypointStoreStampTest {
         s.save()
         assertEquals(2_000L, s.byId("x")!!.updated)
     }
+    @Test
+    fun `a photo added to the list in place counts as a change`() {
+        val s = store()
+        val a = s.add("Reef", -27.95, 153.43, "#EF4444", null, now = 1_000L)
+        s.save()
+        clock = 4_000L
+        a.photos = (a.photos ?: mutableListOf()).also { it += au.opendepth.app.model.WaypointPhoto("p1.jpg", 3_000L) }
+        s.save()
+        assertEquals(4_000L, a.updated)
+        clock = 6_000L
+        a.photos!! += au.opendepth.app.model.WaypointPhoto("p2.jpg", 5_000L, listOf("Calm"))
+        s.save()
+        assertEquals(6_000L, a.updated)
+    }
+
+    @Test
+    fun `an older photo without its conditions saves without a change`() {
+        // Gson leaves the photo's list null, which Kotlin's own hash of it can't take.
+        prefs.values["wpts"] = """[{"id":"old","name":"Old mark","lat":-33.85,"lng":151.27,"color":"#EF4444","icon":"pin","updated":2000,""" +
+            """"photos":[{"file":"a.jpg","takenMillis":1500}]}]"""
+        clock = 7_000L
+        val s = store().apply { load() }
+        s.save()
+        assertEquals(2_000L, s.byId("old")!!.updated)
+        s.byId("old")!!.name = "Old mark east"
+        s.save()
+        assertEquals(7_000L, s.byId("old")!!.updated)
+    }
 }

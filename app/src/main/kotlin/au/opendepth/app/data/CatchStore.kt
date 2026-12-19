@@ -38,12 +38,13 @@ class CatchStore(
     internal fun stampChanged(now: Long) {
         for (c in items) {
             val before = saved[c.id]
+            val mark = fingerprint(c)
             if (before == null) {
                 if (c.updated == null) c.updated = now
-            } else if (before != fingerprint(c)) {
+            } else if (before != mark) {
                 c.updated = now
             }
-            saved[c.id] = fingerprint(c)
+            saved[c.id] = mark
         }
     }
 
@@ -104,7 +105,7 @@ class CatchStore(
         private val gson = Gson()
 
         /** A catch's fields but its change time, so editing anything else shows. */
-        private fun fingerprint(c: Catch): Int = gson.toJson(c.copy(updated = null)).hashCode()
+        private fun fingerprint(c: Catch): Int = ContentHash.of(c.copy(updated = null), gson)
 
         fun recentSpecies(catches: List<Catch>, limit: Int = RECENT_SPECIES): List<String> {
             val seen = HashSet<String>()
