@@ -80,7 +80,10 @@ class MapGuide(
     fun aboutLayer(layer: OverlayLayer, isDepth: Boolean) = LayerExplainers.show(activity, LayerExplainers.forLayer(layer, isDepth))
 
     fun aboutColour(choice: ColourChoice) {
-        LayerExplainers.forColour(choice)?.let { LayerExplainers.show(activity, it) }
+        val e = LayerExplainers.forColour(choice)
+        if (e != null) LayerExplainers.show(activity, e)
+        // Lines or arrows alone: the button still answers rather than doing nothing.
+        else android.widget.Toast.makeText(activity, "No sea map shown: pick one in Show on the map", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     // Map key -----------------------------------------------------------------------------------------

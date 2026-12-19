@@ -56,7 +56,8 @@ object LayerExplainers {
         ColourChoice.CURRENT -> forecast(
             choice.label,
             "How fast the surface water moves, by colour, with lines or arrows showing where it goes.",
-            "Tide streams in bays and channels are mostly not in it: check the tide too."
+            "Tidal flow is included, but only as the model sees it: in bays, passages and narrow channels the real " +
+                "stream can be much stronger. Check the tide too."
         )
         ColourChoice.WAVES -> forecast(
             choice.label,
@@ -140,7 +141,7 @@ object LayerExplainers {
                 "Marine's ocean model.",
             fresh = "Updated once a day; the card says which day. $OFFLINE_SAVED",
             limits = "About 25 km detail: small eddies near the coast don't show. The paths are a model forecast.",
-            credit = SEA_LEVEL_CREDIT
+            credit = "$SEA_LEVEL_CREDIT. Eddy forecast: ${au.opendepth.app.conditions.ConditionsFeature.EDDY_FORECAST_CREDIT}"
         )
         ColourChoice.SALINITY -> Explainer(
             title = choice.label,
@@ -390,7 +391,7 @@ object LayerExplainers {
     fun forLayer(layer: OverlayLayer, isDepth: Boolean): Explainer {
         val credit = MapCredits.current(layer.attribution).trim()
         val preset = XyzTilePresets.ALL.firstOrNull { it.urlTemplate == layer.source.trim() }
-            ?: XyzTilePresets.ALL.firstOrNull { credit.isNotEmpty() && it.attribution == credit && layer.kind == LayerKind.MBTILES }
+            ?: savedPreset(layer, credit)
         if (preset != null && (layer.kind == LayerKind.XYZ || layer.kind == LayerKind.MBTILES)) {
             forPreset(preset.id)?.let { e ->
                 return if (layer.kind == LayerKind.MBTILES) e.copy(title = layer.name, fresh = "A copy saved on this phone: works offline, as it was when saved.")
@@ -441,6 +442,17 @@ object LayerExplainers {
                 credit
             )
         }
+    }
+
+    /**
+     * The built-in map a saved pack was made from, by the credit saved with it. Some maps share a
+     * credit (the two true colour satellites, the coast at low and high tide): then only the one
+     * the pack's name points to, or none, so a high-tide pack never reads as the low-tide one.
+     */
+    private fun savedPreset(layer: OverlayLayer, credit: String): XyzTilePreset? {
+        if (layer.kind != LayerKind.MBTILES || credit.isEmpty()) return null
+        val matches = XyzTilePresets.ALL.filter { it.attribution == credit }
+        return matches.singleOrNull() ?: matches.singleOrNull { layer.name.contains(it.label, ignoreCase = true) }
     }
 
     /** Where a depth layer's numbers came from, in words, by the credit saved with it. */

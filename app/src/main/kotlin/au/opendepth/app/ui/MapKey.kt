@@ -4,7 +4,7 @@ import au.opendepth.app.conditions.ColourChoice
 import au.opendepth.app.conditions.ConditionsFeature
 import au.opendepth.app.conditions.ContourKinds
 import au.opendepth.app.conditions.TimeMarksView
-import au.opendepth.app.geotiff.DepthPalette
+import au.opendepth.app.geotiff.DepthGridRenderer
 import au.opendepth.app.geotiff.ShallowWater
 import au.opendepth.app.map.BaseMapLayers
 import au.opendepth.app.map.DepthContourLayers
@@ -59,13 +59,7 @@ object MapKey {
     private const val GRADIENT_STEPS = 16
 
     /** The depth layer's colours, shallow (left) to deep, as it paints them: the palette, turned over when inverted, or by slope. */
-    fun depthGradient(ramp: DepthRampSettings): List<Int> {
-        val palette = if (ramp.colourBySlope) DepthPalette.SLOPE else DepthPalette.byId(ramp.paletteId)
-        return (0 until GRADIENT_STEPS).map { i ->
-            val t = i / (GRADIENT_STEPS - 1.0)
-            palette.colorAt(if (!ramp.colourBySlope && ramp.invert) 1.0 - t else t)
-        }
-    }
+    fun depthGradient(ramp: DepthRampSettings): List<Int> = DepthGridRenderer.legendRow(ramp, GRADIENT_STEPS).toList()
 
     /** [depth] writes a depth given in metres (positive down) in the user's unit. */
     fun depthLayer(layer: DepthLayer, depth: (Double) -> String, shallowMarkMetres: Double): KeySection {
@@ -203,11 +197,18 @@ object MapKey {
             if ("band" in k) add(KeyEntry("Target temperature band", swatch = ConditionsFeature.BAND_LINE_COLOUR, line = true))
             if (k.any { it in ContourKinds.TEMP_FRONTS }) add(KeyEntry("Temperature front", swatch = ConditionsFeature.FRONT_COLOUR, line = true, note = "Thicker where sharper"))
             if (k.any { it in ContourKinds.CHL_FRONTS }) add(KeyEntry("Chlorophyll front", swatch = ConditionsFeature.FRONT_COLOUR, line = true, dashed = true))
-            if ("warm" in k || "warm_light" in k) add(KeyEntry("Warm eddy (W)", swatch = ConditionsFeature.WARM_EDDY_COLOUR, line = true, note = "Sea level above average"))
-            if (k.any { it in ContourKinds.COLD }) add(KeyEntry("Cold eddy (C)", swatch = ConditionsFeature.COLD_EDDY_COLOUR, line = true, dashed = true, note = "Sea level below average"))
-            if (k.any { it in ContourKinds.EDDY_PATHS }) {
+            // Over maps other than sea level the outlines and paths are drawn light ("_light"); "warm" and
+            // "cold" alone are also the eddies' middle points, so a light outline wins.
+            val light = ConditionsFeature.LIGHT_EDDY_COLOUR
+            if ("warm" in k || "warm_light" in k) add(KeyEntry("Warm eddy (W)", swatch = if ("warm_light" in k) light else ConditionsFeature.WARM_EDDY_COLOUR,
+                line = true, note = "Sea level above average"))
+            if (k.any { it in ContourKinds.COLD }) add(KeyEntry("Cold eddy (C)", swatch = if ("cold_light" in k) light else ConditionsFeature.COLD_EDDY_COLOUR,
+                line = true, dashed = true, note = "Sea level below average"))
+            if ("path_warm" in k || "path_cold" in k) {
                 add(KeyEntry("Warm eddy's path", swatch = ConditionsFeature.WARM_PATH_COLOUR, line = true, dashed = true, note = "Forecast, dots at +3 and +7 days"))
                 add(KeyEntry("Cold eddy's path", swatch = ConditionsFeature.COLD_PATH_COLOUR, line = true, dashed = true))
+            } else if (k.any { it in ContourKinds.EDDY_PATHS }) {
+                add(KeyEntry("Eddy's path", swatch = light, line = true, dashed = true, note = "Forecast, dots at +3 and +7 days"))
             }
             if (k.any { it in ContourKinds.MEET }) add(KeyEntry("Where currents meet", swatch = ConditionsFeature.MEET_COLOUR, line = true, dashed = true, note = "Wider where stronger"))
             if (s.timeBar) add(KeyEntry("Hindcast", swatch = TimeMarksView.PAST, note = "Shaded on the time bar: hours gone"))

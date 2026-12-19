@@ -154,6 +154,21 @@ class MapKeyTest {
     }
 
     @Test
+    fun `eddies over other maps are keyed in the light colour they are drawn in`() {
+        // Over sea temperature: light outlines, the middles still "warm" and "cold", light paths.
+        val kinds = setOf("warm", "cold", "warm_light", "cold_light", "path_warm_light", "path_cold_light")
+        val e = MapKey.sea(MapKey.Sea(ColourChoice.SEA_TEMP_SATELLITE, gradient = null, lineKinds = kinds))!!.entries
+        assertEquals(ConditionsFeature.LIGHT_EDDY_COLOUR, e.first { it.label.startsWith("Warm eddy (") }.swatch)
+        assertEquals(ConditionsFeature.LIGHT_EDDY_COLOUR, e.first { it.label.startsWith("Cold eddy (") }.swatch)
+        assertEquals(ConditionsFeature.LIGHT_EDDY_COLOUR, e.single { it.label.contains("path") }.swatch)
+        assertFalse(e.any { it.swatch == ConditionsFeature.WARM_EDDY_COLOUR || it.swatch == ConditionsFeature.WARM_PATH_COLOUR })
+        // On the sea level map: red and blue.
+        val onLevel = MapKey.sea(MapKey.Sea(ColourChoice.SEA_LEVEL, gradient = null, lineKinds = setOf("warm", "path_warm")))!!.entries
+        assertEquals(ConditionsFeature.WARM_EDDY_COLOUR, onLevel.first { it.label.startsWith("Warm eddy (") }.swatch)
+        assertTrue(onLevel.any { it.swatch == ConditionsFeature.WARM_PATH_COLOUR })
+    }
+
+    @Test
     fun `currents meet lines use their own colour`() {
         val kinds = au.opendepth.app.conditions.ContourKinds.MEET.toSet()
         val e = MapKey.sea(MapKey.Sea(ColourChoice.CURRENT, gradient = null, lineKinds = kinds))!!.entries

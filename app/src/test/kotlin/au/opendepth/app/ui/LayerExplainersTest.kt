@@ -115,6 +115,17 @@ class LayerExplainersTest {
             assertEquals(LayerExplainers.forPreset(eox.id)!!.what, it.what)
             assertTrue(it.fresh.contains("offline"))
         }
+        // Two maps share one credit (low and high tide): a pack is the one its name says, else a plain pack.
+        val low = XyzTilePresets.byId("dea_tidal_low")!!
+        val high = XyzTilePresets.byId("dea_tidal_high")!!
+        assertEquals(low.attribution, high.attribution)
+        val highPack = OverlayLayer("2h", LayerKind.MBTILES, "${high.label} saved", "/files/h.mbtiles", attribution = high.attribution)
+        assertEquals(LayerExplainers.forPreset(high.id)!!.what, LayerExplainers.forLayer(highPack, isDepth = false).what)
+        val unnamed = highPack.copy(name = "Coast")
+        LayerExplainers.forLayer(unnamed, isDepth = false).let {
+            assertTrue(it.what.contains("map pack"))
+            assertEquals(high.attribution, it.credit)
+        }
         val own = OverlayLayer("3", LayerKind.XYZ, "Club map", "https://example.com/{z}/{x}/{y}.png", attribution = "Club")
         LayerExplainers.forLayer(own, isDepth = false).let {
             assertEquals("Club", it.credit)

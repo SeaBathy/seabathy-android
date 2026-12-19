@@ -131,23 +131,65 @@ class TourOverlay private constructor(
         val count = steps.size
         next.text = GuidedTour.nextLabel(i, count)
         card.contentDescription = "${GuidedTour.progress(i, count)}. ${step.title}. ${step.text}"
-        val params = (card.layoutParams as LayoutParams).apply {
-            width = cardWidth()
-            val gap = context.dp(14)
-            val viewHeight = height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-            if (hole.centerY() < viewHeight / 2f) {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                topMargin = (hole.bottom + gap).toInt()
-                bottomMargin = 0
-            } else {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                bottomMargin = (viewHeight - hole.top + gap).toInt().coerceAtLeast(0)
-                topMargin = 0
-            }
-        }
-        card.layoutParams = params
+        card.layoutParams = placeCard(card.layoutParams as LayoutParams)
         invalidate()
         card.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    }
+
+    /**
+     * Puts the card below or above the spotlight, whichever it fits; on a phone on its side, where
+     * neither may fit (the crosshair, the sea box), beside it; and failing all that, at the foot
+     * of the screen, so Skip and Next are always on screen.
+     */
+    private fun placeCard(params: LayoutParams): LayoutParams = params.apply {
+        val host = parent as? View
+        val viewWidth = this@TourOverlay.width.takeIf { it > 0 } ?: host?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val viewHeight = this@TourOverlay.height.takeIf { it > 0 } ?: host?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val gap = context.dp(14)
+        val bars = androidx.core.view.ViewCompat.getRootWindowInsets(this@TourOverlay)
+            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        val topInset = bars?.top ?: 0
+        val bottomInset = bars?.bottom ?: 0
+        fun heightAt(w: Int): Int {
+            card.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            return card.measuredHeight
+        }
+        width = minOf(cardWidth(), viewWidth - 2 * gap)
+        val h = heightAt(width)
+        val spaceBelow = viewHeight - bottomInset - hole.bottom - gap
+        val spaceAbove = hole.top - topInset - gap
+        topMargin = 0
+        bottomMargin = 0
+        marginStart = 0
+        marginEnd = 0
+        when {
+            spaceBelow >= h && (spaceBelow >= spaceAbove || spaceAbove < h) -> {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = (hole.bottom + gap).toInt()
+            }
+            spaceAbove >= h -> {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                bottomMargin = (viewHeight - hole.top + gap).toInt().coerceAtLeast(0)
+            }
+            else -> {
+                val right = viewWidth - hole.right - 2 * gap
+                val left = hole.left - 2 * gap
+                val side = maxOf(right, left).toInt()
+                if (side >= context.dp(220) && heightAt(minOf(cardWidth(), side)) <= viewHeight - topInset - bottomInset) {
+                    width = minOf(cardWidth(), side)
+                    if (right >= left) {
+                        gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                        marginEnd = gap
+                    } else {
+                        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                        marginStart = gap
+                    }
+                } else {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    bottomMargin = bottomInset + gap
+                }
+            }
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
