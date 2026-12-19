@@ -154,6 +154,13 @@ object CatchRecords {
     /** A catch's record, and the tide screen's line kept beside it when the record has no tide ([Catch.conditions]). */
     data class Read(val record: CatchRecord, val conditions: List<String>)
 
+    /** How long after a catch is logged a record never read (the app closed first) is still read at the next start. */
+    const val READ_AGAIN_MS = 2 * 24 * 3_600_000L
+
+    /** The catches logged in the last [READ_AGAIN_MS] whose record was never read. */
+    fun needingRead(catches: List<Catch>, now: Long): List<Catch> =
+        catches.filter { c -> c.record == null && c.conditions.isEmpty() && (c.created ?: c.takenMillis).let { now - it in 0..READ_AGAIN_MS } }
+
     /** How far a catch can be moved, keeping its time, for what was kept when it was caught to stand in for what can't be read now. */
     const val CARRY_MAX_M = 2_000.0
 

@@ -242,4 +242,63 @@ class SyncMergeTest {
         assertEquals(4, n)
         assertEquals(0, SyncMerge.unsyncedCount(listOf(wpt("1", "Before", now - 2 * day)), emptyList(), emptyList(), emptyMap(), lastExport))
     }
+
+    @Test
+    fun `old records with the same time but different copies are reported, even on the first sync`() {
+        // Saved before 1.6.4: no edit time on either device, so the higher device id's copy is kept.
+        fun old(name: String) = Waypoint(id = "1", name = name, lat = -27.95, lng = 153.43)
+        val onB = SyncMerge.merge(local("b", waypoints = listOf(old("Reef A, new notes"))), listOf(file("c", listOf(old("Reef A")))), lastImport = 0L, now = now)
+        assertEquals("Reef A", onB.waypoints.items.single().name)
+        assertEquals(1, onB.waypoints.conflicts)
+        // The device whose copy was kept has nothing overwritten.
+        val onC = SyncMerge.merge(local("c", waypoints = listOf(old("Reef A"))), listOf(file("b", listOf(old("Reef A, new notes")))), lastImport = 0L, now = now)
+        assertEquals(0, onC.conflicts)
+        // A track renamed differently on each device before 1.6.4: both count from the same end time.
+        val t = SyncMerge.merge(local("b", tracks = listOf(track("t", "Morning", 0L))), listOf(file("c", tracks = listOf(track("t", "Trip", 0L)))), 0L, now)
+        assertEquals("Trip", t.tracks.items.single().name)
+        assertEquals("1 track was changed on two devices: the newer change was kept", SyncMerge.conflictMessage(t))
+        // The same copy on both: nothing to report.
+        val same = SyncMerge.merge(local("b", waypoints = listOf(old("Reef A"))), listOf(file("c", listOf(old("Reef A")))), 0L, now)
+        assertEquals(0, same.conflicts)
+        assertFalse(same.changed)
+    }
+
+    @Test
+    fun `a copy that differs only by how the sync file tidies it is the same waypoint`() {
+        // A photo saved by an older build has no conditions: Gson leaves them null here.
+        val untidy = com.google.gson.Gson().fromJson("""{"file":"p.jpg","takenMillis":1000}""", WaypointPhoto::class.java)
+        val mine = wpt("1", "Reef", now - day).apply { photos = mutableListOf(untidy) }
+        val decoded = SyncFile.decode(SyncFile.encode(file("c", listOf(mine)))) as SyncFile.Read.Ok
+        assertEquals(emptyList<String>(), decoded.file.waypoints.single().photos!!.single().conditions)
+        val r = SyncMerge.merge(local("b", waypoints = listOf(mine)), listOf(decoded.file), lastImport = 0L, now = now)
+        assertSame(mine, r.waypoints.items.single())
+        assertFalse(r.changed)
+        assertEquals(0, r.changes)
+        assertEquals(0, r.conflicts)
+    }
+
+    @Test
+    fun `a deletion made while a sync ran is kept even though the merge still had the record`() {
+        val readAt = now - 60_000L
+        val merged = mapOf("gone" to now - day)
+        // Deleted here after the merge read this device's tracks: kept, though the merge listed it.
+        val during = SyncMerge.keptDeletions(merged, mapOf("x" to now - 1_000L), alive = setOf("x"), since = readAt)
+        assertEquals(now - 1_000L, during["x"])
+        assertEquals(now - day, during["gone"])
+        // Deleted before the merge read, and brought back by a newer edit elsewhere: dropped.
+        val revived = SyncMerge.keptDeletions(merged, mapOf("y" to now - 2 * day), alive = setOf("y"), since = readAt)
+        assertNull(revived["y"])
+        // Not alive at all: kept.
+        assertEquals(now - 2 * day, SyncMerge.keptDeletions(emptyMap(), mapOf("z" to now - 2 * day), emptySet(), readAt)["z"])
+    }
+
+    @Test
+    fun `tracks whose points can't be sent are left out of the export`() {
+        val f = SyncMerge.exportFile(
+            "b", "Phone", now, emptyList(), emptyList(),
+            listOf(track("ok", "Kept", now), track("nofile", "No points", now)),
+            emptyMap(), hasPoints = { it.id != "nofile" }
+        )
+        assertEquals(listOf("ok"), f.tracks.map { it.id })
+    }
 }

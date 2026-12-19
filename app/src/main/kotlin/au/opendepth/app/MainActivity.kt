@@ -1626,17 +1626,19 @@ class MainActivity : AppCompatActivity() {
             catchLog.photoTaken(target.removePrefix(PHOTO_FOR_CATCH), file, saved, ::shrinkPhoto)
             return@registerForActivityResult
         }
-        val waypoint = waypointStore.byId(target.removePrefix(PHOTO_FOR_WAYPOINT))
-        if (!saved || waypoint == null || !file.exists() || file.length() == 0L) {
+        val waypointId = target.removePrefix(PHOTO_FOR_WAYPOINT)
+        if (!saved || waypointStore.byId(waypointId) == null || !file.exists() || file.length() == 0L) {
             file.delete()
             return@registerForActivityResult
         }
         scope.launch {
             // Upright, and no bigger than needed: backups stay small.
             val ok = withContext(Dispatchers.IO) { runCatching { shrinkPhoto(file) }.isSuccess }
-            if (!ok) {
-                file.delete()
-                toast("Couldn't save the photo")
+            // Looked up again: a sync may have put another device's copy in its place meanwhile.
+            val waypoint = waypointStore.byId(waypointId)
+            if (!ok || waypoint == null) {
+                withContext(Dispatchers.IO) { file.delete() }
+                toast(if (!ok) "Couldn't save the photo" else "The waypoint was deleted on another device, so the photo wasn't kept")
                 return@launch
             }
             val now = System.currentTimeMillis()

@@ -95,9 +95,13 @@ class TrackFeature(
     private val handler = Handler(Looper.getMainLooper())
     private var lastDrawAt = 0L
     private val drawLater = Runnable { drawNow() }
+    /** What the open Tracks panel shows: recording, paused, or neither (see [panelState]). */
+    private var panelShows: Int = -1
     private val listener = TrackRecorder.Listener {
         refreshChip()
         drawThrottled()
+        // Paused, resumed or stopped from the notification: the open panel's words and buttons follow.
+        if (panel?.isShowing == true && panelState() != panelShows) show()
     }
 
     private val chipText = TextView(activity).apply {
@@ -350,8 +354,15 @@ class TrackFeature(
 
     // Panels ------------------------------------------------------------------
 
+    private fun panelState(): Int = when {
+        !isRecording -> 0
+        TrackRecorder.isPaused(activity) -> 2
+        else -> 1
+    }
+
     fun show() {
         panel?.dismiss()
+        panelShows = panelState()
         val body = panels.body()
         val f = format()
         if (isRecording) {
@@ -383,11 +394,12 @@ class TrackFeature(
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             controls.addView(button(if (paused) "Resume" else "Pause") {
                 if (paused) resumeRecording() else pauseRecording()
-                show()
+                // Drawn again already if the recorder told the listener.
+                if (panelState() != panelShows) show()
             }, weighted())
             controls.addView(button("Stop and save", primary = true) {
                 stopRecording()
-                show()
+                if (panelState() != panelShows) show()
             }, weighted(start = 8))
             body.addView(controls, fullWidth())
         } else {

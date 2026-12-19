@@ -272,26 +272,26 @@ class BackupFeature(
 
         /**
          * [children] are the folder's documents as (id, name); [name] is today's backup's name.
-         * With a device [tag] (sync on) only this device's tagged backups are managed, and the
-         * untagged ones only while no other device's are there; without one only untagged ones.
-         * So two devices sharing the folder never replace or prune each other's backups.
+         * With a device [tag] (sync on) only this device's tagged backups are managed: untagged
+         * ones may be another phone's without sync, so they are left alone. Without one (sync off)
+         * the untagged ones are, and those this device tagged while sync was on ([pastTag]), so
+         * they don't stay for ever. So two phones sharing the folder never prune each other's
+         * backups. (SeaBathy Desktop's are named "SeaBathy-Desktop-backup-", never touched here.)
          */
-        internal fun planFolder(children: List<Pair<String, String>>, name: String, tag: String? = null): FolderPlan {
-            fun managed(rest: String, others: Boolean): Boolean {
+        internal fun planFolder(children: List<Pair<String, String>>, name: String, tag: String? = null, pastTag: String? = null): FolderPlan {
+            fun managed(rest: String): Boolean {
                 val t = tagIn(rest)
-                return if (tag == null) t == null else t == tag || (t == null && !others)
+                return if (tag != null) t == tag else t == null || (pastTag != null && t == pastTag)
             }
             val backups = children.filter { it.second.startsWith(PREFIX) && it.second.endsWith(".zip") }
             val unfinished = children.filter { it.second.startsWith(UNFINISHED) }
-            val others = (backups.map { it.second.removePrefix(PREFIX) } + unfinished.map { it.second.removePrefix(UNFINISHED) })
-                .any { rest -> tagIn(rest).let { it != null && it != tag } }
-            val mine = backups.filter { managed(it.second.removePrefix(PREFIX), others) }
+            val mine = backups.filter { managed(it.second.removePrefix(PREFIX)) }
             return FolderPlan(
                 replace = mine.filter { it.second == name }.map { it.first },
                 prune = mine.filter { it.second != name }
                     .sortedWith(compareByDescending<Pair<String, String>> { it.second.removePrefix(PREFIX).take(10) }.thenByDescending { it.second })
                     .drop(KEEP - 1).map { it.first },
-                leftovers = unfinished.filter { managed(it.second.removePrefix(UNFINISHED), others) }.map { it.first }
+                leftovers = unfinished.filter { managed(it.second.removePrefix(UNFINISHED)) }.map { it.first }
             )
         }
 
@@ -320,7 +320,7 @@ class BackupFeature(
                     }
                 }
                 fun delete(id: String) = DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id))
-                val plan = planFolder(found, name, tag)
+                val plan = planFolder(found, name, tag, SyncFeature.deviceTag(prefs))
                 plan.leftovers.forEach { runCatching { delete(it) } }
                 // A write that fails takes its part-written file with it.
                 fun writeTo(target: Uri) {

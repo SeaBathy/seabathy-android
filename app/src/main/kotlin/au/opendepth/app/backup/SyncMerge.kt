@@ -13,7 +13,11 @@ import au.opendepth.app.track.TrackSummary
  * For each id the newest version wins: an edit by its change time, a deletion by when it was
  * deleted. A deletion newer than an edit removes the record; an edit newer than a deletion brings
  * it back. Equal times go to the higher device id, then to the deletion. A conflict is a record
- * changed here since the last sync whose newer version came from another device.
+ * changed here since the last sync whose newer version came from another device, or one that
+ * differs from another device's copy with the same time (waypoints and tracks saved before 1.6.4
+ * carry no edit time, so which is newer can't be told): either way this device's copy was replaced.
+ * Records are compared as [SyncFile] reads them, so a copy tidied on its way through the folder
+ * isn't taken for a change.
  */
 object SyncMerge {
 
@@ -71,7 +75,8 @@ object SyncMerge {
         val waypoints = mergeKind(
             local.device, local.waypoints, local.waypointsDeleted,
             others.map { Triple(it.device, it.waypoints, it.waypointsDeleted) },
-            lastImport, now, { it.id }, ::waypointTime
+            lastImport, now, { it.id }, ::waypointTime,
+            same = { a, b -> a == b || SyncFile.tidy(a) == SyncFile.tidy(b) }
         )
         val catches = mergeKind(
             local.device, local.catches, local.catchesDeleted,
@@ -120,7 +125,9 @@ object SyncMerge {
         lastImport: Long,
         now: Long,
         id: (T) -> String,
-        time: (T) -> Long
+        time: (T) -> Long,
+        /** The same record (another device's copy may be tidied, see [SyncFile.tidy]). */
+        same: (T, T) -> Boolean = { a, b -> a == b }
     ): Kind<T> {
         val best = LinkedHashMap<String, Version<T>>()
         fun offer(key: String, v: Version<T>) {
@@ -145,7 +152,7 @@ object SyncMerge {
             val win = best.getValue(key)
             if (win.deleted) {
                 removed += mine
-            } else if (win.device != localDevice && win.record != mine) {
+            } else if (win.device != localDevice && !same(win.record!!, mine)) {
                 items += win.record!!
                 incoming += win.record
             } else {
@@ -161,12 +168,13 @@ object SyncMerge {
             }
         for ((key, v) in best) {
             if (v.deleted && now - v.time <= SyncTombstones.KEEP_MS) deleted[key] = v.time
-            // Changed here since the last sync, and another device's newer version kept.
+            // Changed here since the last sync (or as old as the other copy, so no one can tell),
+            // and another device's version kept.
             val mineTime = localById[key]?.let(time) ?: localDeleted[key]
-            if (mineTime != null && mineTime > lastImport && v.device != localDevice) {
+            if (mineTime != null && (mineTime > lastImport || mineTime == v.time) && v.device != localDevice) {
                 val mineRecord = localById[key]
-                val same = if (v.deleted) mineRecord == null else v.record == mineRecord
-                if (!same) conflicts++
+                val kept = if (v.deleted) mineRecord == null else mineRecord != null && same(v.record!!, mineRecord)
+                if (!kept) conflicts++
             }
         }
         return Kind(items, deleted, removed, incoming, conflicts)
@@ -181,7 +189,9 @@ object SyncMerge {
         catches: List<Catch>,
         tracks: List<TrackSummary>,
         deleted: Map<String, Long>,
-        recordingTrackId: String? = null
+        recordingTrackId: String? = null,
+        /** Whether a track's points can be sent (its file is here and not too big for other devices to read). */
+        hasPoints: (TrackSummary) -> Boolean = { true }
     ): SyncDeviceFile {
         val kept = SyncTombstones.prune(deleted, now)
         fun of(kind: String) = kept.filterKeys { it.startsWith("$kind:") }.mapKeys { it.key.removePrefix("$kind:") }
@@ -191,12 +201,24 @@ object SyncMerge {
             written = now,
             waypoints = waypoints,
             waypointsDeleted = of(SyncTombstones.WAYPOINT),
-            // Only finished tracks with ids safe as file names; never the one being recorded.
-            tracks = tracks.filter { it.id != recordingTrackId && SyncFile.isSafeId(it.id) },
+            // Only finished tracks with ids safe as file names and points to send; never the one
+            // being recorded. One the others could never fetch would count as a change every sync.
+            tracks = tracks.filter { it.id != recordingTrackId && SyncFile.isSafeId(it.id) && hasPoints(it) },
             tracksDeleted = of(SyncTombstones.TRACK),
             catches = catches,
             catchesDeleted = of(SyncTombstones.CATCH)
         )
+    }
+
+    /**
+     * The [kind] deletions to keep after a merge: the merge's ([merged]), plus each made here
+     * ([local]) that it didn't bring back ([alive]) or that came after the merge read this
+     * device's records ([since]): a track deleted while a sync was fetching files stays deleted.
+     */
+    fun keptDeletions(merged: Map<String, Long>, local: Map<String, Long>, alive: Set<String>, since: Long): Map<String, Long> {
+        val all = LinkedHashMap(merged)
+        local.forEach { (id, at) -> if ((id !in alive || at >= since) && (all[id] ?: Long.MIN_VALUE) < at) all[id] = at }
+        return all
     }
 
     /** Changes made here since this device's file was last written ([lastExport]). */

@@ -172,7 +172,21 @@ object SyncFile {
         val w = gson.fromJson(JsonParser.parseString(raw).asJsonArray[0], Waypoint::class.java) ?: return null
         val id = (w.id as String?)?.takeIf { it.isNotBlank() } ?: return null
         if (!w.lat.isFinite() || !w.lng.isFinite() || w.lat !in -90.0..90.0 || w.lng !in -180.0..180.0) return null
-        return w.copy(
+        // One copy with every field given: a copy leaving out one Gson left null would fail.
+        return tidy(w, id)
+    }
+
+    /**
+     * A waypoint as sync passes it on: the fields Gson left null given their defaults, only photos
+     * with plain names, and its group cleaned. Every copy read from the folder is tidied so, and
+     * this device's own are compared tidied too (see [SyncMerge]), so a copy that only differs in
+     * what the tidying changed is the same waypoint.
+     */
+    fun tidy(w: Waypoint): Waypoint = tidy(w, w.id)
+
+    @Suppress("USELESS_CAST", "SENSELESS_COMPARISON")
+    private fun tidy(w: Waypoint, id: String): Waypoint =
+        w.copy(
             id = id,
             name = (w.name as String?)?.ifBlank { null } ?: "Waypoint",
             color = (w.color as String?) ?: Waypoint.DEFAULT_COLOR,
@@ -185,7 +199,6 @@ object SyncFile {
                 ?.takeIf { it.isNotEmpty() },
             group = WaypointGroups.clean(w.group)
         )
-    }
 
     @Suppress("USELESS_CAST", "SENSELESS_COMPARISON")
     private fun track(e: JsonElement): TrackSummary? {

@@ -150,8 +150,20 @@ class CatchLog(
         refreshChip()
     }
 
-    /** The style was rebuilt: the catches go back on it. */
-    fun install() = overlay.install()
+    /**
+     * The style was rebuilt: the catches go back on it. The first time, the depth layers and sea
+     * areas are known, so a catch logged lately whose record was never read (the app was closed
+     * before it finished) is read now.
+     */
+    fun install() {
+        overlay.install()
+        if (missingRead) return
+        missingRead = true
+        CatchRecords.needingRead(store.all, System.currentTimeMillis()).forEach { if (!reading.containsKey(it.id)) read(it) }
+    }
+
+    /** [install] has looked for catches whose record was never read. */
+    private var missingRead = false
 
     /** Shown when the setting is on, and out of the navigation display's way while it shows. */
     fun refreshChip() {

@@ -290,4 +290,15 @@ class CatchRecordTest {
         assertNull(CatchPlacement.choose(null, 0L, null, atCrosshair = false))
         assertEquals(Catch.AT_BOAT, CatchPlacement.choose(boat, 30_000L, null, atCrosshair = false)!!.at)
     }
+
+    @Test
+    fun `a catch logged lately whose record was never read is read again`() {
+        val hour = 3_600_000L
+        val now = day + 10 * hour
+        val unread = Catch(id = "u", takenMillis = now - hour, lat = -33.85, lng = 151.27, created = now - hour)
+        val read = unread.copy(id = "r", record = record())
+        val old = unread.copy(id = "o", created = now - 72 * hour)
+        val typed = unread.copy(id = "t", conditions = listOf("High 1.9 m at 06:10"))
+        assertEquals(listOf("u"), CatchRecords.needingRead(listOf(unread, read, old, typed), now).map { it.id })
+    }
 }

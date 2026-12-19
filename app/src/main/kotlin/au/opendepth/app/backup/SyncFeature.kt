@@ -156,10 +156,12 @@ class SyncFeature(
         val store = TrackRecorder.store(context)
         val recording = TrackRecorder.activeId(context)
         var result: SyncMerge.Result? = null
+        var missed = 0
         for (attempt in 1..APPLY_TRIES) {
             // Never under an open editor: it would go on editing a waypoint or catch replaced here.
             while (callbacks.isEditing()) delay(EDITING_WAIT_MS)
             val before = fingerprint()
+            val readAt = System.currentTimeMillis()
             val waypointList = waypoints.all.toList()
             val catchList = catches.all.toList()
             val (tracks, photos) = withContext(Dispatchers.IO) {
@@ -178,36 +180,42 @@ class SyncFeature(
             val lastImport = preferences.getLong(SyncKeys.LAST_IMPORT, 0L)
             val now = System.currentTimeMillis()
             val merged = withContext(Dispatchers.Default) { SyncMerge.merge(local, folder.devices, lastImport, now) }
-            withContext(Dispatchers.IO) {
+            missed = withContext(Dispatchers.IO) {
                 fetchPhotos(folder, merged.photosToFetch)
-                applyTracks(folder, merged, store)
+                val notFetched = applyTracks(folder, merged, store)
                 if (folder.allRead) {
                     clearOldPhotos(folder, merged.photosReferenced, now)
                     clearOldTracks(folder, merged.tracksReferenced, recording, now)
                 }
+                notFetched
             }
             if (callbacks.isEditing() || fingerprint() != before) continue
-            apply(merged, now)
+            apply(merged, now, readAt)
             result = merged
             break
         }
         val r = result ?: return if (manual) "Changes were being made: sync again in a moment" else null
         saveSeen(folder)
         val newer = if (folder.newer > 0) " A device uses a newer SeaBathy: update this one to sync with it." else ""
+        // Tracks whose points couldn't be fetched didn't come in.
+        val changes = (r.changes - missed).coerceAtLeast(0)
         return when {
             r.conflicts > 0 -> SyncMerge.conflictMessage(r) + newer
-            r.changes > 0 -> "Synced: ${plural(r.changes, "change")} from your other devices" + newer
+            changes > 0 -> "Synced: ${plural(changes, "change")} from your other devices" + newer
             manual -> (if (folder.devices.isEmpty()) "No other devices in the sync folder yet" else "Synced: nothing new from your other devices") + newer
             newer.isNotEmpty() -> newer.trim()
             else -> null
         }
     }
 
-    /** The waypoints and catches as they are, to tell whether they changed while a merge ran. */
-    private fun fingerprint(): Int = (gson.toJson(waypoints.all) + gson.toJson(catches.all)).hashCode()
+    /**
+     * The waypoints, catches and deletions as they are, to tell whether they changed while a merge
+     * ran: a track deleted meanwhile changes the deletions, so the merge is done again without it.
+     */
+    private fun fingerprint(): Int = (gson.toJson(waypoints.all) + gson.toJson(catches.all) + tombstones.all()).hashCode()
 
-    /** Puts a merge's result in place. Main thread. */
-    private fun apply(r: SyncMerge.Result, now: Long) {
+    /** Puts a merge's result in place; [readAt] is when it read this device's records. Main thread. */
+    private fun apply(r: SyncMerge.Result, now: Long, readAt: Long) {
         if (r.waypoints.changed) {
             waypoints.replaceAll(r.waypoints.items)
             callbacks.waypointsChanged()
@@ -217,9 +225,9 @@ class SyncFeature(
             catches.save()
             callbacks.catchesChanged()
         }
-        keepDeletions(SyncTombstones.WAYPOINT, r.waypoints.deleted, r.waypoints.items.map { it.id }.toSet(), now)
-        keepDeletions(SyncTombstones.CATCH, r.catches.deleted, r.catches.items.map { it.id }.toSet(), now)
-        keepDeletions(SyncTombstones.TRACK, r.tracks.deleted, r.tracks.items.map { it.id }.toSet(), now)
+        keepDeletions(SyncTombstones.WAYPOINT, r.waypoints.deleted, r.waypoints.items.map { it.id }.toSet(), now, readAt)
+        keepDeletions(SyncTombstones.CATCH, r.catches.deleted, r.catches.items.map { it.id }.toSet(), now, readAt)
+        keepDeletions(SyncTombstones.TRACK, r.tracks.deleted, r.tracks.items.map { it.id }.toSet(), now, readAt)
         // Photos of records another device deleted, unless something here still shows them.
         val gone = r.waypoints.removed.flatMap { w -> w.photos.orEmpty().map { it.file } } + r.catches.removed.mapNotNull { it.photo }
         if (gone.isNotEmpty()) {
@@ -230,11 +238,9 @@ class SyncFeature(
         preferences.edit().putLong(SyncKeys.LAST_IMPORT, now).apply()
     }
 
-    /** The merge's deletions, plus any made here meanwhile that it didn't bring back. */
-    private fun keepDeletions(kind: String, merged: Map<String, Long>, alive: Set<String>, now: Long) {
-        val all = LinkedHashMap(merged)
-        tombstones.of(kind).forEach { (id, at) -> if (id !in alive && (all[id] ?: Long.MIN_VALUE) < at) all[id] = at }
-        tombstones.replace(kind, all, now)
+    /** The merge's deletions, plus any made here that it didn't bring back or that came after it read (see [SyncMerge.keptDeletions]). */
+    private fun keepDeletions(kind: String, merged: Map<String, Long>, alive: Set<String>, now: Long, readAt: Long) {
+        tombstones.replace(kind, SyncMerge.keptDeletions(merged, tombstones.of(kind), alive, readAt), now)
     }
 
     /** What is in the sync folder: the other devices' files, read, and the photos and track files. */
@@ -310,19 +316,28 @@ class SyncFeature(
         }
     }
 
-    /** Adds, renames and deletes saved tracks as merged. Off the main thread: [store] is thread-safe. */
-    private suspend fun applyTracks(folder: Folder, r: SyncMerge.Result, store: au.opendepth.app.track.TrackStore) {
+    /**
+     * Adds, renames and deletes saved tracks as merged; the number of new tracks whose points
+     * couldn't be fetched (missing, too big or too slow). Off the main thread: [store] is thread-safe.
+     */
+    private suspend fun applyTracks(folder: Folder, r: SyncMerge.Result, store: au.opendepth.app.track.TrackStore): Int {
         var changed = false
+        var missed = 0
         val removed = HashSet<String>()
         val resolver = context.contentResolver
         for (summary in r.tracksToFetch) {
-            val child = folder.tracks["${summary.id}.csv"] ?: continue
-            if (child.size > MAX_TRACK_FILE) continue
-            val bytes = timed(FILE_TIMEOUT_MS) {
-                resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(folder.tree, child.id))?.use { readCapped(it, MAX_TRACK_FILE) }
-            } ?: continue
+            val child = folder.tracks["${summary.id}.csv"]?.takeIf { it.size <= MAX_TRACK_FILE }
+            val bytes = child?.let {
+                timed(FILE_TIMEOUT_MS) {
+                    resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(folder.tree, it.id))?.use { s -> readCapped(s, MAX_TRACK_FILE) }
+                }
+            }
+            if (bytes == null) {
+                missed++
+                continue
+            }
             val points = TrackCodec.parse(String(bytes, Charsets.UTF_8))
-            if (store.addSynced(summary, points)) changed = true
+            if (store.addSynced(summary, points)) changed = true else if (store.summary(summary.id) == null) missed++
         }
         val fetched = r.tracksToFetch.map { it.id }.toSet()
         r.tracks.incoming.filter { it.id !in fetched }.forEach { if (store.renameSynced(it)) changed = true }
@@ -334,6 +349,7 @@ class SyncFeature(
             }
         }
         if (changed) withContext(Dispatchers.Main) { callbacks.tracksChanged(removed) }
+        return missed
     }
 
     /** Remote photos no device's records show any more, and more than 30 days old, are deleted. */
@@ -581,8 +597,14 @@ class SyncFeature(
          */
         fun backupTag(prefs: SharedPreferences): String? {
             if (!prefs.getBoolean(SyncKeys.ON, false)) return null
-            return deviceId(prefs).filter { it.isLetterOrDigit() }.take(6).takeIf { it.length == 6 }
+            return tagOf(deviceId(prefs))
         }
+
+        /** This device's backup tag whether sync is on or not; null if it never had a sync id. */
+        fun deviceTag(prefs: SharedPreferences): String? =
+            prefs.getString(SyncKeys.DEVICE_ID, null)?.takeIf(SyncFile::isSafeId)?.let(::tagOf)
+
+        private fun tagOf(id: String): String? = id.filter { it.isLetterOrDigit() }.take(6).takeIf { it.length == 6 }
 
         /** Queues [exportNow] as background work: it finishes even once the app has left the screen. */
         fun scheduleExport(context: Context) {
@@ -615,7 +637,8 @@ class SyncFeature(
                     catches = CatchRepository(prefs, gson).load(),
                     tracks = store.summaries(),
                     deleted = SyncTombstones(prefs).all(),
-                    recordingTrackId = TrackRecorder.activeId(context)
+                    recordingTrackId = TrackRecorder.activeId(context),
+                    hasPoints = { t -> store.file(t.id).let { it.isFile && it.length() <= MAX_TRACK_FILE } }
                 )
                 val tree = Uri.parse(folder)
                 val root = DocumentsContract.getTreeDocumentId(tree)

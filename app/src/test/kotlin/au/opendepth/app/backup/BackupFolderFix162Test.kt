@@ -88,21 +88,27 @@ class BackupFolderFix162Test {
     }
 
     @Test
-    fun untaggedBackupsCountAsThisDevicesWhileNoOtherDeviceIsThere() {
+    fun withSyncOnUntaggedBackupsAreLeftAloneAndOldTaggedOnesArePrunedOnceItIsOff() {
         val mine = "a1b2c3"
         val name = "SeaBathy-backup-2026-12-13-$mine.zip"
         val children = listOf(
             "u1" to "SeaBathy-backup-2026-12-01.zip",
             "u2" to "SeaBathy-backup-2026-12-02.zip",
             "u3" to "SeaBathy-backup-2026-12-03.zip",
-            "m1" to "SeaBathy-backup-2026-12-10-$mine.zip",
-            "m2" to "SeaBathy-backup-2026-12-11-$mine.zip"
+            "m1" to "SeaBathy-backup-2026-12-04-$mine.zip",
+            "m2" to "SeaBathy-backup-2026-12-05-$mine.zip",
+            "m3" to "SeaBathy-backup-2026-12-06-$mine.zip",
+            "o" to "SeaBathy-backup-2026-12-12-zz9988.zip",
+            "desk" to "SeaBathy-Desktop-backup-2026-12-01.zip"
         )
-        // Five old ones and today's: the oldest untagged one goes.
-        assertEquals(listOf("u1"), BackupFeature.planFolder(children, name, mine).prune)
-        // With another device's backups there, the untagged ones are left alone.
-        val shared = children + ("o" to "SeaBathy-backup-2026-12-12-zz9988.zip")
-        assertTrue(BackupFeature.planFolder(shared, name, mine).prune.isEmpty())
+        // Sync on: untagged ones may be another phone's without sync, so only this device's go.
+        assertTrue(BackupFeature.planFolder(children, name, mine).prune.isEmpty())
+        // Sync off again: today's is untagged, and this device's tagged ones from then are pruned
+        // with the untagged ones, newest five kept; another device's and the Desktop's never.
+        val off = BackupFeature.planFolder(children, today, null, pastTag = mine)
+        assertEquals(listOf("u2", "u1"), off.prune)
+        // Never synced: only untagged ones.
+        assertTrue(BackupFeature.planFolder(children, today, null).prune.isEmpty())
         assertTrue(BackupFeature.backupName(0L, mine).endsWith("-$mine.zip"))
         assertFalse(BackupFeature.backupName(0L, null).contains(mine))
     }
