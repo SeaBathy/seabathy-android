@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.4 (not released yet)
+## 1.6.4 — 2026-12-19
 
 - **Time zone for times.** Settings > Tides and sea conditions > Time zone for times shown: this
   phone's (as before), UTC or any zone; tide, forecast, alert and route times follow it. When it
@@ -15,19 +15,44 @@
 - **Contours every 0.5 m** (or 0.5 fathom, 1 foot) in the Contours dialog, labelled 2.5 m, 3 m
   and so on, with a bold line every 2.5 m. Zoomed out over more than 30 m of water they widen to a
   line every metre. Auto is unchanged.
-- **Sea readings at your marks.** With sea conditions shown, waypoints, wrecks and artificial reefs
-  on screen show sea temperature, current and wind for the time on the slider ("24.1 °C · 0.8 kn NE ·
-  wind 12 kn SE"), changing as you step or play through the forecast. Zoomed in, up to 30 marks
-  nearest the middle of the chart, read from the sea conditions already saved: nothing extra is
-  downloaded. The satellite's sea temperature is used where saved, else the forecast's. Marks on
-  land and wrecks whose position may be kilometres out get none. Turn them off in Sea conditions >
-  On the map > Readings at marks.
-- **Sea and tide at a waypoint.** A waypoint's Sea and tide here button shows a graph of up to two
-  of wind, current, waves, sea temperature and tide, past and forecast: solid up to now, dashed
-  ahead, over 1, 3 or 7 days, with night shaded and arrows for where the wind and current go. Drag
-  along it to read any time ("Fri 14:00 · wind 14 kn SE, gusts 19 · tide 1.32 m"). Read from the
-  sea conditions and tides already saved, so it works offline and downloads nothing; with none
-  saved there it says so, with a button to Sea conditions. The two lines chosen are kept.
+- **Relief light from any direction, or Auto** (from the deep water on screen), and **colours that
+  fit the depths on screen** as you move. In a depth layer's Colours, Hillshade > Light from picks
+  north-west (as before) or any of seven other compass points, or Auto, which lights the slopes from
+  the deep side of what is on screen and turns only when the seabed does. Depth range > Colours
+  fit > The depths on screen stretches the colours over the depths in view each time the chart
+  comes to rest (only when an end would move more than 15% of the range, and while following the
+  boat only after a real move); moving a slider, typing a depth or picking a preset sets it back to
+  Fixed. Presets has a one-off Fit to the depths on screen. Worked out on the phone from the depths
+  already drawn; the 3D view keeps its own Light tab.
+- **Detail map.** Shows where sharp depth surveys are before you draw a High detail box (in the box
+  picker, or Settings > Depths > Where the detail is). Each survey and depth model from the lists
+  High detail plans with is coloured by how fine it is, from bright green (under 2 m) to slate (the
+  250 m national model), fading out as you zoom in; tap one for its name, year and detail. Outside
+  Australia, dashed outlines show where High detail looks for the USA, Canada, Europe, New Zealand
+  and Pacific depths. Drawn from the lists in the app, so it works offline. The line under a drawn
+  box still says exactly what that box gets. Online map layers has **Where ships have surveyed
+  (GMRT)**, GMRT's multibeam coverage worldwide.
+- **Satellite pictures tuned for clear water** (AIMS) for northern Australia and the GBR, and
+  built-in pictures can be saved straight from Offline maps. Online map layers has two new ones:
+  **Reefs and shallows, clear water (AIMS)**, Sentinel-2 at 10 m processed to see into the water,
+  and **Reefs and flats at low tide (AIMS)**. Offline maps now lists the built-in satellite maps
+  (Sentinel-2, both AIMS, DEA low and high tide, USGS) with where each covers and a Download that
+  goes straight to the area picker, with no need to add them as a layer first. Saved pictures show
+  on land and under the depth colours. A download that runs past the edge of a map's pictures no
+  longer counts those tiles as failed.
+- **Old channels and gullies**: the structure finder can trace them from your depth layer (Off by
+  default), with their depths and length, and send them to the chartplotter. In the Structure list,
+  Old channels and gullies: Off, Fewer or More draws them as violet lines under the numbered marks,
+  wider where channels join; tap one for its depths ("12 m deepening to 25 m, 1.4 km") and whether
+  it ends in a hole. An automatic guess from the chart depths, worked out on the phone; Clear
+  structure, or removing the layer, takes them away.
+- **Seagrass beds** (online) and **seabed samples** (mud, sand, gravel; kept for offline) in
+  Settings > Australia. Seagrass shows the beds mapped in Seamap Australia's National Benthic
+  Habitat Layer from zoom 8; tap one for its species, place and the survey that mapped it (online
+  only). Seabed samples are Geoscience Australia's grab and core samples, coloured by their main
+  part (mud brown, sand yellow, gravel grey); they load as you zoom in, are kept for offline, and a
+  tap shows the class ("Gravelly sand"), the gravel, sand, mud and carbonate shares, depth, date and
+  survey. Settings > Storage lists and clears the kept samples.
 - **Measure shows time, fuel and least depth**, warns below your draft and margin, and draws a
   seabed profile; route legs and whole routes have the profile too. The measure card adds the time
   at your planning speed (GPS or cruise, as the route card) and the fuel at your burn rate, and the
@@ -38,14 +63,12 @@
   where the seabed rises above it, gaps where there is no survey, a tick where each leg ends, and
   the depth at any place as you drag along it. In **Legs**, tap a leg for its profile, or **Profile
   of the whole route**. It reads only the depths already on the phone; hidden layers aren't read.
-- **Pause a track**, from the Tracks panel or the notification; the pause leaves a gap in the line
-  and is left out of the distance, moving time and top speed. While paused the GPS is off, the chip
-  says "Paused" and the notification has Resume and Stop and save; the pause lasts through a
-  restart. Shared as GPX, a paused track has a segment each side of the pause, and a GPX track's
-  segments are kept apart when it is imported. **Tracks coloured by speed** (Tracks > Colour by
-  speed): the live and saved lines run blue under 2 kn, green to 6, yellow to 12, orange to 20 and
-  red above, from the speed over at least 30 s, with a key in your speed unit. A saved track stays
-  dashed; one without times keeps the plain colour.
+- **Side rail when the phone is on its side** (Settings > Map display), for phones mounted at the
+  helm. The top bar becomes a rail down the left or right (Rail side): menu, GPS, waypoint, route
+  and measure at the top, MOB always at the foot, the coordinates in a small label beside it, so the
+  chart keeps its full height. Automatic uses it on a phone on its side but not a tablet; Always
+  side rail when sideways, or Top bar always. The tide chip, values box, cards and credits keep
+  clear of it.
 - **Waypoint groups** (list filter, hide a group on the chart, rename), **nearby waypoints grouped
   when zoomed out** (tap to zoom in), and **sort by nearest** (distance and bearing) **or newest**.
   Give a waypoint a group with the Group row when you make or edit it (a new one starts in the
@@ -57,64 +80,43 @@
   show as one numbered circle; tap it to zoom in. Turn that off in Settings > Map display > Group
   close waypoints when zoomed out. GPX keeps the group as each waypoint's type, and a KML folder's
   name becomes the group on import.
+- **Pause a track**, from the Tracks panel or the notification; the pause leaves a gap in the line
+  and is left out of the distance, moving time and top speed. While paused the GPS is off, the chip
+  says "Paused" and the notification has Resume and Stop and save; the pause lasts through a
+  restart. Shared as GPX, a paused track has a segment each side of the pause, and a GPX track's
+  segments are kept apart when it is imported. **Tracks coloured by speed** (Tracks > Colour by
+  speed): the live and saved lines run blue under 2 kn, green to 6, yellow to 12, orange to 20 and
+  red above, from the speed over at least 30 s, with a key in your speed unit. A saved track stays
+  dashed; one without times keeps the plain colour.
 - **Catch log.** A Catch button logs a catch at the boat (long-press: the crosshair) with sea
   temperature, current, wind, tide, moon, bite time and charted depth; species, kept or released,
   notes and a photo; catches show on the chart, in a list, in backups and as GPX. Not shown in 3D yet.
   The values are read from the sea conditions, tides and depths already on the phone: nothing is
   downloaded. Settings > Boat and navigation > Catch log lists them by species and turns the button
   and the chart symbols on or off.
-- **Satellite pictures tuned for clear water** (AIMS) for northern Australia and the GBR, and
-  built-in pictures can be saved straight from Offline maps. Online map layers has two new ones:
-  **Reefs and shallows, clear water (AIMS)**, Sentinel-2 at 10 m processed to see into the water,
-  and **Reefs and flats at low tide (AIMS)**. Offline maps now lists the built-in satellite maps
-  (Sentinel-2, both AIMS, DEA low and high tide, USGS) with where each covers and a Download that
-  goes straight to the area picker, with no need to add them as a layer first. Saved pictures show
-  on land and under the depth colours. A download that runs past the edge of a map's pictures no
-  longer counts those tiles as failed.
-- **Detail map.** Shows where sharp depth surveys are before you draw a High detail box (in the box
-  picker, or Settings > Depths > Where the detail is). Each survey and depth model from the lists
-  High detail plans with is coloured by how fine it is, from bright green (under 2 m) to slate (the
-  250 m national model), fading out as you zoom in; tap one for its name, year and detail. Outside
-  Australia, dashed outlines show where High detail looks for the USA, Canada, Europe, New Zealand
-  and Pacific depths. Drawn from the lists in the app, so it works offline. The line under a drawn
-  box still says exactly what that box gets. Online map layers has **Where ships have surveyed
-  (GMRT)**, GMRT's multibeam coverage worldwide.
-- **Relief light from any direction, or Auto** (from the deep water on screen), and **colours that
-  fit the depths on screen** as you move. In a depth layer's Colours, Hillshade > Light from picks
-  north-west (as before) or any of seven other compass points, or Auto, which lights the slopes from
-  the deep side of what is on screen and turns only when the seabed does. Depth range > Colours
-  fit > The depths on screen stretches the colours over the depths in view each time the chart
-  comes to rest (only when an end would move more than 15% of the range, and while following the
-  boat only after a real move); moving a slider, typing a depth or picking a preset sets it back to
-  Fixed. Presets has a one-off Fit to the depths on screen. Worked out on the phone from the depths
-  already drawn; the 3D view keeps its own Light tab.
-- **Front lines.** Temperature and chlorophyll fronts drawn as single lines, graded and labelled, on
-  the satellite temperature, breaks and chlorophyll maps (or every sea map), and in the chartplotter
-  export. Each is one magenta line along the sharpest change, thicker for a major front (1 °C or
-  more across, or twice the chlorophyll), with the difference written on majors ("1.4°", "×2.3");
-  chlorophyll fronts are dashed. Worked out on the phone from the saved satellite pictures. Sea
-  conditions > On the map > Front lines. Fix: temperature lines and eddies now update after a
-  satellite-only update.
-- **Eddy size** shown on each eddy (e.g. W +22 cm · 90 nm): the width of its widest closed outline,
-  in your distance unit, on the sea level and eddies map and in the chartplotter export. Sea level is
-  now fetched a degree past the area so eddies at its edge can be measured; its colours still come
-  from inside the area.
-- **Eddy forecast**: where eddies are expected to move over the next 7 days, from the Copernicus
-  Marine ocean model (Settings > Sea conditions > Eddy forecast). Each eddy on the sea level map gets
-  a thin dashed path with dots at +3 d and +7 d, also in the chartplotter export. Off by default;
-  when on, the model's sea level (about 40 small map tiles) comes once a day with the satellite maps
-  and is saved for offline use. A guide only: eddies can stall, split or merge.
-- **Chlorophyll without cloud gaps**: a daily gap-filled map from Copernicus Marine (the same
-  service as water clarity), so the chlorophyll map and its front lines have no cloud holes; the
-  card says "Satellite map for <day> (gaps filled)". NOAA's 5-day blend is the backup, and its card
-  and credits are as before. No open service has chlorophyll by the hour.
-- **Wind to 16 days.** An optional wind outlook past the forecast's days, to day 16, every 3 hours,
-  on the Wind map (Settings > Sea conditions > Wind to 16 days; off by default). The slider steps
-  hourly through the forecast, then every 3 hours; the card says "Wind outlook: coarser, every 3
-  hours (rough guide)" and the box shows the wind alone there. Wind and gusts only, on a coarser
-  grid (64 points), downloaded for My spot (at most twice a day) and for an area you update by
-  hand, and saved for offline use. Current, waves and swell keep the forecast's days; alerts and
-  the drift planner are unchanged.
+- **Sea and tide at a waypoint.** A waypoint's Sea and tide here button shows a graph of up to two
+  of wind, current, waves, sea temperature and tide, past and forecast: solid up to now, dashed
+  ahead, over 1, 3 or 7 days, with night shaded and arrows for where the wind and current go. Drag
+  along it to read any time ("Fri 14:00 · wind 14 kn SE, gusts 19 · tide 1.32 m"). Read from the
+  sea conditions and tides already saved, so it works offline and downloads nothing; with none
+  saved there it says so, with a button to Sea conditions. The two lines chosen are kept.
+- **Sea readings at your marks.** With sea conditions shown, waypoints, wrecks and artificial reefs
+  on screen show sea temperature, current and wind for the time on the slider ("24.1 °C · 0.8 kn NE ·
+  wind 12 kn SE"), changing as you step or play through the forecast. Zoomed in, up to 30 marks
+  nearest the middle of the chart, read from the sea conditions already saved: nothing extra is
+  downloaded. The satellite's sea temperature is used where saved, else the forecast's. Marks on
+  land and wrecks whose position may be kilometres out get none. Turn them off in Sea conditions >
+  On the map > Readings at marks.
+- **Sync between your devices** without an account: waypoints, catches and tracks merge through
+  your own cloud folder; the newest change wins. Settings > Waypoints and backup > Backup and
+  restore > Sync waypoints, catches and tracks uses the daily backup's folder (Google Drive,
+  OneDrive…): each device keeps its own file in its "SeaBathy sync" folder, with the photos and
+  finished tracks it names, read when the app comes back (at most every 10 minutes) or on Sync now
+  and written when you leave the app. Deletions carry over too; a record changed on two devices
+  keeps the newer change and says so. The settings list how many changes aren't synced yet and the
+  devices seen, each with Forget this device. Routes aren't synced. With sync on, each device's
+  daily backups carry its own tag, so two phones sharing the folder no longer replace or prune each
+  other's backups.
 - **The time bar goes back 48 hours**, plays at 1x/2x/4x, marks days, now and satellite dates; the
   tide chip follows it; and the card names any sea data source that is down or old. Hours gone are
   marked "(hindcast)" on the card and shown darker under the slider; while playing, ◀ sets the
@@ -131,27 +133,43 @@
   the time bar with them, and the card names both times ("Sea temperature, satellite 16 Dec ·
   current flow Tue 14:00"). The box outlines the line of what is over the colours and, with tides
   on the chart, adds a Tide line for the time on the bar (shown only: depths keep the tide now).
-- **Offline test.** Settings > Online and offline maps > Offline test makes SeaBathy act as if there
-  is no signal and outlines what is saved, to check downloads before a trip. A bar under the top
-  bar says it is on; map packs, depth layers and charts are outlined in white, saved sea conditions
-  in cyan and saved tide places (with the 50 km their tides are used over) in amber. **What's
-  saved** lists them with their end dates and what is missing at the crosshair and the boat ("no
-  saved map tiles above zoom 12, no sea conditions"). Nothing leaves the phone while it is on (the
-  download and alert checks wait too); it ends when turned off, or by itself after 12 hours, and is
-  never part of a backup.
-- **Old channels and gullies**: the structure finder can trace them from your depth layer (Off by
-  default), with their depths and length, and send them to the chartplotter. In the Structure list,
-  Old channels and gullies: Off, Fewer or More draws them as violet lines under the numbered marks,
-  wider where channels join; tap one for its depths ("12 m deepening to 25 m, 1.4 km") and whether
-  it ends in a hole. An automatic guess from the chart depths, worked out on the phone; Clear
-  structure, or removing the layer, takes them away.
-- **Seagrass beds** (online) and **seabed samples** (mud, sand, gravel; kept for offline) in
-  Settings > Australia. Seagrass shows the beds mapped in Seamap Australia's National Benthic
-  Habitat Layer from zoom 8; tap one for its species, place and the survey that mapped it (online
-  only). Seabed samples are Geoscience Australia's grab and core samples, coloured by their main
-  part (mud brown, sand yellow, gravel grey); they load as you zoom in, are kept for offline, and a
-  tap shows the class ("Gravelly sand"), the gravel, sand, mud and carbonate shares, depth, date and
-  survey. Settings > Storage lists and clears the kept samples.
+- **Wind to 16 days.** An optional wind outlook past the forecast's days, to day 16, every 3 hours,
+  on the Wind map (Settings > Sea conditions > Wind to 16 days; off by default). The slider steps
+  hourly through the forecast, then every 3 hours; the card says "Wind outlook: coarser, every 3
+  hours (rough guide)" and the box shows the wind alone there. Wind and gusts only, on a coarser
+  grid (64 points), downloaded for My spot (at most twice a day) and for an area you update by
+  hand, and saved for offline use. Current, waves and swell keep the forecast's days; alerts and
+  the drift planner are unchanged.
+- **Sea temperature, day and night** (satellite), for every sea, Australia's included: NOAA's
+  Geo-polar Blended daily map from day and night passes of many satellites, corrected for the day's
+  warming, 5 km with no gaps. Comes with the daily satellite pictures; its reading shows on the
+  box's Sea line while it is the map shown.
+- **Hourly satellite sea temperature** for areas in the Americas and eastern Pacific (no open hourly
+  source covers Australia). Show on the map > Sea temperature (latest hourly passes) appears only
+  where the GOES-West or GOES-East satellites see the area: each spot's newest clear value from the
+  last 6 hours, the card saying "Satellite passes to 14:00". Fetched once an hour while that map
+  shows (never otherwise), and its reading joins the box's Sea line. Cloud leaves gaps, so it never
+  feeds the breaks, fronts or temperature lines.
+- **Chlorophyll without cloud gaps**: a daily gap-filled map from Copernicus Marine (the same
+  service as water clarity), so the chlorophyll map and its front lines have no cloud holes; the
+  card says "Satellite map for <day> (gaps filled)". NOAA's 5-day blend is the backup, and its card
+  and credits are as before. No open service has chlorophyll by the hour.
+- **Front lines.** Temperature and chlorophyll fronts drawn as single lines, graded and labelled, on
+  the satellite temperature, breaks and chlorophyll maps (or every sea map), and in the chartplotter
+  export. Each is one magenta line along the sharpest change, thicker for a major front (1 °C or
+  more across, or twice the chlorophyll), with the difference written on majors ("1.4°", "×2.3");
+  chlorophyll fronts are dashed. Worked out on the phone from the saved satellite pictures. Sea
+  conditions > On the map > Front lines. Fix: temperature lines and eddies now update after a
+  satellite-only update.
+- **Eddy size** shown on each eddy (e.g. W +22 cm · 90 nm): the width of its widest closed outline,
+  in your distance unit, on the sea level and eddies map and in the chartplotter export. Sea level is
+  now fetched a degree past the area so eddies at its edge can be measured; its colours still come
+  from inside the area.
+- **Eddy forecast**: where eddies are expected to move over the next 7 days, from the Copernicus
+  Marine ocean model (Settings > Sea conditions > Eddy forecast). Each eddy on the sea level map gets
+  a thin dashed path with dots at +3 d and +7 d, also in the chartplotter export. Off by default;
+  when on, the model's sea level (about 40 small map tiles) comes once a day with the satellite maps
+  and is saved for offline use. A guide only: eddies can stall, split or merge.
 - **Where currents meet**: lines where surface water gathers, from the Copernicus Marine model
   (Settings > Sea conditions; off by default). Worked out on the phone by following the surface
   water back 3 days through the model's daily currents (about 9 km): lime dashed lines where it has
@@ -166,22 +184,14 @@
   day), drawn on the phone from the sea conditions already saved, clear over land and outside the
   area, with its credit; the blend slider works as for other maps. Only the colours: lines and
   moving flow stay on the 2D chart. Nothing extra is downloaded, and it isn't offered for saving.
-- **Hourly satellite sea temperature** for areas in the Americas and eastern Pacific (no open hourly
-  source covers Australia). Show on the map > Sea temperature (latest hourly passes) appears only
-  where the GOES-West or GOES-East satellites see the area: each spot's newest clear value from the
-  last 6 hours, the card saying "Satellite passes to 14:00". Fetched once an hour while that map
-  shows (never otherwise), and its reading joins the box's Sea line. Cloud leaves gaps, so it never
-  feeds the breaks, fronts or temperature lines.
-- **Sea temperature, day and night** (satellite), for every sea, Australia's included: NOAA's
-  Geo-polar Blended daily map from day and night passes of many satellites, corrected for the day's
-  warming, 5 km with no gaps. Comes with the daily satellite pictures; its reading shows on the
-  box's Sea line while it is the map shown.
-- **Side rail when the phone is on its side** (Settings > Map display), for phones mounted at the
-  helm. The top bar becomes a rail down the left or right (Rail side): menu, GPS, waypoint, route
-  and measure at the top, MOB always at the foot, the coordinates in a small label beside it, so the
-  chart keeps its full height. Automatic uses it on a phone on its side but not a tablet; Always
-  side rail when sideways, or Top bar always. The tide chip, values box, cards and credits keep
-  clear of it.
+- **Offline test.** Settings > Online and offline maps > Offline test makes SeaBathy act as if there
+  is no signal and outlines what is saved, to check downloads before a trip. A bar under the top
+  bar says it is on; map packs, depth layers and charts are outlined in white, saved sea conditions
+  in cyan and saved tide places (with the 50 km their tides are used over) in amber. **What's
+  saved** lists them with their end dates and what is missing at the crosshair and the boat ("no
+  saved map tiles above zoom 12, no sea conditions"). Nothing leaves the phone while it is on (the
+  download and alert checks wait too); it ends when turned off, or by itself after 12 hours, and is
+  never part of a backup.
 - **Guided tour** on first start (replay in Settings > About), **About this layer** on every layer,
   and a **Map key** for the layers that are on. The tour points at each main button in turn (Skip
   ends it). About this layer says what a layer shows, where it comes from, how fresh it is and what
@@ -189,16 +199,6 @@
   Australia rows, Where the detail is and the online map layers, and "i" on the sea conditions card.
   The Map key (beside Settings in the Layers drawer, or tap the sea conditions' colour key) shows
   what each colour, line and mark on the chart means, in the same colours the chart uses.
-- **Sync between your devices** without an account: waypoints, catches and tracks merge through
-  your own cloud folder; the newest change wins. Settings > Waypoints and backup > Backup and
-  restore > Sync waypoints, catches and tracks uses the daily backup's folder (Google Drive,
-  OneDrive…): each device keeps its own file in its "SeaBathy sync" folder, with the photos and
-  finished tracks it names, read when the app comes back (at most every 10 minutes) or on Sync now
-  and written when you leave the app. Deletions carry over too; a record changed on two devices
-  keeps the newer change and says so. The settings list how many changes aren't synced yet and the
-  devices seen, each with Forget this device. Routes aren't synced. With sync on, each device's
-  daily backups carry its own tag, so two phones sharing the folder no longer replace or prune each
-  other's backups.
 
 ## 1.6.3 — 2026-12-17
 
