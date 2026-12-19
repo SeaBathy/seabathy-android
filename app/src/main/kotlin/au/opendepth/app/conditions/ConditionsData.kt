@@ -288,7 +288,11 @@ data class Flow(val speed: Double, val towardsDegrees: Double) {
  * [isModel]: not a map of its own but a model's forecast kept to work something out from
  * ([MODEL_SEA_LEVEL], [MODEL_CURRENT_U], [MODEL_CURRENT_V]); it isn't counted or credited with the satellite maps ([observed]).
  */
-enum class SatelliteKind(val label: String, val unit: String, val required: Boolean = false, val isModel: Boolean = false) {
+enum class SatelliteKind(
+    val label: String, val unit: String, val required: Boolean = false, val isModel: Boolean = false,
+    /** Fetched every hour while its map shows ([HourlySeaTemp]), never in the daily round. */
+    val hourly: Boolean = false
+) {
     SEA_TEMP("Sea temperature", "°C", required = true),
     CHLOROPHYLL("Chlorophyll", "mg/m³", required = true),
     /** Height of the sea against its long-term average: eddies stand out. Stored in cm. */
@@ -308,11 +312,25 @@ enum class SatelliteKind(val label: String, val unit: String, val required: Bool
      * currents meet ([Convergence]).
      */
     MODEL_CURRENT_U("Current east (model)", "m/s", isModel = true),
-    MODEL_CURRENT_V("Current north (model)", "m/s", isModel = true);
+    MODEL_CURRENT_V("Current north (model)", "m/s", isModel = true),
+    /**
+     * NOAA's Geo-polar Blended daily sea temperature from day and night passes, corrected for the
+     * day's warming (5 km, no gaps): worldwide, Australia included.
+     */
+    SEA_TEMP_BLEND("Sea temperature, day and night", "°C"),
+    /**
+     * The newest clear value of each cell from the geostationary satellites' hourly passes over the
+     * last few hours ([HourlySeaTemp]): only where GOES-West or GOES-East sees (the Americas and the
+     * eastern Pacific). Cloud leaves gaps.
+     */
+    SEA_TEMP_HOURLY("Sea temperature (hourly passes)", "°C", hourly = true);
 
     companion object {
-        /** The satellite maps (and temperature at depth): every kind but the models kept for working things out. */
-        val observed: List<SatelliteKind> = entries.filter { !it.isModel }
+        /**
+         * The daily satellite maps (and temperature at depth): every kind but the models kept for
+         * working things out and the hourly passes, which come only while their map shows.
+         */
+        val observed: List<SatelliteKind> = entries.filter { !it.isModel && !it.hourly }
     }
 }
 
@@ -460,7 +478,7 @@ class ConditionsArea(
      * into the blanks beside them. The satellites leave out the cells along the shore, which left
      * the colours stopping short of it in steps; bigger gaps (cloud) stay empty. Worked out once.
      */
-    fun toShore(kind: SatelliteKind): SatelliteGrid? = satellites[kind]?.let { shoreward.getOrPut(kind.name) { filled(it, if (kind == SatelliteKind.CHLOROPHYLL || kind == SatelliteKind.WATER_CLARITY) 1 else SHORE_FILL_CELLS) } }
+    fun toShore(kind: SatelliteKind): SatelliteGrid? = satellites[kind]?.let { shoreward.getOrPut(kind.name) { filled(it, if (kind == SatelliteKind.CHLOROPHYLL || kind == SatelliteKind.WATER_CLARITY || kind == SatelliteKind.SEA_TEMP_HOURLY) 1 else SHORE_FILL_CELLS) } }
 
     /** [breaks], carried to the shore the same way. */
     val breaksToShore: SatelliteGrid? get() = breaks?.let { shoreward.getOrPut("breaks") { filled(it, SHORE_FILL_CELLS) } }

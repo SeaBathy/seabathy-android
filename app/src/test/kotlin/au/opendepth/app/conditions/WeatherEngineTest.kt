@@ -1060,6 +1060,72 @@ class WeatherEngineTest {
         assertNull(engine.spotArea!!.outlook)
         assertEquals(1, net.outlooks)
     }
+
+    // The hourly satellite passes ([HourlySeaTemp]) -------------------------------------------
+
+    private val offMonterey = 36.6 to -122.2
+
+    @Test
+    fun hourlyPassesComeAtMostOnceAnHourWhileTheirMapShows() {
+        engine.setSpot(offMonterey)
+        // Not in the daily round.
+        assertFalse(SatelliteKind.SEA_TEMP_HOURLY in net.kindsAsked)
+        assertTrue(SatelliteKind.SEA_TEMP_BLEND in net.kindsAsked)
+        val forecasts = net.forecasts
+        // The map shows for three hours: the screen asks every minute.
+        repeat(180) {
+            advance(60_000L)
+            engine.keepHourly(engine.spotArea!!)
+        }
+        assertEquals(3, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
+        // Saved with the rest of the area, which stays as it was.
+        assertTrue(engine.spotArea!!.satellites.keys.containsAll(SatelliteKind.observed - SatelliteKind.TEMP_BELOW))
+        assertEquals(forecasts, net.forecasts)
+        assertEquals(WeatherState.Idle, engine.state)
+    }
+
+    @Test
+    fun hourlyPassesAreNeverFetchedWhileTheirMapIsHidden() {
+        engine.setSpot(offMonterey)
+        sail(30)
+        assertFalse(SatelliteKind.SEA_TEMP_HOURLY in net.kindsAsked)
+        assertNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
+    }
+
+    @Test
+    fun hourlyPassesAreNeverAskedForWhereTheyDontReach() {
+        val offSydney = -34.0 to 151.6
+        engine.setSpot(offSydney)
+        repeat(120) {
+            advance(60_000L)
+            engine.keepHourly(engine.spotArea!!)
+        }
+        assertFalse(SatelliteKind.SEA_TEMP_HOURLY in net.kindsAsked)
+    }
+
+    @Test
+    fun hourlyPassesWaitForTheInternetAndTheSatelliteSetting() {
+        engine.setSpot(offMonterey)
+        online = false
+        engine.keepHourly(engine.spotArea!!)
+        settings = settings.copy(withSatellite = false)
+        online = true
+        engine.keepHourly(engine.spotArea!!)
+        assertFalse(SatelliteKind.SEA_TEMP_HOURLY in net.kindsAsked)
+        settings = settings.copy(withSatellite = true)
+        engine.keepHourly(engine.spotArea!!)
+        assertEquals(1, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+        // A failed look counts too: no asking again within the hour.
+        net.satelliteFail = { if (it == SatelliteKind.SEA_TEMP_HOURLY) IOException("down") else null }
+        advance(hour)
+        engine.keepHourly(engine.spotArea!!)
+        advance(30 * 60_000L)
+        engine.keepHourly(engine.spotArea!!)
+        assertEquals(2, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+        // What was saved stays.
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
+    }
 }
 
 class WeatherReadingsTest {

@@ -355,6 +355,7 @@ class ConditionsFeature(
             engine.checkRun()
             engine.setSpot(spotTarget())
             area?.let { engine.keepFresh(it) }
+            keepHourly()
             ticker.postDelayed(this, TICK_MS)
         }
     }
@@ -623,7 +624,13 @@ class ConditionsFeature(
         }
         if (area == null) area = spotArea
         if (!shown) setShown(true) else redraw()
+        keepHourly()
         refreshDialog()
+    }
+
+    /** The hourly satellite passes, while their map shows: the engine fetches them at most once an hour ([HourlySeaTemp]). */
+    private fun keepHourly() {
+        if (shown && colour == ColourChoice.SEA_TEMP_HOURLY) area?.let { engine.keepHourly(it) }
     }
 
     /**
@@ -1514,6 +1521,12 @@ class ConditionsFeature(
                 val breaks = (if (coastal) a.breaksToShore else a.breaks) ?: return null
                 ConditionsPicture.Sampler { lat, lng -> if (coastal) breaks.sampleToShore(lat, lng) else breaks.sample(lat, lng) }
             }
+            // The day and night blend, and the hourly passes (their cloud gaps stay gaps): as the satellite's temperature.
+            ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_HOURLY -> {
+                val kind = choice.satellite ?: return null
+                val sat = (if (coastal) a.toShore(kind) else a.satellites[kind]) ?: return null
+                ConditionsPicture.Sampler { lat, lng -> if (coastal) sat.sampleToShore(lat, lng) else sat.sample(lat, lng) }
+            }
             ColourChoice.CHLOROPHYLL -> {
                 val sat = (if (coastal) a.toShore(SatelliteKind.CHLOROPHYLL) else a.satellites[SatelliteKind.CHLOROPHYLL]) ?: return null
                 ConditionsPicture.Sampler { lat, lng -> if (coastal) sat.sampleToShore(lat, lng) else sat.sample(lat, lng) }
@@ -1699,6 +1712,9 @@ class ConditionsFeature(
         val source = if (colour == ColourChoice.TEMP_BELOW) "model" else "satellite"
         val linesNote = OverLayer.tempLinesNote(over, colour, tempLinesDay)
         val whenText = when {
+            colour == ColourChoice.SEA_TEMP_HOURLY && satellite == null && !HourlySeaTemp.covers(a) -> HourlySeaTemp.WHERE
+            colour == ColourChoice.SEA_TEMP_HOURLY && satellite == null && withSatellite ->
+                "No hourly passes saved here yet: looked for online, once an hour while this map shows"
             colour.satellite != null && satellite == null ->
                 if (withSatellite) "No ${colour.satellite?.label?.lowercase(Locale.US)} saved here: update the area"
                 else "Satellite sea maps are off: turn them on in ⚙, then update"
@@ -1709,6 +1725,8 @@ class ConditionsFeature(
             satellite != null -> if (colour == ColourChoice.TEMP_BELOW) "Ocean model's estimate for ${day(satellite.dateMillis)}"
                 else when (colour.satellite) {
                     SatelliteKind.SEA_TEMP -> "Satellite map for ${day(satellite.dateMillis)} (whole-day average)"
+                    SatelliteKind.SEA_TEMP_BLEND -> "Satellite blend for ${day(satellite.dateMillis)}: day and night passes, the day's warming allowed for"
+                    SatelliteKind.SEA_TEMP_HOURLY -> "Satellite passes to ${HourlySeaTemp.passTime(satellite.dateMillis, System.currentTimeMillis())}: cloud leaves gaps"
                     SatelliteKind.CHLOROPHYLL -> SatelliteCredits.chlorophyllCardLine(satellite, day(satellite.dateMillis))
                     SatelliteKind.WATER_CLARITY -> "Satellite estimate, up to ${day(satellite.dateMillis)}"
                     else -> "Satellite map for ${day(satellite.dateMillis)}"
@@ -1807,7 +1825,8 @@ class ConditionsFeature(
             ColourChoice.CURRENT -> legendSpeed(value, u.current)
             ColourChoice.WIND -> legendSpeed(value, u.wind)
             ColourChoice.WAVES, ColourChoice.SWELL -> legendNumber(u.waves.of(value), u.waves.label)
-            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.TEMP_BELOW -> NavFormat(u).temperature(value)
+            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.TEMP_BELOW,
+            ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_HOURLY -> NavFormat(u).temperature(value)
             ColourChoice.SEA_TEMP_BREAKS -> String.format(Locale.US, "%.2f %s/km", u.temperature.ofDifference(value), u.temperature.label)
             ColourChoice.CHLOROPHYLL -> String.format(Locale.US, if (value < 1) "%.2f" else "%.1f", value) + " mg/m³"
             ColourChoice.SEA_LEVEL -> NavFormat(u).seaLevel(value)
@@ -2196,7 +2215,8 @@ class ConditionsFeature(
         ColourChoice.CURRENT -> "Current"
         ColourChoice.WAVES -> "Waves"
         ColourChoice.SWELL -> "Swell"
-        ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.CHLOROPHYLL -> "Sea"
+        ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.CHLOROPHYLL,
+        ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_HOURLY -> "Sea"
         ColourChoice.TEMP_BELOW -> "Depth"
         ColourChoice.SEA_LEVEL, ColourChoice.SALINITY, ColourChoice.WATER_CLARITY -> "Water"
         ColourChoice.NONE -> null
@@ -2521,7 +2541,11 @@ class ConditionsFeature(
                 "when on, follows the surface water back 3 days through the same ocean model's daily currents and draws " +
                 "lime dashed lines where it has been drawn together: of the time bar's day on forecast maps (changing once " +
                 "a day), today's on the others. For a day without the model's currents saved, the forecast's own currents " +
-                "stand in, from about when it was downloaded on. A guide only."
+                "stand in, from about when it was downloaded on. A guide only. " +
+                "Sea temperature, day and night is NOAA's daily blend of day and night passes from many satellites, corrected " +
+                "for the day's warming, with no gaps (5 km): it covers Australia. ${HourlySeaTemp.WHERE} Where they reach, " +
+                "the latest hourly passes show the newest clear value of each spot over the last 6 hours, fetched once an hour " +
+                "while that map shows; cloud leaves gaps, so no breaks, fronts or temperature lines are drawn from them."
         )
         part(
             "DIRECTION",
@@ -2809,7 +2833,9 @@ class ConditionsFeature(
         val summaries = store.cachedSummaries().orEmpty()
         panels.addRow(body, panels.row("Show on the map", if (shown) colour.label else "Off") {
             // The forecast's sea temperature isn't offered, but when the Sea line showed it, it's ticked as what shows.
-            val choices = if (shown && colour != ColourChoice.NONE && colour !in MAP_CHOICES) MAP_CHOICES + colour else MAP_CHOICES
+            // The hourly passes only where they reach ([HourlySeaTemp]).
+            val offered = HourlySeaTemp.mapChoices(MAP_CHOICES, (area ?: spotArea)?.let { (it.south + it.north) / 2 to (it.west + it.east) / 2 })
+            val choices = if (shown && colour != ColourChoice.NONE && colour !in offered) offered + colour else offered
             val labels = listOf("Off") + choices.map { it.label }
             panels.showChoicePanel("Show on the map", labels, if (shown) choices.indexOf(colour) + 1 else 0) { i ->
                 if (i == 0) {
@@ -2835,7 +2861,9 @@ class ConditionsFeature(
                 "unless a forecast's lines are over them (Over the colours, below, or a long press on a line in the box). " +
                 "The box's Tide line is the tide at the time picked. " +
                 "Temperature breaks are where warm and cold water meet, often where fish gather. " +
-                "Front lines mark the sharpest temperature and chlorophyll changes, thicker the bigger the change.",
+                "Front lines mark the sharpest temperature and chlorophyll changes, thicker the bigger the change. " +
+                "Sea temperature, day and night is NOAA's daily blend of day and night passes, for every sea. " +
+                "${HourlySeaTemp.WHERE} Where they reach, the latest hourly passes are offered too, fetched each hour while shown.",
             topPaddingDp = 0
         ))
 
@@ -3637,7 +3665,7 @@ class ConditionsFeature(
         /** What "Show on the map" offers, in order (the forecast's own sea temperature is left out: the satellite's is better). */
         private val MAP_CHOICES = listOf(
             ColourChoice.WIND, ColourChoice.CURRENT, ColourChoice.WAVES, ColourChoice.SWELL,
-            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.TEMP_BELOW,
+            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.TEMP_BELOW,
             ColourChoice.CHLOROPHYLL, ColourChoice.SEA_LEVEL, ColourChoice.SALINITY, ColourChoice.WATER_CLARITY
         )
         private const val OPEN_MARK = "▴"
@@ -3920,10 +3948,25 @@ class ConditionsFeature(
                     (a.satellites[SatelliteKind.SEA_TEMP]?.let { " (${shortDay(it.dateMillis)})" } ?: "")
                 modelTemp != null && modelTemp.isFinite() -> water += ColourChoice.SEA_TEMP_FORECAST to "Surface temp ${format.temperature(modelTemp.toDouble())} (forecast)"
             }
+            /** [kind]'s reading here, to the shore where the point is sea by the coastline the colours are cut at. */
+            fun surface(kind: SatelliteKind): Float? =
+                ((if (sea == true) a.toShore(kind)?.sampleToShore(lat, lng) else null)?.takeIf { it.isFinite() } ?: a.satellites[kind]?.sample(lat, lng))
+                    ?.takeIf { it.isFinite() && isSea != false }
+            // The hourly passes, near the time shown: "surface temp 22.4 °C (passes to 14:00)".
+            val hourly = a.satellites[SatelliteKind.SEA_TEMP_HOURLY]?.takeIf { abs(time - it.dateMillis) <= HourlySeaTemp.MAX_AGE_MS }
+            hourly?.let { surface(SatelliteKind.SEA_TEMP_HOURLY) }?.let {
+                water += ColourChoice.SEA_TEMP_HOURLY to "surface temp ${format.temperature(it.toDouble())} (passes to ${HourlySeaTemp.passTime(hourly.dateMillis, time)})"
+            }
             a.satellites[SatelliteKind.CHLOROPHYLL]?.sample(lat, lng)?.takeIf { it.isFinite() && isSea != false }?.let {
                 water += ColourChoice.CHLOROPHYLL to String.format(Locale.US, if (it < 1) "chlorophyll %.2f mg/m³" else "chlorophyll %.1f mg/m³", it)
             }
-            if (water.isNotEmpty()) out += Value(null, water.joinToString(" · ") { it.second }, "Sea", parts = water)
+            // The day and night blend is said only while its map shows ([BoxCycle.textFor]): the line stays short.
+            val blend = surface(SatelliteKind.SEA_TEMP_BLEND)?.let {
+                ColourChoice.SEA_TEMP_BLEND to "Surface temp ${format.temperature(it.toDouble())} (day and night" +
+                    (a.satellites[SatelliteKind.SEA_TEMP_BLEND]?.let { b -> ", ${shortDay(b.dateMillis)}" } ?: "") + ")"
+            }
+            if (water.isNotEmpty()) out += Value(null, water.joinToString(" · ") { it.second }, "Sea", parts = water + listOfNotNull(blend))
+            else if (blend != null) out += Value(null, blend.second, "Sea", parts = listOf(blend))
 
             // The coarser layers, which change slowly: the temperature at depth, then salinity and sea level.
             if (isSea != false) {

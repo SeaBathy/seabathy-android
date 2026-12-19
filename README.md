@@ -48,7 +48,7 @@ once it's on the phone. Free and open source, with no account, ads or tracking.
 | 🌊 **Free depths anywhere** | Download seabed depths for an area you draw on the chart, anywhere in the world (GMRT), or in high detail, built on the phone: Australian waters (IMAS composite with AusSeabed and state multibeam surveys), US coasts (NOAA), surveyed Canadian coasts (CHS), European seas (EMODnet), New Zealand coasts surveyed by lidar (LINZ) and Pacific island reef shallows (Digital Earth Pacific). |
 | 🏝️ **3D seabed** | Rotate and fly over any depth layer. Exaggerate the height up to 100× so every reef wall stands out, drape satellite or offline maps over it, tap for depth and slope. |
 | 📶 **Works offline** | Save satellite maps, tides and sea conditions for the area you fish, then use them with no signal. |
-| 🌡️ **Tides and sea conditions** | Tide charts, wind, waves, swell, currents with moving flow lines, sea temperature and its breaks, chlorophyll, sea level and salinity. |
+| 🌡️ **Tides and sea conditions** | Tide charts, wind, waves, swell, currents with moving flow lines, sea temperature (daily, day and night, and hourly in the Americas) and its breaks, chlorophyll, sea level and salinity. |
 | 🧭 **Plan the trip** | Waypoints, routes with the least survey depth on every leg against your draft (a guide only), tracks, anchor and depth alarms, GPX in and out. |
 
 ## Screenshots
@@ -190,7 +190,10 @@ the tide chip shows the tide at the time picked. The card says when a sea data s
 its picture old. Inland, the area goes over the nearest sea instead, and the box shows the
 conditions there. The forecast comes first and shows within seconds (2 days unless you choose up
 to 8); the satellite pictures follow, once a day. **Wind to 16 days** (off by default) adds a
-coarser wind outlook, every 3 hours, from the forecast's last day to day 16 on the Wind map: a rough guide. Chlorophyll and water clarity come from
+coarser wind outlook, every 3 hours, from the forecast's last day to day 16 on the Wind map: a rough guide. **Sea temperature, day
+and night** is NOAA's daily blend of day and night passes, for every sea. Hourly satellite sea temperature reaches only the
+Americas and the eastern Pacific (the GOES satellites; no open hourly source covers Australia): there **Sea temperature (latest
+hourly passes)** is offered too, fetched once an hour while it shows. Chlorophyll and water clarity come from
 Copernicus Marine's daily maps with the cloud gaps filled in, NOAA's and NASA's blends as backups. The colours stop at the shore, cut along
 OpenStreetMap's coastline, which is saved with the weather. The dot on the box is green when it's the
 latest forecast, amber while it updates, and red when it's out of date: tap it to update.

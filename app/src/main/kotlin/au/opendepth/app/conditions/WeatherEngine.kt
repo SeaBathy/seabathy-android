@@ -188,6 +188,12 @@ class WeatherEngine(
             override val userAsked = false
             override val key = "pictures"
         }
+
+        /** The hourly satellite passes for one area ([HourlySeaTemp]), while their map shows. */
+        data class Hourly(val areaId: String) : Job() {
+            override val userAsked = false
+            override val key = "hourly:$areaId"
+        }
     }
 
     // Asking ------------------------------------------------------------------------------
@@ -276,6 +282,19 @@ class WeatherEngine(
         // The same rules as the dot's (the backup or its wind on show: the main forecast is tried again).
         ConditionsPolicy.updateReason(area.fetchedMillis, area.forecast?.endMillis, latestRun, clock(), runSeen(area.id), area.wantsMainAgain) ?: return
         downloadArea(area.south, area.west, area.north, area.east, area.id, userAsked = false)
+    }
+
+    /**
+     * The hourly satellite passes for [area], called while their map shows ([HourlySeaTemp]): at most
+     * once an hour, online, with the satellite maps on, and only where the GOES satellites see. They
+     * aren't in the daily round, so nothing fetches them while the map is hidden.
+     */
+    fun keepHourly(area: ConditionsArea) {
+        if (!settings().withSatellite || !online() || !HourlySeaTemp.covers(area)) return
+        if (!HourlySeaTemp.due(kv.get(KEY_HOURLY_AT + area.id)?.toLongOrNull(), clock())) return
+        val job = Job.Hourly(area.id)
+        if (running?.key == job.key || queue.any { it.key == job.key }) return
+        enqueue(job)
     }
 
     /** Fetches only the temperature at the depth now set, for [areaId]. */
@@ -373,7 +392,7 @@ class WeatherEngine(
         lookedOnly = false
         stateBefore = state
         // The pictures come from other servers: they don't count against the forecast's.
-        if (!job.userAsked && job !is Job.Pictures) autoTimes.addLast(clock())
+        if (!job.userAsked && job !is Job.Pictures && job !is Job.Hourly) autoTimes.addLast(clock())
         scope.launch {
             var ok = false
             try {
@@ -382,6 +401,7 @@ class WeatherEngine(
                     is Job.Area -> runArea(job)
                     is Job.Depth -> runDepth(job)
                     is Job.Pictures -> runPictures()
+                    is Job.Hourly -> runHourly(job)
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -396,7 +416,7 @@ class WeatherEngine(
     }
 
     private fun afterJob(job: Job, ok: Boolean) {
-        if (job is Job.Pictures) {
+        if (job is Job.Pictures || job is Job.Hourly) {
             // Nothing about the forecast changed: a wait that was on show stays on show.
             setState(stateBefore.takeIf { it is WeatherState.Waiting } ?: WeatherState.Idle)
             return
@@ -519,6 +539,22 @@ class WeatherEngine(
     private suspend fun runPictures(): Boolean {
         val a = spotArea ?: return true
         fetchAndSave(a.id, a.name, doubleArrayOf(a.south, a.west, a.north, a.east), isSpot = true, userAsked = false, note = null, keepForecast = true)
+        return true
+    }
+
+    /** The hourly passes for one area: saved over the last ones, the rest of the area as it is. A try counts, come what may. */
+    private suspend fun runHourly(job: Job.Hourly): Boolean {
+        kv.put(KEY_HOURLY_AT + job.areaId, clock().toString())
+        val a = withContext(io) { runCatching { store.load(job.areaId) }.getOrNull() } ?: return true
+        val started = System.nanoTime()
+        val grid = withContext(io) {
+            runCatching { net.satellite(SatelliteKind.SEA_TEMP_HOURLY, a.south, a.west, a.north, a.east, settings().depthM) }
+                .onFailure { log("hourly satellite passes: ${message(it)}") }
+                .getOrNull()
+        } ?: return true
+        log("hourly satellite passes (${grid.source ?: "?"}) to ${ago(grid.dateMillis, clock())} in ${(System.nanoTime() - started) / 1_000_000} ms")
+        val updated = a.copyWith(satellites = a.satellites + (SatelliteKind.SEA_TEMP_HOURLY to grid))
+        if (withContext(io) { runCatching { store.save(updated) }.isSuccess }) publish(updated, updated.id == ConditionsFeature.SPOT_ID)
         return true
     }
 
@@ -881,6 +917,8 @@ class WeatherEngine(
         /** What the look for the nearest sea gives when there's none in reach. */
         private val NO_SEA: Pair<Pair<Double, Double>, Pair<Double, Double>?> = (Double.NaN to Double.NaN) to null
         const val KEY_SATELLITES_AT = "conditions_sat_at_"
+        /** By area: when its hourly satellite passes were last tried ([keepHourly]). */
+        const val KEY_HOURLY_AT = "conditions_hourly_at_"
         /** The pictures whose server failed at the last try, by area. */
         const val KEY_SATELLITES_RETRY = "conditions_sat_retry_"
         /** The satellite kinds asked for at least once for an area, so one new in an update is fetched soon. */

@@ -34,6 +34,9 @@ class OverLayerTest {
         ColourChoice.SEA_LEVEL to listOf(none to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null),
         ColourChoice.SALINITY to listOf(none to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null),
         ColourChoice.WATER_CLARITY to listOf(none to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null),
+        // The day and night blend and the hourly passes have no lines of their own: the satellite's surface ones when picked.
+        ColourChoice.SEA_TEMP_BLEND to listOf(none to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null),
+        ColourChoice.SEA_TEMP_HOURLY to listOf(none to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null),
         ColourChoice.NONE to listOf(current to null, current to null, wind to null, waves to null, swell to null, none to sst, none to null)
     )
 

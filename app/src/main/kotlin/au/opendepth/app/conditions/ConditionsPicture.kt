@@ -18,6 +18,10 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
     SWELL("Swell height", true, fixedRange = true),
     WIND("Wind speed", true, fixedRange = true),
     SEA_TEMP_SATELLITE("Sea temperature (satellite)", false),
+    /** NOAA's daily blend of day and night passes ([SatelliteKind.SEA_TEMP_BLEND]): worldwide. */
+    SEA_TEMP_BLEND("Sea temperature, day and night (satellite)", false),
+    /** The newest hourly passes ([HourlySeaTemp]): offered only where the GOES satellites see. */
+    SEA_TEMP_HOURLY("Sea temperature (latest hourly passes)", false),
     SEA_TEMP_BREAKS("Temperature breaks (satellite)", false),
     SEA_TEMP_FORECAST("Sea temperature (forecast)", true),
     TEMP_BELOW("Temperature at depth (model)", false),
@@ -30,6 +34,8 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
     val satellite: SatelliteKind?
         get() = when (this) {
             SEA_TEMP_SATELLITE, SEA_TEMP_BREAKS -> SatelliteKind.SEA_TEMP
+            SEA_TEMP_BLEND -> SatelliteKind.SEA_TEMP_BLEND
+            SEA_TEMP_HOURLY -> SatelliteKind.SEA_TEMP_HOURLY
             TEMP_BELOW -> SatelliteKind.TEMP_BELOW
             CHLOROPHYLL -> SatelliteKind.CHLOROPHYLL
             SEA_LEVEL -> SatelliteKind.SEA_LEVEL
@@ -39,16 +45,19 @@ enum class ColourChoice(val label: String, val forecast: Boolean, val fixedRange
         }
 
     /** A temperature, so it follows the chosen unit and the range set for the colours. */
-    val isTemperature: Boolean get() = this == SEA_TEMP_SATELLITE || this == SEA_TEMP_FORECAST || this == TEMP_BELOW
+    val isTemperature: Boolean
+        get() = this == SEA_TEMP_SATELLITE || this == SEA_TEMP_FORECAST || this == TEMP_BELOW || this == SEA_TEMP_BLEND || this == SEA_TEMP_HOURLY
 }
 
 /**
  * The maps a line of the sea conditions box steps through: tapped again it shows the next,
- * and after the last it hides. The Sea line: sea temperature, then chlorophyll. The Water
+ * and after the last it hides. The Sea line: sea temperature, the hourly passes (where saved),
+ * then chlorophyll. The Water
  * line: sea level, then water clarity, then salinity. Only those the area has.
  */
 object BoxCycle {
-    private val SEA_TEMPERATURE = setOf(ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.SEA_TEMP_FORECAST)
+    /** The daily temperature maps: any of them showing is the line's temperature step. The hourly passes are a step of their own. */
+    private val SEA_TEMPERATURE = setOf(ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.SEA_TEMP_BLEND)
 
     fun of(row: String, satellites: Set<SatelliteKind>, forecastSeaTemp: Boolean): List<ColourChoice> = when (row) {
         "Sea" -> listOfNotNull(
@@ -57,6 +66,7 @@ object BoxCycle {
                 forecastSeaTemp -> ColourChoice.SEA_TEMP_FORECAST
                 else -> null
             },
+            ColourChoice.SEA_TEMP_HOURLY.takeIf { SatelliteKind.SEA_TEMP_HOURLY in satellites },
             ColourChoice.CHLOROPHYLL.takeIf { SatelliteKind.CHLOROPHYLL in satellites }
         )
         "Water" -> listOfNotNull(
@@ -85,6 +95,8 @@ object BoxCycle {
         ColourChoice.SEA_TEMP_SATELLITE to "Surface temp",
         ColourChoice.SEA_TEMP_BREAKS to "Surface temp",
         ColourChoice.SEA_TEMP_FORECAST to "Surface temp",
+        ColourChoice.SEA_TEMP_BLEND to "Surface temp",
+        ColourChoice.SEA_TEMP_HOURLY to "Hourly passes",
         ColourChoice.CHLOROPHYLL to "Chlorophyll",
         ColourChoice.SEA_LEVEL to "Sea level",
         ColourChoice.WATER_CLARITY to "Visibility",
@@ -128,7 +140,8 @@ enum class ArrowChoice(val label: String, val short: String) {
         ColourChoice.SWELL -> SWELL
         // A satellite (or model) picture is of one day, so no forecast lines over it: and with them, no time slider.
         ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_BREAKS, ColourChoice.TEMP_BELOW,
-        ColourChoice.CHLOROPHYLL, ColourChoice.SEA_LEVEL, ColourChoice.SALINITY, ColourChoice.WATER_CLARITY -> NONE
+        ColourChoice.CHLOROPHYLL, ColourChoice.SEA_LEVEL, ColourChoice.SALINITY, ColourChoice.WATER_CLARITY,
+        ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_HOURLY -> NONE
         else -> CURRENT
     }
 
@@ -256,7 +269,8 @@ class ColourScale(
             ColourChoice.CURRENT -> ColourScale(0.0, 3.0, false, SPECTRUM)
             ColourChoice.WAVES, ColourChoice.SWELL -> ColourScale(0.0, 4.0, false, SPECTRUM)
             ColourChoice.WIND -> ColourScale(0.0, 21.0 * KNOTS_PER_MS, false, WIND_COLOURS, WIND_AT)
-            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.TEMP_BELOW -> {
+            ColourChoice.SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_FORECAST, ColourChoice.TEMP_BELOW,
+            ColourChoice.SEA_TEMP_BLEND, ColourChoice.SEA_TEMP_HOURLY -> {
                 val (lo, hi) = stretch(values, minSpan = 1.0) ?: (10.0 to 30.0)
                 ColourScale(lo, hi, false, SPECTRUM)
             }

@@ -166,6 +166,16 @@
   day), drawn on the phone from the sea conditions already saved, clear over land and outside the
   area, with its credit; the blend slider works as for other maps. Only the colours: lines and
   moving flow stay on the 2D chart. Nothing extra is downloaded, and it isn't offered for saving.
+- **Hourly satellite sea temperature** for areas in the Americas and eastern Pacific (no open hourly
+  source covers Australia). Show on the map > Sea temperature (latest hourly passes) appears only
+  where the GOES-West or GOES-East satellites see the area: each spot's newest clear value from the
+  last 6 hours, the card saying "Satellite passes to 14:00". Fetched once an hour while that map
+  shows (never otherwise), and its reading joins the box's Sea line. Cloud leaves gaps, so it never
+  feeds the breaks, fronts or temperature lines.
+- **Sea temperature, day and night** (satellite), for every sea, Australia's included: NOAA's
+  Geo-polar Blended daily map from day and night passes of many satellites, corrected for the day's
+  warming, 5 km with no gaps. Comes with the daily satellite pictures; its reading shows on the
+  box's Sea line while it is the map shown.
 
 ## 1.6.3 — 2026-12-17
 

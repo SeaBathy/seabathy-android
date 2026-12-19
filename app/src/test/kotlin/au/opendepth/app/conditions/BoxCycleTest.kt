@@ -14,7 +14,30 @@ import org.junit.Test
 
 class BoxCycleTest {
 
-    private val all = SatelliteKind.entries.toSet()
+    /** Every daily kind: the hourly passes are saved only where they reach (see the test of their step). */
+    private val all = SatelliteKind.entries.toSet() - SatelliteKind.SEA_TEMP_HOURLY
+
+    @Test
+    fun `the hourly passes are a step of their own after the temperature, where saved`() {
+        val cycle = BoxCycle.of("Sea", all + SatelliteKind.SEA_TEMP_HOURLY, forecastSeaTemp = true)
+        assertEquals(listOf(SEA_TEMP_SATELLITE, ColourChoice.SEA_TEMP_HOURLY, CHLOROPHYLL), cycle)
+        assertEquals(ColourChoice.SEA_TEMP_HOURLY, BoxCycle.next(cycle, SEA_TEMP_SATELLITE))
+        assertEquals(CHLOROPHYLL, BoxCycle.next(cycle, ColourChoice.SEA_TEMP_HOURLY))
+        assertEquals("2 of 3", BoxCycle.label(cycle, ColourChoice.SEA_TEMP_HOURLY))
+        // The day and night blend counts as the temperature step, as the breaks do.
+        assertEquals(ColourChoice.SEA_TEMP_HOURLY, BoxCycle.next(cycle, ColourChoice.SEA_TEMP_BLEND))
+        assertEquals("1 of 3", BoxCycle.label(cycle, ColourChoice.SEA_TEMP_BLEND))
+        // The line says only the hourly reading while that map shows, the blend's while the blend shows.
+        val sea = listOf(
+            SEA_TEMP_SATELLITE to "Surface temp 18.9 °C (17 Dec)",
+            ColourChoice.SEA_TEMP_HOURLY to "surface temp 18.4 °C (passes to 14:00)",
+            CHLOROPHYLL to "chlorophyll 0.41 mg/m³",
+            ColourChoice.SEA_TEMP_BLEND to "Surface temp 19.1 °C (day and night, 17 Dec)"
+        )
+        assertEquals("Surface temp 18.4 °C (passes to 14:00)", BoxCycle.textFor(sea, ColourChoice.SEA_TEMP_HOURLY))
+        assertEquals("Surface temp 19.1 °C (day and night, 17 Dec)", BoxCycle.textFor(sea, ColourChoice.SEA_TEMP_BLEND))
+        assertEquals("Hourly passes: no reading here", BoxCycle.textFor(sea.take(1), ColourChoice.SEA_TEMP_HOURLY))
+    }
 
     @Test
     fun `the Sea line steps from temperature to chlorophyll, then off`() {

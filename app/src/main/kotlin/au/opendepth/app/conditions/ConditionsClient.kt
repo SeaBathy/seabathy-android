@@ -21,7 +21,9 @@ import kotlin.math.max
  * - NOAA's ERDDAP servers, worldwide, with a backup on another server for each where
  *   one exists, as these servers do go down or slow to a crawl: daily satellite sea
  *   temperature (NASA JPL MUR, about 1 km, cloud-free; then NOAA Coral Reef Watch
- *   CoralTemp and NOAA Geo-polar Blended, about 5 km),
+ *   CoralTemp and NOAA Geo-polar Blended, about 5 km), and NOAA's Geo-polar Blended of day and
+ *   night passes as a map of its own; hourly passes from the GOES satellites where they see
+ *   ([HourlySeaTemp]: the Americas and the eastern Pacific only),
  *   chlorophyll (5-day blends from about 4 km pictures, so clouds leave few gaps) and
  *   water clarity, the backups for both to Copernicus Marine's gap-free daily pictures
  *   ([CopernicusChlorophyll], [CopernicusClarity]), sea level anomaly from altimetry and
@@ -322,6 +324,7 @@ class ConditionsClient(
     ): SatelliteGrid {
         if (kind == SatelliteKind.MODEL_SEA_LEVEL) return modelSeaLevel(south, west, north, east)
         if (kind == SatelliteKind.MODEL_CURRENT_U || kind == SatelliteKind.MODEL_CURRENT_V) return modelCurrent(kind, south, west, north, east)
+        if (kind == SatelliteKind.SEA_TEMP_HOURLY) return hourlySeaTemp(south, west, north, east)
         val gapFreeReader: ((Double, Double, Double, Double, Long, (Long) -> Unit, (String) -> ByteArray) -> SatelliteGrid)? = when (kind) {
             SatelliteKind.WATER_CLARITY -> CopernicusClarity::picture
             SatelliteKind.CHLOROPHYLL -> CopernicusChlorophyll::picture
@@ -382,6 +385,33 @@ class ConditionsClient(
             if (CopernicusTiles.isHostTrouble(e)) downHosts[CopernicusModel.HOST] = clock() + HOST_DOWN_MS
             throw e
         }
+    }
+
+    /**
+     * The newest hourly satellite passes over the area ([HourlySeaTemp]): from the GOES satellite
+     * that sees it best, else the other one where both do. A server that's down is left alone for a
+     * while, as for the daily pictures.
+     */
+    private fun hourlySeaTemp(south: Double, west: Double, north: Double, east: Double): SatelliteGrid {
+        var failure: IOException? = null
+        for ((source, url) in HourlySeaTemp.urls(south, west, north, east)) {
+            val host = hostOf(url)
+            if ((downHosts[host] ?: 0L) > clock()) {
+                failure = failure ?: IOException("${SatelliteKind.SEA_TEMP_HOURLY.label}: its server is down just now")
+                continue
+            }
+            try {
+                return HourlySeaTemp.composite(httpBytes(url), source, clock())
+            } catch (e: NoDataException) {
+                failure = e
+            } catch (e: IOException) {
+                failure = e
+                if (e is ServiceBusyException || e is ServiceLimitException || e is java.net.SocketTimeoutException || e is java.net.ConnectException) {
+                    downHosts[host] = clock() + HOST_DOWN_MS
+                }
+            }
+        }
+        throw failure ?: NoDataException(HourlySeaTemp.WHERE)
     }
 
     /** As [satellite], with the address it came from (null for HYCOM's). */
@@ -529,7 +559,7 @@ class ConditionsClient(
         const val STALE_MS = 10 * 24 * 3_600_000L
 
         private fun hostOf(url: String) = url.substringAfter("://").substringBefore('/')
-        private fun datasetOf(url: String) = url.substringAfter("/griddap/").substringBefore(".csv")
+        private fun datasetOf(url: String) = url.substringAfter("/griddap/").substringBefore(".csv").substringBefore(".nc")
         private const val POINTS_PER_REQUEST = 48
         const val MAX_SATELLITE_SIDE = 250
         /** Five days of pictures come back as one row per point per day. */
@@ -703,7 +733,14 @@ class ConditionsClient(
                     url(POLARWATCH, "noaacwSMAPsssDaily", "sss", 0.25, altitude = true),
                     url(NOAA, "noaacwSMOSsssDaily", "sss", 0.25, altitude = true)
                 )
-                SatelliteKind.TEMP_BELOW, SatelliteKind.MODEL_SEA_LEVEL, SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V -> emptyList()
+                // NOAA's Geo-polar Blended of day and night passes, corrected for the day's warming: worldwide, 5 km.
+                SatelliteKind.SEA_TEMP_BLEND -> listOfNotNull(
+                    url(NOAA, "noaacwBLENDEDsstDLDaily", "analysed_sst", 0.05),
+                    url(POLARWATCH, "noaacwBLENDEDsstDLDaily", "analysed_sst", 0.05)
+                )
+                // HYCOM's, the ocean model's and the hourly passes' ([HourlySeaTemp]) aren't ERDDAP tables of this kind.
+                SatelliteKind.TEMP_BELOW, SatelliteKind.MODEL_SEA_LEVEL, SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V,
+                SatelliteKind.SEA_TEMP_HOURLY -> emptyList()
                 // NASA's Aqua MODIS Kd490, 4 km, blended over [CLARITY_DAYS] days as clouds leave gaps in
                 // each. NOAA's S-NPP, used until 1.5.8, ended in November 2026, and no other satellite's
                 // Kd490 was served worldwide and up to date then. NASA's own 8-day picture when the
