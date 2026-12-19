@@ -18,6 +18,7 @@ import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
 import au.opendepth.app.ui.UiRadius
+import au.opendepth.app.util.DisplayTime
 
 /** The saved-routes list and the leg-by-leg plan. */
 class RouteDialogs(
@@ -159,7 +160,9 @@ class RouteDialogs(
                 "Departing now at ${f.speed(speedKn)}" +
                     (if (settings.fuelSet) ", burning ${f.fuel(settings.fuelBurnLph)}/h" else "") +
                     (if (tideM != null) ". Depths include the tide now" else ". Depths are survey depths (no tide)") +
-                    "." + (if (onProfile != null) " Tap a leg for its seabed profile." else ""),
+                    "." + (if (onProfile != null) " Tap a leg for its seabed profile." else "") +
+                    // Arrival times and the tide window are in the zone times are shown in: said when it isn't the phone's.
+                    (DisplayTime.header(departureMillis)?.let { " $it." } ?: ""),
                 topPaddingDp = 0
             )
         )
@@ -233,6 +236,7 @@ class RouteDialogs(
      */
     private fun tideWindowSection(body: LinearLayout, w: RouteTideWindow, settings: NavSettings, f: NavFormat) {
         body.addView(panels.sectionHeader("TIDE WINDOW"))
+        DisplayTime.header(w.fromMillis)?.let { body.addView(panels.caption("$it.", topPaddingDp = 0)) }
         val minDepth = settings.minimumDepthM
         val where = "Shallowest charted point: leg ${w.legNumber}, " +
             (if (w.chartDepthM < 0) "dries ${f.depth(-w.chartDepthM)}" else f.depth(w.chartDepthM)) + "."
@@ -300,7 +304,7 @@ class RouteDialogs(
 
     /** "Today     10:20–15:45  from 22:30", a line a day. */
     private fun periodList(result: TideWindow.Result, w: RouteTideWindow, f: NavFormat): String {
-        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).apply { timeZone = au.opendepth.app.util.DisplayTime.timeZone }
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).apply { timeZone = DisplayTime.timeZone }
         val today = day.format(java.util.Date(w.fromMillis))
         return result.periods.groupBy { day.format(java.util.Date(it.startMillis)) }.entries.joinToString("\n") { (key, periods) ->
             val label = if (key == today) "Today" else "Tomorrow"

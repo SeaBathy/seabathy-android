@@ -124,8 +124,8 @@ class NavHud(
         cells[3].set("SOG", f.speed(state.sogKn))
         cells[4].set("COG", f.bearing(state.cogTrue, extras.variation))
         cells[5].set("VMG", f.speed(state.vmgKn))
-        cells[6].set("TTG", f.duration(state.ttgNextHours), sub = "ETA ${f.clock(state.etaNextMillis)}")
-        cells[7].set("TO END", f.distance(state.remainingNm), sub = "ETA ${f.clock(state.etaEndMillis)}")
+        cells[6].set("TTG", f.duration(state.ttgNextHours), sub = "ETA ${f.clockZoned(state.etaNextMillis)}")
+        cells[7].set("TO END", f.distance(state.remainingNm), sub = "ETA ${f.clockZoned(state.etaEndMillis)}")
         val fuel = state.fuelToEndLitres
         cells[8].set("FUEL TO END", f.fuel(fuel), warn = fuel != null && settings.usableFuelLitres > 0 && fuel > settings.usableFuelLitres)
         val minDepth = settings.minimumDepthM

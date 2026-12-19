@@ -35,6 +35,9 @@ class MapGuide(
 
     private var tour: TourOverlay? = null
 
+    /** A tour taken away by a turn of the phone or leaving the app: the step to carry on from, and how many were shown. */
+    private var interrupted: Pair<Int, Int>? = null
+
     /** "I agree" was tapped on the terms card: the tour starts on a fresh install only. */
     fun onTermsAgreed(termsBefore: Int) {
         if (!GuidedTour.shouldStart(termsBefore, GuidedTour.seen(prefs))) return
@@ -47,18 +50,32 @@ class MapGuide(
         views.mapView.post { startTour() }
     }
 
-    private fun startTour() {
+    private fun startTour(from: Int = 0, shownBefore: Int = 0) {
         if (tour?.showing == true || activity.isFinishing) return
-        tour = TourOverlay.start(activity, ::target) {
-            GuidedTour.markSeen(prefs)
+        interrupted = null
+        tour = TourOverlay.start(activity, ::target, from, shownBefore) { finished ->
+            // Only Skip, Back and Done mark it seen: a turn of the phone or leaving the app
+            // (a screen timeout, a call) brings it back, at the same step ([resumeTour]).
+            if (finished) GuidedTour.markSeen(prefs)
             tour = null
         }
     }
 
-    /** The phone turned or the app was left: the tour goes (Settings > About shows it again). */
+    /** The phone turned or the app was left: the tour goes for now, and [resumeTour] brings it back. */
     fun stopTour() {
-        tour?.dismiss()
+        val t = tour ?: return
+        if (t.showing) interrupted = t.resumePoint
+        t.interrupt()
         tour = null
+    }
+
+    /** Back in the app, or the turn done: a tour [stopTour] took away carries on where it was. */
+    fun resumeTour() {
+        val (from, shownBefore) = interrupted ?: return
+        // After the new layout, so each step finds its control where it now is.
+        views.mapView.postDelayed({
+            if (interrupted != null && !activity.isFinishing) startTour(from, shownBefore)
+        }, RESUME_DELAY_MS)
     }
 
     private fun target(t: GuidedTour.Target): View? = when (t) {
@@ -99,6 +116,8 @@ class MapGuide(
     }
 
     companion object {
+        private const val RESUME_DELAY_MS = 300L
+
         /** The ids ([LayerExplainers.FISHING_IDS]) of the fishing layers [f] shows. */
         fun fishingOn(f: FishingLayersController): Set<String> = buildSet {
             if (f.wrecks) add(LayerExplainers.WRECKS)

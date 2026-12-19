@@ -34,6 +34,7 @@ import au.opendepth.app.ui.applyPrimaryStyle
 import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
+import au.opendepth.app.util.DisplayTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -534,10 +535,11 @@ class TrackFeature(
     private fun format() = NavFormat(settings().units)
 
     private fun listLine(track: TrackSummary): String = buildString {
-        // A recorded track is named for when it started: the date isn't said twice.
+        // A recorded track is named for when it started (on the phone's clock, as the name was
+        // made): the date isn't said twice. Shown in the zone times are shown in.
         val start = Date(track.startMillis)
         if (track.startMillis > 0 && !track.name.startsWith(SimpleDateFormat("d MMM", Locale.US).format(start))) {
-            append(SimpleDateFormat("d MMM yyyy", Locale.US).format(start)).append(" · ")
+            append(DisplayTime.format("d MMM yyyy", track.startMillis)).append(" · ")
         }
         append(format().distance(track.distanceM / METRES_PER_NM))
         if (track.endMillis > track.startMillis) append(" · ").append(TrackMath.duration(track.endMillis - track.startMillis))
@@ -545,13 +547,15 @@ class TrackFeature(
 
     private fun span(track: TrackSummary): String {
         if (track.startMillis <= 0) return "${track.pointCount} points, no times recorded"
-        val day = SimpleDateFormat("EEE d MMM yyyy", Locale.US)
-        val sameDay = day.format(Date(track.startMillis)) == day.format(Date(track.endMillis))
-        return if (sameDay) "${day.format(Date(track.startMillis))}, ${time(track.startMillis)} – ${time(track.endMillis)}"
-        else "${day.format(Date(track.startMillis))} ${time(track.startMillis)} – ${day.format(Date(track.endMillis))} ${time(track.endMillis)}"
+        // In the zone times are shown in, said when it isn't the phone's.
+        fun day(millis: Long) = DisplayTime.format("EEE d MMM yyyy", millis)
+        val zone = DisplayTime.tag(track.startMillis)?.let { " $it" }.orEmpty()
+        val sameDay = day(track.startMillis) == day(track.endMillis)
+        return if (sameDay) "${day(track.startMillis)}, ${time(track.startMillis)} – ${time(track.endMillis)}$zone"
+        else "${day(track.startMillis)} ${time(track.startMillis)} – ${day(track.endMillis)} ${time(track.endMillis)}$zone"
     }
 
-    private fun time(millis: Long) = SimpleDateFormat("HH:mm", Locale.US).format(Date(millis))
+    private fun time(millis: Long) = DisplayTime.format("HH:mm", millis)
 
     /** The speed colours' key, slow to fast, in the user's speed unit. */
     private fun speedKey(): View {

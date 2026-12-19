@@ -30,6 +30,20 @@ class TideChipTimeTest {
         assertEquals("at Sun 14:00", TideChipTime.atText(ZonedDateTime.of(2026, 12, 13, 14, 0, 0, 0, perth).toInstant().toEpochMilli(), now, perth, Locale.US))
     }
 
+    @Test
+    fun `the chip's words say when and in which zone`() {
+        // Following the clock, in the phone's zone: as before.
+        assertEquals("Tide ▲ 1.2 m • H 14:56", TideChipTime.text("", null, "▲ 1.2 m", "H 14:56", null))
+        assertEquals("Manly ▼ 0.4 m • L 09:10", TideChipTime.text("Manly ", null, "▼ 0.4 m", "L 09:10", null))
+        assertEquals("Manly Tide —", TideChipTime.text("Manly ", null, null, null, null))
+        // Times in another zone: said after them.
+        assertEquals("Tide ▲ 1.2 m • H 03:56 UTC", TideChipTime.text("", null, "▲ 1.2 m", "H 03:56", "UTC"))
+        assertEquals("Tide at Tue 14:00 ▲ 1.2 m • H 14:56 UTC+8", TideChipTime.text("", "at Tue 14:00", "▲ 1.2 m", "H 14:56", "UTC+8"))
+        // A time on the bar the tides don't reach still says when, not just "Tide —".
+        assertEquals("Tide at Tue 14:00 —", TideChipTime.text("", "at Tue 14:00", null, null, null))
+        assertEquals("Manly Tide at Tue 14:00 — UTC", TideChipTime.text("Manly ", "at Tue 14:00", null, null, "UTC"))
+    }
+
     /** The body of [name] in TideFeature.kt, from its declaration to the next blank line. */
     private fun body(source: String, name: String): String {
         val start = source.indexOf("fun $name(")

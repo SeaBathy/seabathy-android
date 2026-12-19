@@ -883,17 +883,20 @@ class TideFeature(
             else -> {
                 val curve = forecast?.curve
                 val height = s.shownHeight(forecast, now)
-                if (curve == null || height == null) {
-                    if (!s.locationChosen) "Tides: tap to set up" else "${where}Tide —"
-                } else {
-                    val rate = curve.rateMPerHour(now) ?: 0.0
-                    val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
-                    val next = curve.nextExtremes(now, 1).firstOrNull()?.let {
-                        " • ${if (it.isHigh) "H" else "L"} ${DisplayTime.format("HH:mm", it.timeMillis)}"
-                    }.orEmpty()
-                    val at = TideChipTime.atText(bar, clockNow)
-                    if (at != null) "${where.ifEmpty { "Tide " }}$at $arrow ${format.tideHeight(height)}$next"
-                    else "${where.ifEmpty { "Tide " }}$arrow ${format.tideHeight(height)}$next"
+                val at = TideChipTime.atText(bar, clockNow)
+                // The zone after the times when they aren't the phone's ("UTC").
+                val tag = DisplayTime.tag(now)
+                when {
+                    !s.locationChosen && (curve == null || height == null) -> "Tides: tap to set up"
+                    curve == null || height == null -> TideChipTime.text(where, at, null, null, tag)
+                    else -> {
+                        val rate = curve.rateMPerHour(now) ?: 0.0
+                        val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"
+                        val next = curve.nextExtremes(now, 1).firstOrNull()?.let {
+                            "${if (it.isHigh) "H" else "L"} ${DisplayTime.format("HH:mm", it.timeMillis)}"
+                        }
+                        TideChipTime.text(where, at, "$arrow ${format.tideHeight(height)}", next, tag)
+                    }
                 }
             }
         }

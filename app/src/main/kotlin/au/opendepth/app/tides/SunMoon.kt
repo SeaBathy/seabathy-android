@@ -31,6 +31,21 @@ object SunMoon {
         return (transit - halfDay).roundToLong() to (transit + halfDay).roundToLong()
     }
 
+    /**
+     * Every sunrise (true) and sunset (false) from [fromMillis] up to [toMillis], in time order.
+     * In a zone far from the place's a day can hold its sunset first and its sunrise later
+     * (or two of one): each is the real one in that span.
+     */
+    fun sunEvents(fromMillis: Long, toMillis: Long, lat: Double, lng: Double): List<Pair<Long, Boolean>> =
+        (Math.floorDiv(fromMillis, DAY_MS) - 1..Math.floorDiv(toMillis, DAY_MS) + 1)
+            .flatMap { d -> sunTimes(d * DAY_MS, lat, lng)?.let { (rise, set) -> listOf(rise to true, set to false) }.orEmpty() }
+            .filter { it.first in fromMillis until toMillis }
+            .sortedBy { it.first }
+
+    /** "Sunrise 05:41 · Sunset 18:22", or "Sunset 08:56 · Sunrise 18:41": [events] in order; "" with none. */
+    fun sunText(events: List<Pair<Long, Boolean>>, clock: (Long) -> String): String =
+        events.joinToString(" · ") { (t, rise) -> (if (rise) "Sunrise " else "Sunset ") + clock(t) }
+
     /** Days since the last new moon, 0 until about 29.5. */
     fun moonAge(timeMillis: Long): Double {
         val days = (timeMillis - NEW_MOON_MS) / DAY_MS.toDouble()

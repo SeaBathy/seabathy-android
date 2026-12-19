@@ -170,6 +170,13 @@ class DisplayTimeTest {
         // Old capital-letter aliases are left out; the cities are there.
         assertTrue(australia.none { it.id == "Australia/NSW" || it.id == "Australia/ACT" })
         assertTrue(australia.all { it.id.startsWith("Australia/") })
+        // So are the old long names kept as links (North, Queensland, Canberra, Yancowinna).
+        val links = listOf("Australia/North", "Australia/Queensland", "Australia/Canberra", "Australia/Yancowinna", "Australia/West")
+        assertTrue(australia.map { it.id }.toString(), australia.none { it.id in links })
+        assertTrue(australia.any { it.id == "Australia/Brisbane" } && australia.any { it.id == "Australia/Broken_Hill" })
+        assertTrue(DisplayTime.zonesIn("Asia", summer).none { it.id == "Asia/Calcutta" || it.id == "Asia/Saigon" })
+        // An old name stays when the phone doesn't have the zone it stands for.
+        assertEquals(listOf("Australia/Queensland"), DisplayTime.zonesIn("Australia", summer, setOf("Australia/Queensland")).map { it.id })
         assertEquals(australia.map { it.label }.sorted(), australia.map { it.label })
         val kolkata = DisplayTime.zonesIn("Asia", summer).single { it.id == "Asia/Kolkata" }
         assertEquals("Kolkata · UTC+5:30", kolkata.label)

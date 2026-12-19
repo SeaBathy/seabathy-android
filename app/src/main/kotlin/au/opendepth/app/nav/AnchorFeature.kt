@@ -26,9 +26,6 @@ import au.opendepth.app.ui.applySecondaryStyle
 import au.opendepth.app.ui.dp
 import au.opendepth.app.ui.roundedBackground
 import org.maplibre.android.style.sources.GeoJsonSource
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -227,7 +224,7 @@ class AnchorFeature(
                 setTextColor(if (monitor.alarm != null || !located) DRAG_RED else palette.primaryText)
                 setPadding(activity.dp(2), 0, 0, activity.dp(2))
             })
-            body.addView(panels.caption("Anchored at ${SimpleDateFormat("HH:mm", Locale.US).format(Date(w.anchor.setMillis))}", topPaddingDp = 0))
+            body.addView(panels.caption("Anchored at ${au.opendepth.app.util.DisplayTime.formatTagged("HH:mm", w.anchor.setMillis)}", topPaddingDp = 0))
         }
 
         lateinit var radiusRow: TextView

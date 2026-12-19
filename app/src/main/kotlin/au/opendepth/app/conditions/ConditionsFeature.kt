@@ -3778,11 +3778,12 @@ class ConditionsFeature(
 
         /** The sun and moon for the day [time] falls in, at about [lat]/[lng] (cached: the box asks often). */
         private fun astroDay(lat: Double, lng: Double, time: Long): Astro.Day {
-            // The day in the zone times are shown in.
+            // The day in the zone times are shown in: 23 or 25 hours on a day the clocks change.
             val start = DisplayTime.startOfDay(time)
-            val key = String.format(Locale.US, "%d:%.1f:%.1f", start, lat, lng)
+            val end = DisplayTime.startOfDay(time, 1)
+            val key = String.format(Locale.US, "%d:%d:%.1f:%.1f", start, end, lat, lng)
             astroCache?.takeIf { it.first == key }?.let { return it.second }
-            return Astro.day(start, lat, lng).also { astroCache = key to it }
+            return Astro.day(start, lat, lng, end - start).also { astroCache = key to it }
         }
 
         private fun hhmm(millis: Long?): String = if (millis == null) "—" else DisplayTime.format("HH:mm", millis, Locale.getDefault())
@@ -4057,10 +4058,18 @@ class ConditionsFeature(
             val out = mutableListOf<Value>()
             val sky = astroDay(lat, lng, time)
             // A small sun and the moon as it looks tonight start the lines, so the words can be few.
-            out += Value(
-                null, "${hhmm(sky.sunrise)} – ${hhmm(sky.sunset)} · first light ${hhmm(sky.firstLight)}", "Sun", SkyIcon.Sun,
-                spoken = "Sun up ${hhmm(sky.sunrise)} · down ${hhmm(sky.sunset)} · first light ${hhmm(sky.firstLight)}"
-            )
+            out += if (sky.setsFirst) {
+                // A zone far from here: the day starts in daylight, so the sun sets before it rises. In time order.
+                Value(
+                    null, "sets ${hhmm(sky.sunset)} · rises ${hhmm(sky.sunrise)} · first light ${hhmm(sky.firstLight)}", "Sun", SkyIcon.Sun,
+                    spoken = "Sun down ${hhmm(sky.sunset)} · up ${hhmm(sky.sunrise)} · first light ${hhmm(sky.firstLight)}"
+                )
+            } else {
+                Value(
+                    null, "${hhmm(sky.sunrise)} – ${hhmm(sky.sunset)} · first light ${hhmm(sky.firstLight)}", "Sun", SkyIcon.Sun,
+                    spoken = "Sun up ${hhmm(sky.sunrise)} · down ${hhmm(sky.sunset)} · first light ${hhmm(sky.firstLight)}"
+                )
+            }
             val bites = buildList {
                 if (sky.majors.isNotEmpty()) add("major " + sky.majors.joinToString(", ") { hhmm(it) })
                 if (sky.minors.isNotEmpty()) add("minor " + sky.minors.joinToString(", ") { hhmm(it) })

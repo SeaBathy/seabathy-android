@@ -83,6 +83,10 @@ object DisplayTime {
         return formatter.format(Instant.ofEpochMilli(millis))
     }
 
+    /** [format], with the zone after it ("14:05 UTC") when times aren't the phone's: for a time shown on its own. */
+    fun formatTagged(pattern: String, millis: Long, locale: Locale = Locale.US): String =
+        format(pattern, millis, locale) + (tag(millis)?.let { " $it" }.orEmpty())
+
     /** Midnight [offsetDays] days from [millis]'s day, in the zone shown: a day is 23 or 25 hours when clocks change. */
     fun startOfDay(millis: Long, offsetDays: Int = 0): Long = startOfDay(millis, offsetDays, zoneId)
 
@@ -144,7 +148,9 @@ object DisplayTime {
 
     /**
      * The zones in [region] (one of [REGIONS]), by name, each with its offset at [atMillis].
-     * Old capital-letter aliases (Australia/NSW, Australia/ACT) are left out: their cities are there.
+     * Old names kept only as links to a city's zone are left out when that city is there:
+     * capital-letter aliases (Australia/NSW, Australia/ACT) and the names in [OLD_NAMES]
+     * (Australia/Queensland, Asia/Calcutta).
      */
     fun zonesIn(
         region: String,
@@ -154,6 +160,7 @@ object DisplayTime {
         ids.asSequence()
             .filter { it.startsWith("$region/") }
             .filterNot { id -> id.substringAfter('/').let { rest -> rest.length <= 4 && rest.all { it.isUpperCase() } } }
+            .filterNot { id -> OLD_NAMES[id]?.let { it in ids } == true }
             .mapNotNull { id ->
                 // The phone's own zone list: quick for a hundred zones at once. An id it doesn't know comes back as GMT.
                 val zone = TimeZone.getTimeZone(id).takeIf { it.id == id } ?: return@mapNotNull null
@@ -173,4 +180,69 @@ object DisplayTime {
     }
 
     private const val MAX_FORMATTERS = 64
+
+    /**
+     * Old zone names the time zone database keeps only as links (its "backward" list), each with
+     * the zone it stands for. Left out of the lists when that zone is on the phone; a phone too
+     * old to know the new name keeps the old one.
+     */
+    val OLD_NAMES: Map<String, String> = mapOf(
+        "Australia/Canberra" to "Australia/Sydney",
+        "Australia/North" to "Australia/Darwin",
+        "Australia/Queensland" to "Australia/Brisbane",
+        "Australia/South" to "Australia/Adelaide",
+        "Australia/Tasmania" to "Australia/Hobart",
+        "Australia/Victoria" to "Australia/Melbourne",
+        "Australia/West" to "Australia/Perth",
+        "Australia/Yancowinna" to "Australia/Broken_Hill",
+        "Pacific/Enderbury" to "Pacific/Kanton",
+        "Pacific/Johnston" to "Pacific/Honolulu",
+        "Pacific/Ponape" to "Pacific/Pohnpei",
+        "Pacific/Samoa" to "Pacific/Pago_Pago",
+        "Pacific/Truk" to "Pacific/Chuuk",
+        "Pacific/Yap" to "Pacific/Chuuk",
+        "Asia/Ashkhabad" to "Asia/Ashgabat",
+        "Asia/Calcutta" to "Asia/Kolkata",
+        "Asia/Chongqing" to "Asia/Shanghai",
+        "Asia/Chungking" to "Asia/Shanghai",
+        "Asia/Dacca" to "Asia/Dhaka",
+        "Asia/Harbin" to "Asia/Shanghai",
+        "Asia/Istanbul" to "Europe/Istanbul",
+        "Asia/Kashgar" to "Asia/Urumqi",
+        "Asia/Katmandu" to "Asia/Kathmandu",
+        "Asia/Macao" to "Asia/Macau",
+        "Asia/Rangoon" to "Asia/Yangon",
+        "Asia/Saigon" to "Asia/Ho_Chi_Minh",
+        "Asia/Tel_Aviv" to "Asia/Jerusalem",
+        "Asia/Thimbu" to "Asia/Thimphu",
+        "Asia/Ujung_Pandang" to "Asia/Makassar",
+        "Asia/Ulan_Bator" to "Asia/Ulaanbaatar",
+        "America/Argentina/ComodRivadavia" to "America/Argentina/Catamarca",
+        "America/Atka" to "America/Adak",
+        "America/Buenos_Aires" to "America/Argentina/Buenos_Aires",
+        "America/Catamarca" to "America/Argentina/Catamarca",
+        "America/Cordoba" to "America/Argentina/Cordoba",
+        "America/Ensenada" to "America/Tijuana",
+        "America/Fort_Wayne" to "America/Indiana/Indianapolis",
+        "America/Godthab" to "America/Nuuk",
+        "America/Indianapolis" to "America/Indiana/Indianapolis",
+        "America/Jujuy" to "America/Argentina/Jujuy",
+        "America/Knox_IN" to "America/Indiana/Knox",
+        "America/Louisville" to "America/Kentucky/Louisville",
+        "America/Mendoza" to "America/Argentina/Mendoza",
+        "America/Montreal" to "America/Toronto",
+        "America/Porto_Acre" to "America/Rio_Branco",
+        "America/Rosario" to "America/Argentina/Cordoba",
+        "America/Santa_Isabel" to "America/Tijuana",
+        "America/Shiprock" to "America/Denver",
+        "America/Virgin" to "America/St_Thomas",
+        "Atlantic/Faeroe" to "Atlantic/Faroe",
+        "Atlantic/Jan_Mayen" to "Europe/Oslo",
+        "Africa/Asmera" to "Africa/Asmara",
+        "Africa/Timbuktu" to "Africa/Bamako",
+        "Europe/Belfast" to "Europe/London",
+        "Europe/Kiev" to "Europe/Kyiv",
+        "Europe/Tiraspol" to "Europe/Chisinau",
+        "Antarctica/South_Pole" to "Antarctica/McMurdo"
+    )
 }

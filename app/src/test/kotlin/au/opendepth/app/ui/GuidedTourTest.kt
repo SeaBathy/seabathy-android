@@ -46,6 +46,26 @@ class GuidedTourTest {
     }
 
     @Test
+    fun `a control gone since the tour started isn't counted, so the last step there is says Done`() {
+        // The 8th of 9 shown; the 9th's control has gone: Done, step 8 of 8.
+        val (position, count) = GuidedTour.numbering(shownBefore = 7, laterOnScreen = 0)
+        assertEquals("Done", GuidedTour.nextLabel(position, count))
+        assertEquals("Step 8 of 8", GuidedTour.progress(position, count))
+        // With both later controls still there: as counted at the start.
+        val (p2, c2) = GuidedTour.numbering(shownBefore = 1, laterOnScreen = 7)
+        assertEquals("Next (3 of 9)", GuidedTour.nextLabel(p2, c2))
+        assertEquals("Step 2 of 9", GuidedTour.progress(p2, c2))
+    }
+
+    @Test
+    fun `a tour brought back carries on from its step`() {
+        val from = GuidedTour.STEPS.indexOfFirst { it.target == GuidedTour.Target.MOB }
+        val steps = GuidedTour.steps(from) { true }
+        assertEquals(GuidedTour.Target.MOB, steps.first().target)
+        assertEquals(GuidedTour.STEPS.size - from, steps.size)
+    }
+
+    @Test
     fun `skipping marks the tour seen, so it doesn't start again`() {
         val prefs = IntPrefs()
         assertEquals(0, GuidedTour.seen(prefs))

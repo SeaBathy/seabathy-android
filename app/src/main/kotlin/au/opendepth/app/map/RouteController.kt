@@ -130,7 +130,7 @@ class RouteController(
                 val legs = plan.legs.size
                 val firstVariation = variation(first.from.lat, first.from.lng)
                 val eta = plan.totalHours?.let {
-                    " · ETA ${format.clock(nowMillis + (it * RoutePlan.HOUR_MS).toLong(), nowMillis)}"
+                    " · ETA ${format.clockZoned(nowMillis + (it * RoutePlan.HOUR_MS).toLong(), nowMillis)}"
                 }.orEmpty()
                 val lines = mutableListOf(
                     "$title — $legs ${if (legs == 1) "leg" else "legs"}, ${format.distance(plan.totalNm)}",

@@ -22,21 +22,26 @@ import androidx.activity.OnBackPressedCallback
 /**
  * The guided tour on screen ([GuidedTour]): the chart dimmed, a clear rounded spotlight on one
  * control, and a card in the information card's look with Skip and Next. It sits on the
- * activity's own window (the decor view), so it never covers a dialog such as the terms card,
- * and is taken away on Skip, Back, Done, a turn of the phone or the app going to the background
- * ([dismiss]). Each step reads its control's place on screen as it comes up, so it follows the
- * top bar or the side rail, whichever is showing.
+ * activity's own window (the decor view), so it never covers a dialog such as the terms card.
+ * Skip, Back and Done end it ([dismiss]); a turn of the phone or the app going to the background
+ * only take it away ([interrupt]), for [MapGuide] to bring it back at the same step. Each step
+ * reads its control's place on screen as it comes up, so it follows the top bar or the side
+ * rail, whichever is showing.
  */
 @SuppressLint("ViewConstructor")
 class TourOverlay private constructor(
     private val activity: ComponentActivity,
     private val steps: List<GuidedTour.Step>,
     private val target: (GuidedTour.Target) -> View?,
-    private val onEnd: () -> Unit
+    /** Steps already shown before these (a tour brought back after a turn of the phone). */
+    private val shownBefore: Int,
+    private val onEnd: (finished: Boolean) -> Unit
 ) : FrameLayout(activity) {
 
     private val palette = AppTheme.palette
     private var index = -1
+    /** Steps shown so far, counting [shownBefore]. */
+    private var shown = 0
     private var ended = false
     private val hole = RectF()
     private val holeRadius = context.dpF(14f)
@@ -127,10 +132,15 @@ class TourOverlay private constructor(
         hole.set((rect.left - pad).toFloat(), (rect.top - pad).toFloat(), (rect.right + pad).toFloat(), (rect.bottom + pad).toFloat())
         title.text = step.title
         text.text = step.text
-        // Counted from the start: a step whose control has gone since is passed over.
-        val count = steps.size
-        next.text = GuidedTour.nextLabel(i, count)
-        card.contentDescription = "${GuidedTour.progress(i, count)}. ${step.title}. ${step.text}"
+        // The steps shown so far and those still to come whose control is on screen now: a
+        // control that has gone since the tour started is neither counted nor waited for, so
+        // the last step there is says Done.
+        val before = shownBefore + shown
+        shown++
+        val later = (i + 1 until steps.size).count { visibleRect(target(steps[it].target)) != null }
+        val (position, count) = GuidedTour.numbering(before, later)
+        next.text = GuidedTour.nextLabel(position, count)
+        card.contentDescription = "${GuidedTour.progress(position, count)}. ${step.title}. ${step.text}"
         card.layoutParams = placeCard(card.layoutParams as LayoutParams)
         invalidate()
         card.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED)
@@ -204,13 +214,28 @@ class TourOverlay private constructor(
     /** Still on screen: not yet skipped, finished or taken away. */
     val showing: Boolean get() = !ended
 
-    /** Takes the tour away (Skip, Back, Done, a turn or leaving the app); it is then marked seen. */
-    fun dismiss() {
+    /** Skip, Back or Done: the tour is over (and marked seen). */
+    fun dismiss() = end(finished = true)
+
+    /** The phone turned or the app was left: the tour goes for now, not marked seen. */
+    fun interrupt() = end(finished = false)
+
+    /**
+     * Where to bring the tour back after [interrupt]: the step on screen (its place in
+     * [GuidedTour.STEPS]) and how many were shown before it.
+     */
+    val resumePoint: Pair<Int, Int>
+        get() {
+            val step = steps.getOrNull(index) ?: steps.first()
+            return GuidedTour.STEPS.indexOf(step).coerceAtLeast(0) to (shownBefore + (shown - 1).coerceAtLeast(0))
+        }
+
+    private fun end(finished: Boolean) {
         if (ended) return
         ended = true
         back.remove()
         (parent as? ViewGroup)?.removeView(this)
-        onEnd()
+        onEnd(finished)
     }
 
     companion object {
@@ -226,21 +251,29 @@ class TourOverlay private constructor(
         }
 
         /**
-         * Starts the tour over [activity]'s window with the steps whose control is on screen
-         * ([target] gives each step's view), and returns it, to [dismiss] when the phone turns or
-         * the app is left. [onEnd] runs once, however it ends. Nothing is shown (and [onEnd]
-         * still runs) when no control is on screen.
+         * Starts the tour over [activity]'s window with the steps from [from] (a place in
+         * [GuidedTour.STEPS]) whose control is on screen ([target] gives each step's view), and
+         * returns it, to [interrupt] when the phone turns or the app is left. [shownBefore] steps
+         * were shown before (a tour brought back). [onEnd] runs once, however it ends: finished
+         * (Skip, Back, Done) or not ([interrupt]). Nothing is shown (and [onEnd] runs, finished)
+         * when no control is on screen.
          */
-        fun start(activity: ComponentActivity, target: (GuidedTour.Target) -> View?, onEnd: () -> Unit): TourOverlay? {
+        fun start(
+            activity: ComponentActivity,
+            target: (GuidedTour.Target) -> View?,
+            from: Int = 0,
+            shownBefore: Int = 0,
+            onEnd: (finished: Boolean) -> Unit
+        ): TourOverlay? {
             if (activity.isFinishing || activity.isDestroyed) return null
             val decor = activity.window.decorView as ViewGroup
             val origin = IntArray(2).also { decor.getLocationInWindow(it) }
-            val steps = GuidedTour.steps { rectOf(target(it), origin) != null }
+            val steps = GuidedTour.steps(from) { rectOf(target(it), origin) != null }
             if (steps.isEmpty()) {
-                onEnd()
+                onEnd(true)
                 return null
             }
-            val tour = TourOverlay(activity, steps, target, onEnd)
+            val tour = TourOverlay(activity, steps, target, shownBefore, onEnd)
             decor.addView(tour, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             activity.onBackPressedDispatcher.addCallback(activity, tour.back)
             tour.post { if (!tour.ended) tour.advance() }

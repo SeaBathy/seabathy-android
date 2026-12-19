@@ -24,4 +24,18 @@ object TideChipTime {
         val sameDay = DisplayTime.startOfDay(barMillis, 0, zone) == DisplayTime.startOfDay(nowMillis, 0, zone)
         return "at " + DisplayTime.format(if (sameDay) "HH:mm" else "EEE HH:mm", barMillis, zone, locale)
     }
+
+    /**
+     * The chip's words for a tide curve. [where] is the place's short name and a space, or "";
+     * [at] is [atText]; [reading] "▲ 1.2 m", or null when the tides don't reach the time shown;
+     * [next] "H 14:56"; [tag] the zone ("UTC") when times aren't the phone's. A time picked on
+     * the bar that the tides don't reach still says when ("Tide at Tue 14:00 —"), so it doesn't
+     * read as the tide now being unknown.
+     */
+    fun text(where: String, at: String?, reading: String?, next: String?, tag: String?): String {
+        val zone = tag?.let { " $it" }.orEmpty()
+        if (reading == null) return if (at == null) "${where}Tide —" else "${where}Tide $at —$zone"
+        val head = where.ifEmpty { "Tide " } + (at?.let { "$it " }.orEmpty())
+        return head + reading + (next?.let { " • $it" }.orEmpty()) + if (at != null || next != null) zone else ""
+    }
 }

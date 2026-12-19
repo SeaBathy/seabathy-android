@@ -52,8 +52,15 @@ object GuidedTour {
      */
     fun shouldStart(termsBefore: Int, tourSeen: Int): Boolean = termsBefore == 0 && tourSeen < TOUR_VERSION
 
-    /** The steps whose control is on screen now, in order. */
-    fun steps(onScreen: (Target) -> Boolean): List<Step> = STEPS.filter { onScreen(it.target) }
+    /** The steps from [from] (a place in [STEPS]) whose control is on screen now, in order. */
+    fun steps(from: Int = 0, onScreen: (Target) -> Boolean): List<Step> = STEPS.drop(from).filter { onScreen(it.target) }
+
+    /**
+     * The step's place and the count, for [nextLabel] and [progress]: [shownBefore] steps shown
+     * before it, and [laterOnScreen] still to come whose control is on screen. A step whose
+     * control has gone isn't counted, so the last one there is reads Done.
+     */
+    fun numbering(shownBefore: Int, laterOnScreen: Int): Pair<Int, Int> = shownBefore to shownBefore + 1 + laterOnScreen
 
     /** The forward button's label: "Next (3 of 9)", and "Done" on the last step. */
     fun nextLabel(index: Int, count: Int): String = if (index >= count - 1) "Done" else "Next (${index + 2} of $count)"
@@ -63,7 +70,7 @@ object GuidedTour {
 
     fun seen(prefs: SharedPreferences): Int = prefs.getInt(KEY, 0)
 
-    /** Skipped, finished or closed: not shown again by itself. */
+    /** Skipped, finished or closed with Back: not shown again by itself (not when only interrupted). */
     fun markSeen(prefs: SharedPreferences) {
         prefs.edit { putInt(KEY, TOUR_VERSION) }
     }

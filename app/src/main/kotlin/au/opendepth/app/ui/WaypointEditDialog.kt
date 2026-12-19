@@ -28,10 +28,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import au.opendepth.app.util.CoordinateFormatter
+import au.opendepth.app.util.DisplayTime
 
 /**
  * Edits a waypoint's name, position, notes, colour, symbol, group and photos. A plain dialog like
@@ -432,7 +431,8 @@ class WaypointEditDialog(
         BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
     }.getOrNull()
 
-    private fun stamp(millis: Long): String = SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.getDefault()).format(Date(millis))
+    /** When a photo was taken, in the zone times are shown in (said when it isn't the phone's). */
+    private fun stamp(millis: Long): String = DisplayTime.formatTagged("EEE d MMM yyyy, HH:mm", millis, Locale.getDefault())
 
     /** A row of colour or symbol choices, from the left like the fields above it. */
     private fun swatchRow() = LinearLayout(context).apply {

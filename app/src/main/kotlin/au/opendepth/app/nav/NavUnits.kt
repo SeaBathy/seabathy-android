@@ -255,6 +255,21 @@ class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = Di
         return SimpleDateFormat(pattern, Locale.US).apply { timeZone = this@NavFormat.timeZone }.format(Date(epochMillis))
     }
 
+    /**
+     * [clock] with the zone after it ("03:15 UTC", "Sat 09:00 UTC+8") when times are shown in a
+     * zone that doesn't keep the phone's time, so an ETA on its own can't be read as phone time.
+     */
+    fun clockZoned(epochMillis: Long?, nowMillis: Long = System.currentTimeMillis()): String =
+        clock(epochMillis, nowMillis) + (epochMillis?.let { zoneTag(it) }?.let { " $it" }.orEmpty())
+
+    /** "UTC", "UTC+8": the zone times are in at [atMillis], or null when it keeps the phone's time. */
+    fun zoneTag(atMillis: Long): String? {
+        val zone = timeZone.toZoneId()
+        val phone = java.time.ZoneId.systemDefault()
+        if (zone.id == phone.id || zone.rules == phone.rules) return null
+        return DisplayTime.offsetText(zone, atMillis)
+    }
+
     companion object {
         const val METRES_PER_NM = 1852.0
         const val FEET_PER_METRE = 3.280840

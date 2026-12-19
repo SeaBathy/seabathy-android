@@ -102,6 +102,8 @@ object ConditionsAlerts {
 
     const val KEY_RULES = "conditions_alert_rules"
     private const val KEY_SEEN = "conditions_alert_seen"
+    /** The zone the days in [KEY_SEEN] are in. */
+    private const val KEY_SEEN_ZONE = "conditions_alert_seen_zone"
     /** The old "days told" list (one spot): cleared with the rules. */
     private const val KEY_TOLD = "conditions_alert_told"
     private const val WORK = "conditions-alerts"
@@ -156,7 +158,7 @@ object ConditionsAlerts {
      */
     fun save(context: Context, prefs: SharedPreferences, rules: AlertRules) {
         val before = load(prefs)
-        prefs.edit().putString(KEY_RULES, gson.toJson(rules)).remove(KEY_SEEN).remove(KEY_TOLD).apply()
+        prefs.edit().putString(KEY_RULES, gson.toJson(rules)).remove(KEY_SEEN).remove(KEY_SEEN_ZONE).remove(KEY_TOLD).apply()
         val kept = rules.places.map { it.id }.toSet()
         val gone = before.places.filter { it.id !in kept }
         if (gone.isNotEmpty()) {
@@ -193,8 +195,13 @@ object ConditionsAlerts {
      * longest run of hours inside the user's hours (sunrise to sunset unless
      * set) with wind, gusts and waves within the limits, if it's at least
      * [AlertRules.minHours] long. The functions give NaN where there's no
-     * forecast (no gusts: no gust limit). Days and set hours are in [zone], the
-     * zone times are shown in. Pure, unit-tested.
+     * forecast (no gusts: no gust limit). Pure, unit-tested.
+     *
+     * Set hours are clock hours in [zone], the zone times are shown in, and so are their days.
+     * Sunrise to sunset (no hours set) goes by the place's own days, from one solar midnight
+     * there to the next, whatever the zone: a zone far from the place's would otherwise cut its
+     * daylight in two at its midnight, and the weekdays picked are the place's. Each is
+     * labelled ([GoodWindow.day]) with the day its middle falls on in [zone].
      */
     fun findWindows(
         times: LongArray, windKn: (Long) -> Double, waveM: (Long) -> Double,
@@ -202,7 +209,21 @@ object ConditionsAlerts {
         gustKn: (Long) -> Double = { Double.NaN },
         windFromDeg: (Long) -> Double = { Double.NaN }
     ): List<GoodWindow> {
-        val out = mutableListOf<GoodWindow>()
+        return alertDays(rules, now, lat, lng, zone).mapNotNull { bestRun(it, times, windKn, waveM, gustKn, windFromDeg, rules, now) }
+    }
+
+    private fun alertDays(rules: AlertRules, now: Long, lat: Double, lng: Double, zone: TimeZone): List<AlertDay> =
+        if (rules.fromHour == null && rules.toHour == null) placeDays(rules, now, lat, lng, zone) else clockDays(rules, now, lat, lng, zone)
+
+    /** The spans [findWindows] looks in for [place]: a stretch told before outside them wasn't checked, so isn't gone. */
+    fun daysLookedAt(rules: AlertRules, now: Long, place: AlertPlace, zone: TimeZone): List<LongRange> =
+        alertDays(rules, now, place.lat, place.lng, zone).map { it.start until it.end }
+
+    /** A day the alert looks at: [label] (midnight in the zone shown), its span, and which of its hours count. */
+    private class AlertDay(val label: Long, val start: Long, val end: Long, val inHours: (Long) -> Boolean)
+
+    /** Today and [AlertRules.daysAhead] more, midnight to midnight in [zone], on the weekdays picked. */
+    private fun clockDays(rules: AlertRules, now: Long, lat: Double, lng: Double, zone: TimeZone): List<AlertDay> {
         val cal = Calendar.getInstance(zone).apply {
             timeInMillis = now
             set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -213,13 +234,14 @@ object ConditionsAlerts {
             set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             timeInMillis
         }
+        val out = mutableListOf<AlertDay>()
         repeat(rules.daysAhead + 1) {
             val dayStart = cal.timeInMillis
             val weekday = cal.get(Calendar.DAY_OF_WEEK)
             cal.add(Calendar.DAY_OF_MONTH, 1)
             val dayEnd = cal.timeInMillis
             if (weekday !in rules.weekdays) return@repeat
-            val sky = Astro.day(dayStart, lat, lng)
+            val sky = Astro.day(dayStart, lat, lng, dayEnd - dayStart)
             val sunrise = sky.sunrise ?: (dayStart + 6 * HOUR_MS)
             val sunset = sky.sunset ?: (dayStart + 18 * HOUR_MS)
             // A day in a zone far from the place's can start in daylight: its sunset comes before
@@ -229,58 +251,96 @@ object ConditionsAlerts {
             val first = rules.fromHour?.let { hourOf(dayStart, dayEnd, it) }
             // Sunset: an hour starting before it counts. A set hour: the stretch is over by then.
             val lastStart = rules.toHour?.let { hourOf(dayStart, dayEnd, it) - HOUR_MS }
-            fun inHours(t: Long): Boolean =
+            out += AlertDay(dayStart, dayStart, dayEnd) { t ->
                 (if (first != null) t >= first else if (split) daylight(t) else t >= sunrise) &&
                     (if (lastStart != null) t <= lastStart else if (split) daylight(t) else t <= sunset)
-            var best: GoodWindow? = null
-            var runStart = -1L
-            var runEnd = -1L
-            var maxWind = 0.0
-            var minWind = 0.0
-            var maxWave = 0.0
-            var maxGust = Double.NaN
-            var dirX = 0.0
-            var dirY = 0.0
-            fun close() {
-                if (runStart < 0) return
-                val hours = ((runEnd - runStart) / HOUR_MS).toInt()
-                if (hours >= rules.minHours && (best == null || runEnd - runStart > best!!.to - best!!.from)) {
-                    val dir = if (dirX == 0.0 && dirY == 0.0) Double.NaN else (Math.toDegrees(atan2(dirX, dirY)) + 360) % 360
-                    best = GoodWindow(dayStart, runStart, runEnd, maxWind, maxWave, minWind, maxGust, dir)
-                }
-                runStart = -1L
             }
-            for (t in times) {
-                if (t < dayStart || t >= dayEnd) continue
-                // An hour counts when it's inside the hours and still to come.
-                val usable = inHours(t) && t + HOUR_MS > now
-                val wind = windKn(t)
-                val wave = waveM(t)
-                val gust = gustKn(t)
-                val gustOk = rules.gustMaxKn <= 0 || !gust.isFinite() || gust <= rules.gustMaxKn
-                val ok = usable && wind.isFinite() && wave.isFinite() && wind <= rules.windMaxKn && wave <= rules.waveMaxM && gustOk
-                if (ok) {
-                    if (runStart < 0) {
-                        runStart = t; maxWind = wind; minWind = wind; maxWave = wave; maxGust = Double.NaN; dirX = 0.0; dirY = 0.0
-                    }
-                    runEnd = t + HOUR_MS
-                    maxWind = max(maxWind, wind)
-                    minWind = minOf(minWind, wind)
-                    maxWave = max(maxWave, wave)
-                    if (gust.isFinite()) maxGust = if (maxGust.isNaN()) gust else max(maxGust, gust)
-                    val d = windFromDeg(t)
-                    if (d.isFinite()) {
-                        dirX += sin(Math.toRadians(d)) * max(wind, 0.1)
-                        dirY += cos(Math.toRadians(d)) * max(wind, 0.1)
-                    }
-                } else {
-                    close()
-                }
-            }
-            close()
-            best?.let { out += it }
         }
         return out
+    }
+
+    /**
+     * The place's own days, solar midnight to solar midnight at [lng] (local mean time), whose
+     * middle falls from today to [AlertRules.daysAhead] days on in [zone], on the weekdays picked
+     * (the place's): sunrise to sunset in each, never cut by a midnight.
+     */
+    private fun placeDays(rules: AlertRules, now: Long, lat: Double, lng: Double, zone: TimeZone): List<AlertDay> {
+        val shift = Math.round(lng / 15.0 * HOUR_MS)
+        val zoneId = zone.toZoneId()
+        val today = DisplayTime.startOfDay(now, 0, zoneId)
+        val lastDay = DisplayTime.startOfDay(now, rules.daysAhead, zoneId)
+        // From the day before the one now is in: its middle can still be today in the zone shown.
+        val firstDate = Math.floorDiv(now + shift, DAY_MS) - 1
+        return (0..rules.daysAhead + 2).mapNotNull { i ->
+            val date = firstDate + i
+            val start = date * DAY_MS - shift
+            val end = start + DAY_MS
+            val label = DisplayTime.startOfDay(start + DAY_MS / 2, 0, zoneId)
+            if (label < today || label > lastDay) return@mapNotNull null
+            // Calendar's weekdays: Sunday 1 to Saturday 7.
+            val weekday = java.time.LocalDate.ofEpochDay(date).dayOfWeek.value % 7 + 1
+            if (weekday !in rules.weekdays) return@mapNotNull null
+            val sky = Astro.day(start, lat, lng, DAY_MS)
+            val sunrise = sky.sunrise ?: (start + 6 * HOUR_MS)
+            val sunset = sky.sunset ?: (start + 18 * HOUR_MS)
+            // Far north or south a summer sunset can fall after solar midnight: light at both ends.
+            if (sunrise > sunset) AlertDay(label, start, end) { t -> t <= sunset || t >= sunrise }
+            else AlertDay(label, start, end) { t -> t in sunrise..sunset }
+        }
+    }
+
+    /** The longest good run of [day]'s hours, if it's long enough. */
+    private fun bestRun(
+        day: AlertDay, times: LongArray, windKn: (Long) -> Double, waveM: (Long) -> Double,
+        gustKn: (Long) -> Double, windFromDeg: (Long) -> Double, rules: AlertRules, now: Long
+    ): GoodWindow? {
+        var best: GoodWindow? = null
+        var runStart = -1L
+        var runEnd = -1L
+        var maxWind = 0.0
+        var minWind = 0.0
+        var maxWave = 0.0
+        var maxGust = Double.NaN
+        var dirX = 0.0
+        var dirY = 0.0
+        fun close() {
+            if (runStart < 0) return
+            val hours = ((runEnd - runStart) / HOUR_MS).toInt()
+            if (hours >= rules.minHours && (best == null || runEnd - runStart > best!!.to - best!!.from)) {
+                val dir = if (dirX == 0.0 && dirY == 0.0) Double.NaN else (Math.toDegrees(atan2(dirX, dirY)) + 360) % 360
+                best = GoodWindow(day.label, runStart, runEnd, maxWind, maxWave, minWind, maxGust, dir)
+            }
+            runStart = -1L
+        }
+        for (t in times) {
+            if (t < day.start || t >= day.end) continue
+            // An hour counts when it's inside the hours and still to come.
+            val usable = day.inHours(t) && t + HOUR_MS > now
+            val wind = windKn(t)
+            val wave = waveM(t)
+            val gust = gustKn(t)
+            val gustOk = rules.gustMaxKn <= 0 || !gust.isFinite() || gust <= rules.gustMaxKn
+            val ok = usable && wind.isFinite() && wave.isFinite() && wind <= rules.windMaxKn && wave <= rules.waveMaxM && gustOk
+            if (ok) {
+                if (runStart < 0) {
+                    runStart = t; maxWind = wind; minWind = wind; maxWave = wave; maxGust = Double.NaN; dirX = 0.0; dirY = 0.0
+                }
+                runEnd = t + HOUR_MS
+                maxWind = max(maxWind, wind)
+                minWind = minOf(minWind, wind)
+                maxWave = max(maxWave, wave)
+                if (gust.isFinite()) maxGust = if (maxGust.isNaN()) gust else max(maxGust, gust)
+                val d = windFromDeg(t)
+                if (d.isFinite()) {
+                    dirX += sin(Math.toRadians(d)) * max(wind, 0.1)
+                    dirY += cos(Math.toRadians(d)) * max(wind, 0.1)
+                }
+            } else {
+                close()
+            }
+        }
+        close()
+        return best
     }
 
     /** The Sea conditions spot, for an alert with no places of its own: the boat's last fix when following the GPS, else the chosen spot. */
@@ -394,50 +454,68 @@ object ConditionsAlerts {
 
     private fun dayKey(millis: Long, zone: TimeZone) = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone }.format(Date(millis))
 
-    /**
-     * What the user was last told: place id → day → [from, to], each stretch under the day it
-     * starts on in [zone]. Ones told while days were in another zone (the zone for times shown
-     * was changed, or the phone's moved) are the same stretches: not new, or gone, just because
-     * their dates read differently now.
-     */
-    private fun seen(prefs: SharedPreferences, zone: TimeZone): Map<String, Map<String, List<Long>>> =
+    /** What the user was last told: place id → day → [from, to], each stretch under its day's key ([dayKey]) in the zone [KEY_SEEN_ZONE] names. */
+    private fun seen(prefs: SharedPreferences): Map<String, Map<String, List<Long>>> =
         prefs.getString(KEY_SEEN, null)?.let { json ->
-            runCatching {
-                gson.fromJson<Map<String, Map<String, List<Long>>>>(json, seenType).mapValues { (_, days) ->
-                    days.entries.associate { (day, window) -> (window.firstOrNull()?.let { dayKey(it, zone) } ?: day) to window }
-                }
-            }.getOrNull()
+            runCatching { gson.fromJson<Map<String, Map<String, List<Long>>>>(json, seenType) }.getOrNull()
         }.orEmpty()
 
-    /** What's new at each place since the user was last told. */
-    fun news(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, now: Long, zone: TimeZone = DisplayTime.timeZone): List<PlaceNews> {
-        val told = seen(prefs, zone)
-        val today = dayKey(now, zone)
-        return results.map { (place, good) -> compare(place, good, told[place.id].orEmpty(), today, now, zone) }
+    /**
+     * Whether what was told was keyed by days in [zone]. Told under another zone (the zone for
+     * times shown was changed, or the phone's moved), its day keys mean other days: only the
+     * stretches themselves are compared then. Older builds kept no zone: taken as the same.
+     */
+    private fun toldInZone(prefs: SharedPreferences, zone: TimeZone): Boolean =
+        prefs.getString(KEY_SEEN_ZONE, null)?.let { it == zone.id } ?: true
+
+    /**
+     * What's new at each place since the user was last told. With [rules], a stretch told before
+     * that falls outside the days now looked at ([daysLookedAt]: the days moved with a change of
+     * zone) isn't counted as gone.
+     */
+    fun news(
+        prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, now: Long,
+        zone: TimeZone = DisplayTime.timeZone, rules: AlertRules? = null
+    ): List<PlaceNews> {
+        val told = seen(prefs)
+        val sameZone = toldInZone(prefs, zone)
+        return results.map { (place, good) ->
+            val spans = rules?.let { daysLookedAt(it, now, place, zone) }
+            compare(place, good, told[place.id].orEmpty(), now, zone, sameZone) { t -> spans == null || spans.any { t in it } }
+        }
     }
 
     /**
-     * Days that now look good, and good days ([before]: day → [from, to])
-     * that no longer do. Not ones that simply went by: today's counts only if
-     * its stretch hadn't started. Pure, unit-tested.
+     * Days that now look good, and good days ([before]: day → [from, to]) that no longer do.
+     * A stretch that overlaps one told before is the same news, whatever day it's under (the
+     * zone for times changed); with [sameZone], a day told before is too, though its stretch
+     * moved. Not ones that simply went by: a stretch told before counts as gone only if it
+     * hadn't started, and only if it starts in a day looked at this time ([lookedAt]). Pure, unit-tested.
      */
-    fun compare(place: AlertPlace, good: List<GoodWindow>, before: Map<String, List<Long>>, today: String, now: Long, zone: TimeZone): PlaceNews {
-        val keys = good.map { dayKey(it.day, zone) }.toSet()
-        val fresh = good.filter { dayKey(it.day, zone) !in before }
-        val gone = before.filter { (key, window) ->
-            key !in keys && (key > today || (key == today && (window.firstOrNull() ?: 0L) > now))
-        }.map { (_, window) -> window.firstOrNull() ?: 0L }.sorted()
+    fun compare(
+        place: AlertPlace, good: List<GoodWindow>, before: Map<String, List<Long>>, now: Long, zone: TimeZone,
+        sameZone: Boolean = true, lookedAt: (Long) -> Boolean = { true }
+    ): PlaceNews {
+        val told = before.mapNotNull { (key, window) -> if (window.size >= 2) Triple(key, window[0], window[1]) else null }
+        fun overlaps(from: Long, to: Long, otherFrom: Long, otherTo: Long) = from < otherTo && otherFrom < to
+        val keys = if (sameZone) good.map { dayKey(it.day, zone) }.toSet() else emptySet()
+        val fresh = good.filter { w ->
+            (!sameZone || dayKey(w.day, zone) !in before) && told.none { (_, from, to) -> overlaps(w.from, w.to, from, to) }
+        }
+        val gone = told.filter { (key, from, to) ->
+            from > now && lookedAt(from) && key !in keys && good.none { overlaps(it.from, it.to, from, to) }
+        }.map { it.second }.sorted()
         return PlaceNews(place, good, fresh, gone)
     }
 
     /**
-     * Remembers what the user has now been told, forgetting days gone by. A place missing from
-     * [results] (its forecast couldn't be had this time) keeps what it was told before, so its
-     * good days aren't reported again as new next time.
+     * Remembers what the user has now been told, forgetting days gone by, with the zone its days
+     * are in. A place missing from [results] (its forecast couldn't be had this time) keeps what
+     * it was told before, so its good days aren't reported again as new next time.
      */
     fun remember(prefs: SharedPreferences, results: List<Pair<AlertPlace, List<GoodWindow>>>, zone: TimeZone = DisplayTime.timeZone) {
-        val map = seen(prefs, zone) + results.associate { (place, good) -> place.id to good.associate { dayKey(it.day, zone) to listOf(it.from, it.to) } }
-        prefs.edit().putString(KEY_SEEN, gson.toJson(map)).apply()
+        val map = seen(prefs) + results.associate { (place, good) -> place.id to good.associate { dayKey(it.day, zone) to listOf(it.from, it.to) } }
+        prefs.edit().putString(KEY_SEEN, gson.toJson(map)).putString(KEY_SEEN_ZONE, zone.id).apply()
     }
 
     /** Evening and night: news waits for the morning. On the phone's clock, whatever zone times are shown in: it's about not waking anyone. */
@@ -655,7 +733,7 @@ object ConditionsAlerts {
                 if (!quietHours(now)) {
                     if (canNotify(applicationContext)) {
                         val zone = DisplayTime.timeZone
-                        notifyNews(applicationContext, news(prefs, results, now, zone), units(prefs))
+                        notifyNews(applicationContext, news(prefs, results, now, zone, rules), units(prefs))
                         remember(prefs, results, zone)
                     } else {
                         DiagnosticLog.log("Alerts", "news held: notifications off")

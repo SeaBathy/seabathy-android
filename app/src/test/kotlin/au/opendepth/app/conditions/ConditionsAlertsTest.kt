@@ -89,16 +89,16 @@ class ConditionsAlertsTest {
         val sat = GoodWindow(start + 5 * 24 * hour, start + 5 * 24 * hour + 7 * hour, start + 5 * 24 * hour + 12 * hour, 9.0, 0.6)
         val sun = GoodWindow(start + 6 * 24 * hour, start + 6 * 24 * hour + 7 * hour, start + 6 * 24 * hour + 12 * hour, 9.0, 0.6)
         // First time: both new.
-        val first = ConditionsAlerts.compare(place, listOf(sat, sun), emptyMap(), "2026-11-16", start, zone)
+        val first = ConditionsAlerts.compare(place, listOf(sat, sun), emptyMap(), start, zone)
         assertEquals(2, first.newDays.size)
         // Then Sunday turns bad: Sunday gone, nothing new.
         val told = mapOf("2026-11-21" to listOf(sat.from, sat.to), "2026-11-22" to listOf(sun.from, sun.to))
-        val later = ConditionsAlerts.compare(place, listOf(sat), told, "2026-11-16", start, zone)
+        val later = ConditionsAlerts.compare(place, listOf(sat), told, start, zone)
         assertTrue(later.newDays.isEmpty())
         assertEquals(listOf(sun.from), later.goneDays)
         // A good day that has simply gone by isn't news.
         val past = mapOf("2026-11-15" to listOf(start - 10 * hour, start - 5 * hour))
-        assertTrue(!ConditionsAlerts.compare(place, emptyList(), past, "2026-11-16", start, zone).hasNews)
+        assertTrue(!ConditionsAlerts.compare(place, emptyList(), past, start, zone).hasNews)
     }
 
     @Test
@@ -245,6 +245,71 @@ class ConditionsAlertsTest {
         // And remembered in UTC, nothing is news back on Sydney time.
         ConditionsAlerts.remember(prefs, listOf(reef to listOf(sameInUtc, sunInUtc)), utc)
         assertFalse(ConditionsAlerts.news(prefs, listOf(reef to listOf(sat, sun)), start, zone).single().hasNews)
+    }
+
+    @Test
+    fun aGoodDaylightStretchIsNotCutAtMidnightInAFarZone() {
+        val utc = TimeZone.getTimeZone("UTC")
+        // Saturday 21 Nov in Sydney is calm 08:00 to 16:00: Friday 21:00 to Saturday 05:00 in UTC.
+        val calmFrom = start + 5 * 24 * hour + 8 * hour
+        val calm = calmFrom until calmFrom + 8 * hour
+        val wind = { t: Long -> if (t in calm) 6.0 else 25.0 }
+        val rules = AlertRules(daysAhead = 6, minHours = 6)
+        val w = ConditionsAlerts.findWindows(times, wind, { 0.5 }, rules, start, lat, lng, utc).single()
+        assertEquals(calmFrom, w.from)
+        assertEquals(calmFrom + 8 * hour, w.to)
+        // Labelled with the UTC day its middle falls on: Saturday.
+        assertEquals(Instant.parse("2026-11-21T00:00:00Z").toEpochMilli(), w.day)
+        // The same stretch, the same day, in Sydney's own zone.
+        val local = ConditionsAlerts.findWindows(times, wind, { 0.5 }, rules, start, lat, lng, zone).single()
+        assertEquals(w.from, local.from)
+        assertEquals(w.to, local.to)
+    }
+
+    @Test
+    fun weekdaysAreThePlacesOwnInAFarZone() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val calm = { _: Long -> 5.0 }
+        val flat = { _: Long -> 0.5 }
+        // Now is Sunday 15 Nov in UTC (Monday in Sydney): a week on reaches Sunday 22nd.
+        val weekends = ConditionsAlerts.findWindows(times, calm, flat, AlertRules(daysAhead = 7, weekdays = AlertRules.WEEKENDS), start, lat, lng, utc)
+        assertEquals(2, weekends.size)
+        // Saturday's and Sunday's daylight in Sydney, each whole (sunrise about 06:00, sunset about 20:00 there).
+        val satSydney = start + 5 * 24 * hour
+        assertTrue(weekends[0].from in satSydney + 5 * hour..satSydney + 7 * hour)
+        assertTrue(weekends[0].to in satSydney + 19 * hour..satSydney + 21 * hour)
+        assertTrue(weekends[1].from in satSydney + 29 * hour..satSydney + 31 * hour)
+        // Monday morning in Sydney (Sunday evening in UTC) is not part of the weekend.
+        assertTrue(weekends.all { it.to <= satSydney + 2 * 24 * hour })
+    }
+
+    @Test
+    fun changingTheZoneForTimesIsNotNews() {
+        val prefs = MemoryPrefs()
+        val reef = AlertPlace("a", "Reef", lat, lng, 10.0)
+        val utc = TimeZone.getTimeZone("UTC")
+        // Calm Saturday 14:00 to 19:00 and Sunday 06:00 to 14:00 in Sydney: both on Saturday in UTC.
+        val satFrom = start + 5 * 24 * hour + 14 * hour
+        val sunFrom = start + 6 * 24 * hour + 6 * hour
+        val wind = { t: Long -> if (t in satFrom until satFrom + 5 * hour || t in sunFrom until sunFrom + 8 * hour) 6.0 else 25.0 }
+        val rules = AlertRules(daysAhead = 7, minHours = 4)
+        val inSydney = ConditionsAlerts.findWindows(times, wind, { 0.5 }, rules, start, lat, lng, zone)
+        assertEquals(2, inSydney.size)
+        ConditionsAlerts.remember(prefs, listOf(reef to inSydney), zone)
+        // Switched to UTC: the same forecast is the same news, nothing new and nothing gone.
+        val inUtc = ConditionsAlerts.findWindows(times, wind, { 0.5 }, rules, start, lat, lng, utc)
+        assertEquals(inSydney.map { it.from to it.to }, inUtc.map { it.from to it.to })
+        val news = ConditionsAlerts.news(prefs, listOf(reef to inUtc), start, utc, rules).single()
+        assertFalse("new ${news.newDays} gone ${news.goneDays}", news.hasNews)
+        // A day that went bad is still said after the change.
+        val gone = ConditionsAlerts.news(prefs, listOf(reef to inUtc.take(1)), start, utc, rules).single()
+        assertEquals(listOf(sunFrom), gone.goneDays)
+        assertTrue(gone.newDays.isEmpty())
+        // A day told that the look-ahead no longer reaches in the new zone isn't gone: it wasn't looked at.
+        // (Now is still Sunday in UTC, Monday in Sydney: 5 days on in UTC ends before Sydney's weekend.)
+        val shorter = rules.copy(daysAhead = 5)
+        val notLooked = ConditionsAlerts.news(prefs, listOf(reef to emptyList()), start, utc, shorter).single()
+        assertFalse("gone ${notLooked.goneDays}", notLooked.hasNews)
     }
 
     /** In-memory [SharedPreferences]. */

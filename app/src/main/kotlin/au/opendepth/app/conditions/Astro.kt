@@ -32,6 +32,13 @@ object Astro {
         val illumination: Double,
         val waxing: Boolean
     ) {
+        /**
+         * True when the sun sets before it rises in this day: a day in a zone far from the
+         * place's starts in daylight (sunset in the morning, sunrise in the evening).
+         */
+        val setsFirst: Boolean
+            get() = sunrise != null && sunset != null && sunset < sunrise
+
         val phaseName: String
             get() = when {
                 illumination < 0.03 -> "new moon"

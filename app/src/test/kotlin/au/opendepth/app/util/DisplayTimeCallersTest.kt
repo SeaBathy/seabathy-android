@@ -58,4 +58,26 @@ class DisplayTimeCallersTest {
         DisplayTime.chosen = DisplayTime.PHONE
         assertEquals("Sat 00:30", NavFormat(NavUnits()).clock(evening, nowMillis = fetched))
     }
+
+    @Test
+    fun `an ETA on its own says its zone when it isn't the phone's`() {
+        // The phone's zone: no tag, as before.
+        assertEquals("13:00", NavFormat(NavUnits()).clockZoned(fetched, nowMillis = fetched))
+        DisplayTime.chosen = DisplayTime.UTC
+        assertEquals("02:00 UTC", NavFormat(NavUnits()).clockZoned(fetched, nowMillis = fetched))
+        DisplayTime.chosen = "Australia/Perth"
+        assertEquals("10:00 UTC+8", NavFormat(NavUnits()).clockZoned(fetched, nowMillis = fetched))
+        // A zone that keeps the phone's time is the phone's.
+        DisplayTime.chosen = "Australia/Sydney"
+        assertEquals("13:00", NavFormat(NavUnits()).clockZoned(fetched, nowMillis = fetched))
+        assertEquals("—", NavFormat(NavUnits()).clockZoned(null))
+    }
+
+    @Test
+    fun `a time shown on its own (anchored at, a photo's) says its zone when it isn't the phone's`() {
+        assertEquals("13:00", DisplayTime.formatTagged("HH:mm", fetched))
+        DisplayTime.chosen = DisplayTime.UTC
+        assertEquals("02:00 UTC", DisplayTime.formatTagged("HH:mm", fetched))
+        assertEquals("Fri 18 Dec 2026, 02:00 UTC", DisplayTime.formatTagged("EEE d MMM yyyy, HH:mm", fetched))
+    }
 }

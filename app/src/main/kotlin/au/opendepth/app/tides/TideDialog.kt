@@ -345,7 +345,7 @@ class TideDialog(
             }
             // One day's sun and moon here; with more days each day's are in its heading below.
             if (days == 1) {
-                section.addView(panels.caption(sunAndMoon(forecast, startOfDay(now, dayOffset) + DAY_MS / 2), topPaddingDp = gapDp))
+                section.addView(panels.caption(sunAndMoon(forecast, startOfDay(now, dayOffset), startOfDay(now, dayOffset + 1)), topPaddingDp = gapDp))
                 gapDp = 2
                 biteLine(windows, startOfDay(now, dayOffset), startOfDay(now, dayOffset + 1))?.let { (line, spoken) ->
                     section.addView(panels.caption(line, topPaddingDp = gapDp).apply { contentDescription = spoken })
@@ -364,7 +364,7 @@ class TideDialog(
                 val dayEnd = startOfDay(now, dayOffset + k + 1)
                 val items = extremes.filter { it.timeMillis >= dayStart && it.timeMillis < dayEnd }
                 if (items.isEmpty()) continue
-                val sun = if (days == 1) null else sunAndMoon(forecast, dayStart + DAY_MS / 2)
+                val sun = if (days == 1) null else sunAndMoon(forecast, dayStart, dayEnd)
                 val bite = if (days == 1) null else biteLine(windows, dayStart, dayEnd)
                 dayRow(section, DisplayTime.format("EEEE d MMM", dayStart), items, offset, now, sun, bite)
             }
@@ -390,11 +390,15 @@ class TideDialog(
         }
     }
 
-    /** "Sunrise 05:41 · Sunset 18:22 · Full moon, spring tides" for the day around [noon]. */
-    private fun sunAndMoon(forecast: TideForecast, noon: Long): String {
-        val sun = SunMoon.sunTimes(noon, forecast.requestLat, forecast.requestLng)
-            ?.let { (rise, set) -> "Sunrise ${DisplayTime.format("HH:mm", rise)} · Sunset ${DisplayTime.format("HH:mm", set)} · " }
-            .orEmpty()
+    /**
+     * "Sunrise 05:41 · Sunset 18:22 · Full moon, spring tides" for the day [dayStart] to [dayEnd]:
+     * the sunrise and sunset in that day, in time order (in a zone far from the place's the
+     * sunset can come first).
+     */
+    private fun sunAndMoon(forecast: TideForecast, dayStart: Long, dayEnd: Long): String {
+        val noon = (dayStart + dayEnd) / 2
+        val sun = SunMoon.sunText(SunMoon.sunEvents(dayStart, dayEnd, forecast.requestLat, forecast.requestLng)) { DisplayTime.format("HH:mm", it) }
+            .let { if (it.isEmpty()) "" else "$it · " }
         val moon = SunMoon.phaseName(noon)
         return sun + (SunMoon.springOrNeap(noon)?.let { "$moon, $it" } ?: moon)
     }

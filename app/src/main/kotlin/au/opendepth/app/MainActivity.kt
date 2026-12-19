@@ -2798,6 +2798,8 @@ class MainActivity : AppCompatActivity() {
         if (!terrain3d.isOpen) conditions.onResume()
         if (offlineTestLazy.isInitialized()) offlineTest.onResume()
         sync.onResume()
+        // A guided tour taken away when the app was left carries on.
+        if (mapGuideLazy.isInitialized()) mapGuide.resumeTour()
     }
 
 
@@ -2881,6 +2883,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         if (mapGuideLazy.isInitialized()) mapGuide.stopTour()
         if (::helm.isInitialized) helm.apply(newConfig)
+        if (mapGuideLazy.isInitialized()) mapGuide.resumeTour()
     }
 
     override fun onLowMemory() {
