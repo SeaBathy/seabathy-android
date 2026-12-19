@@ -50,4 +50,60 @@ class BackupFolderFix162Test {
         assertEquals(listOf("a"), plan.prune)
         assertTrue(plan.leftovers.isEmpty())
     }
+
+    @Test
+    fun withSyncOnEachDeviceManagesOnlyItsOwnTaggedBackups() {
+        val mine = "a1b2c3"
+        val name = "SeaBathy-backup-2026-12-13-$mine.zip"
+        val children = listOf(
+            "m1" to "SeaBathy-backup-2026-12-07-$mine.zip",
+            "m2" to "SeaBathy-backup-2026-12-08-$mine.zip",
+            "m3" to "SeaBathy-backup-2026-12-09-$mine.zip",
+            "m4" to "SeaBathy-backup-2026-12-10-$mine.zip",
+            "m5" to "SeaBathy-backup-2026-12-11-$mine.zip",
+            "mt" to name,
+            "o1" to "SeaBathy-backup-2026-12-01-zz9988.zip",
+            "o2" to "SeaBathy-backup-2026-12-13-zz9988.zip",
+            "ou" to "SeaBathy-unfinished-backup-2026-12-12-zz9988.zip",
+            "mu" to "SeaBathy-unfinished-backup-2026-12-12-$mine.zip",
+            "legacy" to "SeaBathy-backup-2026-11-01.zip",
+            "desk" to "SeaBathy-Desktop-backup-2026-12-01.zip"
+        )
+        val plan = BackupFeature.planFolder(children, name, mine)
+        assertEquals(listOf("mt"), plan.replace)
+        assertEquals(listOf("m1"), plan.prune)
+        assertEquals(listOf("mu"), plan.leftovers)
+
+        // The other device, with its own tag, never touches this one's.
+        val other = BackupFeature.planFolder(children, "SeaBathy-backup-2026-12-13-zz9988.zip", "zz9988")
+        assertEquals(listOf("o2"), other.replace)
+        assertTrue(other.prune.isEmpty())
+        assertEquals(listOf("ou"), other.leftovers)
+
+        // A phone without sync manages only untagged backups.
+        val plain = BackupFeature.planFolder(children, today, null)
+        assertTrue(plain.replace.isEmpty())
+        assertTrue(plain.prune.isEmpty())
+        assertTrue(plain.leftovers.isEmpty())
+    }
+
+    @Test
+    fun untaggedBackupsCountAsThisDevicesWhileNoOtherDeviceIsThere() {
+        val mine = "a1b2c3"
+        val name = "SeaBathy-backup-2026-12-13-$mine.zip"
+        val children = listOf(
+            "u1" to "SeaBathy-backup-2026-12-01.zip",
+            "u2" to "SeaBathy-backup-2026-12-02.zip",
+            "u3" to "SeaBathy-backup-2026-12-03.zip",
+            "m1" to "SeaBathy-backup-2026-12-10-$mine.zip",
+            "m2" to "SeaBathy-backup-2026-12-11-$mine.zip"
+        )
+        // Five old ones and today's: the oldest untagged one goes.
+        assertEquals(listOf("u1"), BackupFeature.planFolder(children, name, mine).prune)
+        // With another device's backups there, the untagged ones are left alone.
+        val shared = children + ("o" to "SeaBathy-backup-2026-12-12-zz9988.zip")
+        assertTrue(BackupFeature.planFolder(shared, name, mine).prune.isEmpty())
+        assertTrue(BackupFeature.backupName(0L, mine).endsWith("-$mine.zip"))
+        assertFalse(BackupFeature.backupName(0L, null).contains(mine))
+    }
 }

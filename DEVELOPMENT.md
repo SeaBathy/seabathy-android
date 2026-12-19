@@ -8,7 +8,8 @@ app, see the [README](README.md). For building, signing and the device test, see
 
     app/src/main/kotlin/au/opendepth/app/
       MainActivity.kt   screen coordination and lifecycle
-      backup/           backup and restore of waypoints, routes, tracks and settings
+      backup/           backup and restore of waypoints, routes, tracks and settings;
+                        sync between devices through the backup folder (SyncFile, SyncMerge)
       conditions/       sea conditions: WeatherEngine (what to download and when, one at
                         a time, retries; SpotRules, WeatherReadings), the download client,
                         CallBudget (the free forecast service's limits), BackupForecast,
@@ -250,6 +251,45 @@ times the chlorophyll; a line breaks where one side is land or cloud. The map's 
 has one kind per grade (`front1`-`front3`, `chl1`-`chl3`), and every layer filters on its own
 list of kinds (`ContourKinds`), so a new kind never draws in another layer. Fronts don't follow
 the time slider.
+
+## Sync between devices
+
+Sync needs no server: it uses the daily backup's folder (`AppBackup.KEY_FOLDER`, any folder the
+phone can save to through Android's file picker). In it, the `SeaBathy sync` folder holds:
+
+    device-<deviceId>.json   one per device, written only by that device
+    tracks/<trackId>.csv     a finished track's points (TrackCodec lines), written once
+    photos/<name>.jpg        waypoint and catch photos, by their file name (random UUIDs)
+
+A device file (`backup/SyncFile.kt`) is JSON: `format` (1), `app` ("android"), `device` (a random
+id kept in `sync_device_id`), `deviceName` (Build.MODEL unless renamed), `written` (ms), then
+`waypoints` and `catches` (whole records, as saved in the app's settings), `tracks` (each track's
+summary, with `renamed` and `updated`), and `waypointsDeleted`, `catchesDeleted`, `tracksDeleted`
+(id to the ms it was deleted). Fields a reader doesn't know are ignored; a newer `format` is left
+alone until the app is updated; a damaged file is skipped. Files are written under an
+`unfinished-` name and renamed once whole; ones left over a day are cleared.
+
+Change times: `WaypointStore` and `CatchStore` remember each record as loaded or saved, and
+`save()` stamps `updated` on any that changed, whichever editor changed it; `remove()` and
+`TrackStore.delete` note the deletion in `data/SyncTombstones` (`sync_deleted`, kept 180 days).
+`backup/SyncMerge.kt` (pure, unit-tested) keeps the newest version of each id: an edit by
+`updated` (else `created`, else 0; a track by the latest of `updated`, `renamed` and its end), a
+deletion by when it was deleted; equal times go to the higher device id, then to the deletion, so
+every device reaches the same result in any order. A conflict is a record changed here since the
+last import (`sync_last_import`) whose newer version came from another device; it is reported, and
+the newer one kept. Learned deletions are written into this device's file for the others. Clock
+differences between devices are accepted: phones keep network time.
+
+`backup/SyncFeature.kt` reads on resume (at most every 10 minutes) and on Sync now: listing and
+reading run off the main thread with a time limit per file, the merge off it too, and the result
+is applied on the main thread only when no waypoint or catch editor is open (and only if nothing
+changed meanwhile; otherwise it merges again). Photos are taken only with plain names, a JPEG
+start and under 10 MB. Writing is WorkManager work (`sync-export`) queued when the app leaves the
+screen; it reads the phone's data and changes nothing but `sync_last_export`, and never writes the
+track being recorded. Remote photos no device names are deleted after 30 days. All `sync_*`
+settings stay out of backups (`AppBackup.SKIP`). With sync on, daily backups are named
+`SeaBathy-backup-YYYY-MM-DD-<tag>.zip` (the first 6 characters of the device id) and each device
+prunes only its own. Routes aren't synced.
 
 ## Tests
 

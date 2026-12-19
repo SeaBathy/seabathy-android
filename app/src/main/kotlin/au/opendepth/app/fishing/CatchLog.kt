@@ -96,7 +96,7 @@ class CatchLog(
     }
 
     private val palette = AppTheme.palette
-    val store = CatchStore(CatchRepository(preferences, gson))
+    val store = CatchStore(CatchRepository(preferences, gson), au.opendepth.app.data.SyncTombstones(preferences))
     private val overlay = CatchOverlayController(activity, mapHolder, store.all)
     private val editor = CatchEditDialog(activity, panels, coordinateEditor, photosDir)
     private val biteDays = BiteTimes.Days()
@@ -265,6 +265,12 @@ class CatchLog(
         now.conditions = read.conditions
         store.save()
     }
+
+    /** A catch's editor is open: a sync waits until it closes, so it never edits a catch replaced under it. */
+    val isEditing: Boolean get() = editing?.isShowing == true
+
+    /** A sync replaced the catches: drawn and listed again. */
+    fun syncChanged() = changed(null)
 
     /** Draws, lists and shows [c] again after a change. */
     private fun changed(c: Catch?) {

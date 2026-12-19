@@ -298,6 +298,12 @@ themselves 2 days after they run out.
 **Settings** → **Backup and restore** saves your waypoints and their photos, routes, tracks, catches and
 settings in one file. Turn on the daily backup and pick a folder (Google Drive, OneDrive, an SD
 card…) to keep the newest five there. A SeaBathy Desktop backup adds its waypoints and routes.
+
+**Sync waypoints, catches and tracks** in the same panel keeps your phones and tablets in step
+through that folder, with no account: each device keeps its own file in the folder's "SeaBathy
+sync" folder and your cloud app moves the files. The newest change wins, deletions carry over,
+and nothing goes through SeaBathy. Two phones shouldn't share a daily backup folder without sync
+turned on: they would replace each other's backups.
 </details>
 
 <details>

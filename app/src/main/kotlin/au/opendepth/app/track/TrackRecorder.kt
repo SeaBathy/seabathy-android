@@ -33,7 +33,13 @@ object TrackRecorder {
     private var distanceM = 0.0
 
     fun store(context: Context): TrackStore =
-        store ?: TrackStore(File(context.applicationContext.filesDir, "tracks")).also { store = it }
+        store ?: context.applicationContext.let { app ->
+            // Deletions are noted for sync between devices, in the main settings.
+            val tombstones = au.opendepth.app.data.SyncTombstones(
+                app.getSharedPreferences(au.opendepth.app.MainActivity.PREFERENCES_NAME, Context.MODE_PRIVATE)
+            )
+            TrackStore(File(app.filesDir, "tracks"), onDeleted = { id, at -> tombstones.record(au.opendepth.app.data.SyncTombstones.TRACK, id, at) })
+        }.also { store = it }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

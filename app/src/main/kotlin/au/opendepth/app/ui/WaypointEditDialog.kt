@@ -47,6 +47,12 @@ class WaypointEditDialog(
 ) {
     private val palette = AppTheme.palette
 
+    /** The editor on screen, if any. */
+    private var open: Dialog? = null
+
+    /** An editor is open: a sync waits until it closes, so it never edits a waypoint replaced under it. */
+    val isShowing: Boolean get() = open?.isShowing == true
+
     /**
      * [isNameTaken] reports whether another waypoint already uses a name, so
      * a rename is held to the same uniqueness rule as creating one.
@@ -356,7 +362,11 @@ class WaypointEditDialog(
                 )
             }
         }
-        dialog.setOnDismissListener { photoScope.cancel() }
+        dialog.setOnDismissListener {
+            photoScope.cancel()
+            if (open === dialog) open = null
+        }
+        open = dialog
 
         dialog.show()
 

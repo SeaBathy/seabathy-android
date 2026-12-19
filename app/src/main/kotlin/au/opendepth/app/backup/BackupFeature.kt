@@ -39,6 +39,11 @@ class BackupFeature(
 ) {
     private var dialog: Dialog? = null
 
+    /** Sync between devices, which uses the same folder: its section is drawn in this panel. */
+    var sync: SyncFeature? = null
+    /** A folder is being picked to turn sync on. */
+    private var syncAfterPick = false
+
     private val saveFile = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) backUpTo(uri)
     }
@@ -58,6 +63,8 @@ class BackupFeature(
         preferences.edit().putString(AppBackup.KEY_FOLDER, uri.toString()).putLong(AppBackup.KEY_LAST, 0L).apply()
         schedule(activity.applicationContext, force = true)
         toast("Daily backup on: the first one is being saved now")
+        if (syncAfterPick) sync?.turnOn()
+        syncAfterPick = false
         show()
     }
 
@@ -83,13 +90,22 @@ class BackupFeature(
             else "On, to ${folderName(folder)}" + if (last > 0) " · last ${day(last)}" else ""
         ) { pickFolder.launch(null) })
         if (folder != null) {
-            panels.addRow(body, panels.row("Turn daily backup off", "Backups already saved stay in the folder") {
+            val syncing = sync?.isOn == true
+            panels.addRow(body, panels.row("Turn daily backup off", "Backups already saved stay in the folder" + if (syncing) ". Sync stops too" else "") {
                 runCatching { activity.contentResolver.releasePersistableUriPermission(Uri.parse(folder), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 preferences.edit().remove(AppBackup.KEY_FOLDER).remove(AppBackup.KEY_LAST).apply()
                 show()
             })
         }
         body.addView(panels.caption("The daily backup keeps the newest $KEEP in the folder, saved when you leave the app.", topPaddingDp = 4))
+        sync?.addSection(
+            body,
+            pickFolder = {
+                syncAfterPick = true
+                pickFolder.launch(null)
+            },
+            reopen = { if (dialog?.isShowing == true) show() }
+        )
         dialog = panels.showPanel("Backup and restore", body)
     }
 
@@ -162,6 +178,7 @@ class BackupFeature(
         val recordingId = runCatching { TrackRecorder.activeId(activity) }.getOrNull()
         var message = if (anchorSet) "$restored The anchor alarm stays set." else restored
         if (recordingId != null && summary.app == "android") message += " The track being recorded is kept and carries on."
+        if (sync?.isOn == true) message += " With sync on, newer changes from your other devices come back at the next sync."
         var confirmed = false
         val confirm = panels.confirm("Restore this backup?", message, confirmLabel = "Restore", destructive = summary.app != "desktop", onConfirm = {
             confirmed = true
@@ -239,13 +256,37 @@ class BackupFeature(
             val leftovers: List<String>
         )
 
-        /** [children] are the folder's documents as (id, name); [name] is today's backup's name. */
-        internal fun planFolder(children: List<Pair<String, String>>, name: String): FolderPlan {
+        /** "SeaBathy-backup-2026-12-13-a1b2c3.zip": a device's daily backup while sync is on, and its tag. */
+        private val TAGGED = Regex("""\d{4}-\d{2}-\d{2}-([A-Za-z0-9]{6})\.zip""")
+
+        /** The device tag in a backup's name (after the prefix), or null for an untagged one. */
+        private fun tagIn(rest: String): String? = TAGGED.matchEntire(rest)?.groupValues?.get(1)
+
+        /** Today's daily backup's name; with sync on it carries this device's [tag]. */
+        internal fun backupName(millis: Long, tag: String?): String = "$PREFIX${day(millis)}${tag?.let { "-$it" }.orEmpty()}.zip"
+
+        /**
+         * [children] are the folder's documents as (id, name); [name] is today's backup's name.
+         * With a device [tag] (sync on) only this device's tagged backups are managed, and the
+         * untagged ones only while no other device's are there; without one only untagged ones.
+         * So two devices sharing the folder never replace or prune each other's backups.
+         */
+        internal fun planFolder(children: List<Pair<String, String>>, name: String, tag: String? = null): FolderPlan {
+            fun managed(rest: String, others: Boolean): Boolean {
+                val t = tagIn(rest)
+                return if (tag == null) t == null else t == tag || (t == null && !others)
+            }
             val backups = children.filter { it.second.startsWith(PREFIX) && it.second.endsWith(".zip") }
+            val unfinished = children.filter { it.second.startsWith(UNFINISHED) }
+            val others = (backups.map { it.second.removePrefix(PREFIX) } + unfinished.map { it.second.removePrefix(UNFINISHED) })
+                .any { rest -> tagIn(rest).let { it != null && it != tag } }
+            val mine = backups.filter { managed(it.second.removePrefix(PREFIX), others) }
             return FolderPlan(
-                replace = backups.filter { it.second == name }.map { it.first },
-                prune = backups.filter { it.second != name }.sortedByDescending { it.second }.drop(KEEP - 1).map { it.first },
-                leftovers = children.filter { it.second.startsWith(UNFINISHED) }.map { it.first }
+                replace = mine.filter { it.second == name }.map { it.first },
+                prune = mine.filter { it.second != name }
+                    .sortedWith(compareByDescending<Pair<String, String>> { it.second.removePrefix(PREFIX).take(10) }.thenByDescending { it.second })
+                    .drop(KEEP - 1).map { it.first },
+                leftovers = unfinished.filter { managed(it.second.removePrefix(UNFINISHED), others) }.map { it.first }
             )
         }
 
@@ -263,7 +304,8 @@ class BackupFeature(
                 val tree = Uri.parse(folder)
                 val treeId = DocumentsContract.getTreeDocumentId(tree)
                 val parent = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
-                val name = "$PREFIX${day(now)}.zip"
+                val tag = SyncFeature.backupTag(prefs)
+                val name = backupName(now, tag)
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
                 val found = mutableListOf<Pair<String, String>>()
                 resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
@@ -273,7 +315,7 @@ class BackupFeature(
                     }
                 }
                 fun delete(id: String) = DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id))
-                val plan = planFolder(found, name)
+                val plan = planFolder(found, name, tag)
                 plan.leftovers.forEach { runCatching { delete(it) } }
                 // A write that fails takes its part-written file with it.
                 fun writeTo(target: Uri) {
@@ -315,7 +357,7 @@ class BackupFeature(
         }
 
         /** Whether the folder's provider can rename [doc]. */
-        private fun canRename(resolver: ContentResolver, doc: Uri): Boolean = runCatching {
+        internal fun canRename(resolver: ContentResolver, doc: Uri): Boolean = runCatching {
             resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
                 c.moveToFirst() && (c.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0
             }

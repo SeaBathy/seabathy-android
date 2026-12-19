@@ -9,8 +9,18 @@ import java.io.RandomAccessFile
 /**
  * Saved tracks on disk: each track's points in "<id>.csv" (appended to while
  * recording) and a small index of names and totals in "index.json".
+ *
+ * For sync between devices, saving and renaming stamp [TrackSummary.updated] (and
+ * [TrackSummary.renamed]), and [delete] tells [onDeleted]; the `*Synced` calls apply another
+ * device's changes as they came, without new stamps.
  */
-class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
+class TrackStore(
+    private val dir: File,
+    private val gson: Gson = Gson(),
+    /** A saved track was deleted here (its id and when): noted for sync. */
+    private val onDeleted: ((id: String, at: Long) -> Unit)? = null,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
 
     private var index: MutableList<TrackSummary>? = null
     /** Tracks appended to since this store was made: their files end with a whole line. */
@@ -67,7 +77,7 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
             pointsFile(id).delete()
             return null
         }
-        return put(TrackMath.summarise(id, name, points))
+        return put(TrackMath.summarise(id, name, points).copy(updated = clock()))
     }
 
     /** Saves [points] as a new track (from a GPX file). */
@@ -76,7 +86,7 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
         if (points.size < 2) return null
         dir.mkdirs()
         pointsFile(id).writeText(buildString { points.forEach { append(TrackCodec.line(it)) } })
-        return put(TrackMath.summarise(id, name, points))
+        return put(TrackMath.summarise(id, name, points).copy(updated = clock()))
     }
 
     @Synchronized
@@ -84,14 +94,60 @@ class TrackStore(private val dir: File, private val gson: Gson = Gson()) {
         val list = loadIndex()
         val i = list.indexOfFirst { it.id == id }
         if (i < 0) return
-        list[i] = list[i].copy(name = name)
+        val now = clock()
+        list[i] = list[i].copy(name = name, renamed = now, updated = now)
         saveIndex()
     }
 
     @Synchronized
     fun delete(id: String) {
         pointsFile(id).delete()
-        if (loadIndex().removeAll { it.id == id }) saveIndex()
+        if (loadIndex().removeAll { it.id == id }) {
+            saveIndex()
+            onDeleted?.invoke(id, clock())
+        }
+    }
+
+    /** A saved track's points file, to copy as it is (sync); it may not exist. */
+    @Synchronized
+    fun file(id: String): File = pointsFile(id)
+
+    /**
+     * Another device's track, saved here as it came ([summary] and its [points]); false when it
+     * is here already or can't be saved.
+     */
+    @Synchronized
+    fun addSynced(summary: TrackSummary, points: List<TrackPoint>): Boolean {
+        if (points.size < 2 || loadIndex().any { it.id == summary.id }) return false
+        dir.mkdirs()
+        val file = pointsFile(summary.id)
+        return runCatching {
+            file.writeText(buildString { points.forEach { append(TrackCodec.line(it)) } })
+            put(summary)
+        }.onFailure { file.delete() }.isSuccess
+    }
+
+    /** Another device's rename: taken when it is newer than this track's own last change. */
+    @Synchronized
+    fun renameSynced(summary: TrackSummary): Boolean {
+        val list = loadIndex()
+        val i = list.indexOfFirst { it.id == summary.id }
+        if (i < 0 || list[i].changedMillis >= summary.changedMillis || list[i].name == summary.name) return false
+        list[i] = list[i].copy(name = summary.name, renamed = summary.renamed, updated = summary.updated)
+        saveIndex()
+        return true
+    }
+
+    /** Another device deleted track [id] at [at]: deleted here unless it changed here since. */
+    @Synchronized
+    fun deleteSynced(id: String, at: Long): Boolean {
+        val list = loadIndex()
+        val track = list.firstOrNull { it.id == id } ?: return false
+        if (track.changedMillis > at) return false
+        pointsFile(id).delete()
+        list.remove(track)
+        saveIndex()
+        return true
     }
 
     @Synchronized

@@ -1,25 +1,56 @@
 package au.opendepth.app.data
 
 import au.opendepth.app.model.Catch
+import com.google.gson.Gson
 import java.util.Locale
 import java.util.UUID
 
 /**
  * The catches in memory and their saving. [all] is a live view of the list, oldest first, so
  * the map and the list panel that hold it see changes without being handed a new list.
+ * Like the waypoints, [save] stamps [Catch.updated] on each catch changed since it was loaded or
+ * saved, and [remove] notes the deletion in [tombstones], for sync between devices.
  */
-class CatchStore(private val repository: CatchRepository) {
+class CatchStore(
+    private val repository: CatchRepository,
+    private val tombstones: SyncTombstones? = null,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
 
     private val items = mutableListOf<Catch>()
+    /** Each catch as last loaded or saved, by id (see [fingerprint]). */
+    private val saved = HashMap<String, Int>()
 
     val all: List<Catch> get() = items
 
     fun load() {
         items.clear()
         items.addAll(repository.load())
+        remember()
     }
 
-    fun save() = repository.save(items)
+    fun save() {
+        stampChanged(clock())
+        repository.save(items)
+    }
+
+    /** Sets [Catch.updated] to [now] on each catch changed since it was loaded or saved. */
+    internal fun stampChanged(now: Long) {
+        for (c in items) {
+            val before = saved[c.id]
+            if (before == null) {
+                if (c.updated == null) c.updated = now
+            } else if (before != fingerprint(c)) {
+                c.updated = now
+            }
+            saved[c.id] = fingerprint(c)
+        }
+    }
+
+    private fun remember() {
+        saved.clear()
+        items.forEach { saved[it.id] = fingerprint(it) }
+    }
 
     fun byId(id: String): Catch? = items.firstOrNull { it.id == id }
 
@@ -40,6 +71,8 @@ class CatchStore(private val repository: CatchRepository) {
 
     fun remove(c: Catch) {
         items.removeAll { it.id == c.id }
+        saved.remove(c.id)
+        tombstones?.record(SyncTombstones.CATCH, c.id, clock())
     }
 
     /** Puts [c] in place of the catch with its id (added if there is none). */
@@ -48,11 +81,15 @@ class CatchStore(private val repository: CatchRepository) {
         if (i >= 0) items[i] = c else items += c
     }
 
-    /** Every catch replaced by [list], in the same live list. */
+    /**
+     * Every catch replaced by [list] (a sync's result), in the same live list; nothing in it
+     * counts as changed here, so their times stay as they came.
+     */
     fun replaceAll(list: List<Catch>) {
         val copy = list.toList()
         items.clear()
         items.addAll(copy)
+        remember()
     }
 
     /** The species named most recently first, each once whatever its capitals (its newest spelling), at most [limit]. */
@@ -63,6 +100,11 @@ class CatchStore(private val repository: CatchRepository) {
 
     companion object {
         const val RECENT_SPECIES = 8
+
+        private val gson = Gson()
+
+        /** A catch's fields but its change time, so editing anything else shows. */
+        private fun fingerprint(c: Catch): Int = gson.toJson(c.copy(updated = null)).hashCode()
 
         fun recentSpecies(catches: List<Catch>, limit: Int = RECENT_SPECIES): List<String> {
             val seen = HashSet<String>()

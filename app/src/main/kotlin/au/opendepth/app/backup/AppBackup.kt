@@ -67,7 +67,10 @@ object AppBackup {
         "nav_active_points", "nav_active_target", "nav_active_name",
         // The offline test is this phone's, for now: a restore never turns it on.
         au.opendepth.app.util.NetworkGate.KEY_UNTIL
-    )
+    ) +
+        // Sync between devices is this phone's own: a backup never carries its device id, so a
+        // restore on another phone can't pass for this one, and its deletions and times stay.
+        SyncKeys.ALL
 
     /** What a backup holds; [catches] is 0 for a backup made before the catch log (or by SeaBathy Desktop). */
     class Summary(val app: String, val createdMillis: Long, val waypoints: Int, val routes: Int, val tracks: Int, val photos: Int, val catches: Int = 0)

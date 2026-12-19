@@ -332,6 +332,15 @@ class TrackFeature(
         }
     }
 
+    /**
+     * Saved tracks were added, renamed or deleted elsewhere (a sync): a shown track that was
+     * deleted comes off the chart, and the Tracks panel, if open, is drawn again.
+     */
+    fun onTracksChanged(removed: Set<String>) {
+        if (shownId != null && shownId in removed) hideFromChart()
+        if (panel?.isShowing == true) show()
+    }
+
     private fun hideFromChart() {
         shownJob?.cancel()
         shownId = null

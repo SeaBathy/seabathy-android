@@ -156,6 +156,34 @@ class AppBackupTest {
         assertFalse(to.contains(key))
     }
 
+    @Test
+    fun syncKeysNeverGoIntoABackupAndStayThroughARestore() {
+        val from = MemoryPrefs()
+        from.edit().putString(SyncKeys.DEVICE_ID, "phone-a").putBoolean(SyncKeys.ON, true).putString(SyncKeys.DEVICE_NAME, "Pixel")
+            .putLong(SyncKeys.LAST_IMPORT, 5L).putLong(SyncKeys.LAST_EXPORT, 6L).putLong(SyncKeys.LAST_TRY, 7L)
+            .putString(SyncKeys.SEEN, "{}").putString(SyncKeys.DELETED, """{"waypoint:x":1}""").putString("wpts", "[]").commit()
+        val bytes = ByteArrayOutputStream().also { AppBackup.write(from, temp.newFolder("sFrom"), it, "test", 1_000L) }.toByteArray()
+        val manifest = java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
+            generateSequence { z.nextEntry }.first { it.name == AppBackup.MANIFEST }
+            z.readBytes().decodeToString()
+        }
+        for (key in listOf("sync_device_id", "sync_last_import", "sync_last_export", "sync_seen", "sync_deleted", "sync_on", "sync_device_name")) {
+            assertTrue(key in SyncKeys.ALL)
+            assertFalse(key, manifest.contains("\"$key\""))
+        }
+
+        // Restored on another phone: that phone keeps its own device id and sync state.
+        val files = temp.newFolder("sTo")
+        AppBackup.stage(ByteArrayInputStream(bytes), files)!!
+        assertTrue(AppBackup.commitStaged(files))
+        val to = MemoryPrefs()
+        to.edit().putString(SyncKeys.DEVICE_ID, "phone-b").putString(SyncKeys.DELETED, """{"catch:y":2}""").commit()
+        assertTrue(AppBackup.applyPending(to, files))
+        assertEquals("phone-b", to.getString(SyncKeys.DEVICE_ID, null))
+        assertEquals("""{"catch:y":2}""", to.getString(SyncKeys.DELETED, null))
+        assertFalse(to.contains(SyncKeys.ON))
+    }
+
     private fun zip(vararg entries: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
         ZipOutputStream(out).use { z -> entries.forEach { (n, t) -> z.putNextEntry(ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() } }
     }.toByteArray()

@@ -54,6 +54,8 @@ class SettingsPanel(
         val onConditions: () -> Unit,
         val onImportGpx: () -> Unit,
         val onBackup: () -> Unit,
+        /** Changes made here not yet saved to the sync folder (0 with sync off): shown on Waypoints and backup. */
+        val unsyncedChanges: () -> Int = { 0 },
         val onWaypointFromPhoto: () -> Unit = {},
         val showGrid: () -> Boolean,
         val onShowGridChanged: (Boolean) -> Unit,
@@ -582,7 +584,7 @@ class SettingsPanel(
         fun dataAndBackup(body: android.widget.LinearLayout) {
             panels.addRow(
                 body,
-                panels.row("Backup and restore", "Waypoints, photos, routes, tracks and settings; daily to a folder") {
+                panels.row("Backup and restore", "Waypoints, photos, routes, tracks and settings; daily to a folder; sync between devices") {
                     closeAll()
                     callbacks.onBackup()
                 }
@@ -687,7 +689,17 @@ class SettingsPanel(
             Triple("Boat and navigation", "Boat, units, routes, anchor alarm, tracks, drift planner", ::boat),
             Triple("Tides and sea conditions", "Tide charts, wind, waves, currents, sea temperature, time zone", ::tidesAndSea),
             Triple("Australia", "Marine park zones, closures, wrecks, reefs, seagrass, boat ramps, buoys", ::australia),
-            Triple("Waypoints and backup", "Backup, photos, GPX and KML, storage, debug log", ::dataAndBackup),
+            Triple(
+                "Waypoints and backup",
+                "Backup, sync, photos, GPX and KML, storage, debug log" + callbacks.unsyncedChanges().let { n ->
+                    when (n) {
+                        0 -> ""
+                        1 -> " · 1 change not synced yet"
+                        else -> " · $n changes not synced yet"
+                    }
+                },
+                ::dataAndBackup
+            ),
             Triple(
                 "About",
                 if (au.opendepth.app.BuildConfig.PLAY_STORE) "Help, guided tour, share, rate, safety and terms, privacy, licences"

@@ -2,6 +2,7 @@ package au.opendepth.app.data
 
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.model.WaypointIcon
+import com.google.gson.Gson
 import java.util.UUID
 
 /**
@@ -9,19 +10,62 @@ import java.util.UUID
  *
  * [all] is a live view of the backing list, so renderers that hold onto it see
  * edits without needing to be handed a new list each time.
+ *
+ * For sync between devices, [save] stamps [Waypoint.updated] on every waypoint that changed since
+ * it was loaded or last saved (whichever editor changed it), and [remove] notes the deletion in
+ * [tombstones].
  */
-class WaypointStore(private val repository: WaypointRepository) {
+class WaypointStore(
+    private val repository: WaypointRepository,
+    private val tombstones: SyncTombstones? = null,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
 
     private val items = mutableListOf<Waypoint>()
+    /** Each waypoint as last loaded or saved, by id (see [fingerprint]). */
+    private val saved = HashMap<String, Int>()
 
     val all: List<Waypoint> get() = items
 
     fun load() {
         items.clear()
         items.addAll(repository.load())
+        remember()
     }
 
-    fun save() = repository.save(items)
+    fun save() {
+        stampChanged(clock())
+        repository.save(items)
+    }
+
+    /** Sets [Waypoint.updated] to [now] on each waypoint changed since it was loaded or saved. */
+    internal fun stampChanged(now: Long) {
+        for (w in items) {
+            val before = saved[w.id]
+            if (before == null) {
+                if (w.updated == null) w.updated = now
+            } else if (before != fingerprint(w)) {
+                w.updated = now
+            }
+            saved[w.id] = fingerprint(w)
+        }
+    }
+
+    /**
+     * Every waypoint replaced by [list] (a sync's result), in the same live list; nothing in it
+     * counts as changed here, so their times stay as they came.
+     */
+    fun replaceAll(list: List<Waypoint>) {
+        val copy = list.toList()
+        items.clear()
+        items.addAll(copy)
+        remember()
+    }
+
+    private fun remember() {
+        saved.clear()
+        items.forEach { saved[it.id] = fingerprint(it) }
+    }
 
     fun byId(id: String): Waypoint? = items.firstOrNull { it.id == id }
 
@@ -57,6 +101,8 @@ class WaypointStore(private val repository: WaypointRepository) {
 
     fun remove(waypoint: Waypoint) {
         items.remove(waypoint)
+        saved.remove(waypoint.id)
+        tombstones?.record(SyncTombstones.WAYPOINT, waypoint.id, clock())
     }
 
     /** The next free "WPT n" name, for a waypoint saved without one. */
@@ -68,5 +114,12 @@ class WaypointStore(private val repository: WaypointRepository) {
             index++
         } while (isNameTaken(candidate))
         return candidate
+    }
+
+    private companion object {
+        val gson = Gson()
+
+        /** A waypoint's fields but its change time, so editing anything else shows. */
+        fun fingerprint(w: Waypoint): Int = gson.toJson(w.copy(updated = null)).hashCode()
     }
 }

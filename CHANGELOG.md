@@ -189,6 +189,16 @@
   Australia rows, Where the detail is and the online map layers, and "i" on the sea conditions card.
   The Map key (beside Settings in the Layers drawer, or tap the sea conditions' colour key) shows
   what each colour, line and mark on the chart means, in the same colours the chart uses.
+- **Sync between your devices** without an account: waypoints, catches and tracks merge through
+  your own cloud folder; the newest change wins. Settings > Waypoints and backup > Backup and
+  restore > Sync waypoints, catches and tracks uses the daily backup's folder (Google Drive,
+  OneDrive…): each device keeps its own file in its "SeaBathy sync" folder, with the photos and
+  finished tracks it names, read when the app comes back (at most every 10 minutes) or on Sync now
+  and written when you leave the app. Deletions carry over too; a record changed on two devices
+  keeps the newer change and says so. The settings list how many changes aren't synced yet and the
+  devices seen, each with Forget this device. Routes aren't synced. With sync on, each device's
+  daily backups carry its own tag, so two phones sharing the folder no longer replace or prune each
+  other's backups.
 
 ## 1.6.3 — 2026-12-17
 

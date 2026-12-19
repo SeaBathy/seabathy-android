@@ -189,6 +189,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fishingTools: au.opendepth.app.fishing.FishingTools
     /** The catch log: the Catch chip, catches on the chart, their list and GPX. */
     private lateinit var catchLog: au.opendepth.app.fishing.CatchLog
+    /** Sync between devices through the backup folder; see [au.opendepth.app.backup.SyncFeature]. */
+    private lateinit var sync: au.opendepth.app.backup.SyncFeature
 
     private var visual = VisualSettings()
     private var tool = ToolMode.NONE
@@ -465,7 +467,7 @@ class MainActivity : AppCompatActivity() {
         settingsRepository = AppSettingsRepository(preferences)
         cameraPreferences = getSharedPreferences(CAMERA_PREFERENCES_NAME, MODE_PRIVATE)
         cameraSettings = AppSettingsRepository(cameraPreferences)
-        waypointStore = WaypointStore(WaypointRepository(preferences, gson))
+        waypointStore = WaypointStore(WaypointRepository(preferences, gson), au.opendepth.app.data.SyncTombstones(preferences))
         dataSourceStore = DataSourceStore(DataSourceRepository(preferences, gson))
 
         // Built here, ahead of the rest of buildUi()'s dialogs, because
@@ -756,6 +758,18 @@ class MainActivity : AppCompatActivity() {
             }
         )
         catchLog.addDrawerLink(views.waypointsList)
+        sync = au.opendepth.app.backup.SyncFeature(
+            context = this, panels = panels, preferences = preferences, scope = scope,
+            waypoints = waypointStore, catches = catchLog.store, photosDir = java.io.File(filesDir, PHOTOS_DIR),
+            callbacks = object : au.opendepth.app.backup.SyncFeature.Callbacks {
+                override fun isEditing() = waypointEditDialog.isShowing || catchLog.isEditing
+                override fun waypointsChanged() = refreshWaypoints()
+                override fun catchesChanged() = catchLog.syncChanged()
+                override fun tracksChanged(removed: Set<String>) = navFeature.tracks.onTracksChanged(removed)
+                override fun toast(message: String) = this@MainActivity.toastLong(message)
+            }
+        )
+        backup.sync = sync
 
         layerPanel = LayerPanelBinder(
             context = this,
@@ -1271,6 +1285,7 @@ class MainActivity : AppCompatActivity() {
                     onConditions = { sidePanel.close(); conditions.show() },
                     onImportGpx = ::launchGpxImportPicker,
                     onBackup = { backup.show() },
+                    unsyncedChanges = { sync.unsyncedCount() },
                     onWaypointFromPhoto = ::pickWaypointPhoto,
                     showGrid = { graticule.visible },
                     onShowGridChanged = { visible ->
@@ -2777,6 +2792,7 @@ class MainActivity : AppCompatActivity() {
         navFeature.onResume()
         if (!terrain3d.isOpen) conditions.onResume()
         if (offlineTestLazy.isInitialized()) offlineTest.onResume()
+        sync.onResume()
     }
 
 
@@ -2807,6 +2823,7 @@ class MainActivity : AppCompatActivity() {
         overlays.saveFollowedRamps()
         views.mapView.onStop()
         backup.onStop()
+        sync.onStop()
         super.onStop()
     }
 
@@ -2827,6 +2844,7 @@ class MainActivity : AppCompatActivity() {
         navFeature.onDestroy()
         if (::fishingTools.isInitialized) fishingTools.release()
         if (::catchLog.isInitialized) catchLog.release()
+        if (::sync.isInitialized) sync.release()
         if (::fishing.isInitialized) fishing.release()
         if (::detailMap.isInitialized) detailMap.release()
         if (offlineTestLazy.isInitialized()) offlineTest.release()
