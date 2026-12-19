@@ -738,14 +738,23 @@ class ConditionsFeature(
             marginEnd = activity.dp(8)
         })
         boxRows.forEach { it.showIcon(null) }
+        // Beside a side rail (phone on its side) the box, banner and card move in past it.
+        val frame = au.opendepth.app.ui.ChartFrame.of(root)
+        frame?.clearSides(card, activity.dp(8), activity.dp(8))
+        frame?.clearSides(box, 0, activity.dp(10))
+        frame?.clearSides(pickBanner, activity.dp(8), activity.dp(8))
         // Sit above the route, measure or hint card when one is up, rather than behind it.
         root.viewTreeObserver.addOnGlobalLayoutListener {
             val rootHeight = root.height
             if (rootHeight == 0) return@addOnGlobalLayoutListener
-            // The box sits just under the tide chip (or the top bar, or the navigation display).
-            val below = (this.topViews().filter { it.visibility == View.VISIBLE }.maxOfOrNull { it.bottom } ?: 0) + activity.dp(6)
-            (box.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != below) { it.topMargin = below; box.requestLayout() } }
-            (pickBanner.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != below) { it.topMargin = below; pickBanner.requestLayout() } }
+            // The box sits just under the tide chip (or the top bar, or the navigation display); beside a
+            // side rail only what shares its width counts, and never higher than the status bar's foot.
+            val gap = activity.dp(6)
+            val boxTop = frame?.below(box, this.topViews(), gap)
+                ?: ((this.topViews().filter { it.visibility == View.VISIBLE }.maxOfOrNull { it.bottom } ?: 0) + gap)
+            val bannerTop = frame?.below(pickBanner, this.topViews(), gap) ?: boxTop
+            (box.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != boxTop) { it.topMargin = boxTop; box.requestLayout() } }
+            (pickBanner.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != bannerTop) { it.topMargin = bannerTop; pickBanner.requestLayout() } }
             val clear = bottomViews.filter { it.visibility == View.VISIBLE && it.height > 0 }
                 .maxOfOrNull { rootHeight - it.top } ?: 0
             val lift = max(activity.dp(CARD_BOTTOM_DP), clear + activity.dp(6))

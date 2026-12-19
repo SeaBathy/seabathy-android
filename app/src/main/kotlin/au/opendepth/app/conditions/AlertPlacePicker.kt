@@ -52,7 +52,9 @@ class AlertPlacePicker(
         bar = buildBar().also {
             root.addView(it, CoordinatorLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.BOTTOM
-                setMargins(context.dp(12), 0, context.dp(12), context.dp(24))
+                // Clear of a side rail (phone on its side).
+                val frame = au.opendepth.app.ui.ChartFrame.of(root)
+                setMargins(context.dp(12) + (frame?.startInset() ?: 0), 0, context.dp(12) + (frame?.endInset() ?: 0), context.dp(24))
             })
             it.elevation = context.dpF(32f)
         }

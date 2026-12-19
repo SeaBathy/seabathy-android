@@ -176,6 +176,12 @@
   Geo-polar Blended daily map from day and night passes of many satellites, corrected for the day's
   warming, 5 km with no gaps. Comes with the daily satellite pictures; its reading shows on the
   box's Sea line while it is the map shown.
+- **Side rail when the phone is on its side** (Settings > Map display), for phones mounted at the
+  helm. The top bar becomes a rail down the left or right (Rail side): menu, GPS, waypoint, route
+  and measure at the top, MOB always at the foot, the coordinates in a small label beside it, so the
+  chart keeps its full height. Automatic uses it on a phone on its side but not a tablet; Always
+  side rail when sideways, or Top bar always. The tide chip, values box, cards and credits keep
+  clear of it.
 
 ## 1.6.3 — 2026-12-17
 

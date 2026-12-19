@@ -136,7 +136,8 @@ class ChartScaleBar(
         val highest = above.filter { it.visibility == View.VISIBLE && it.height > 0 }.maxOfOrNull { rootHeight - it.top }
         // With nothing under it, where the credit line would be, clear of the system bar.
         val bottom = if (highest != null) highest + context.dp(GAP_DP) else max(context.dp(BOTTOM_DP), bottomInset + context.dp(GAP_DP))
-        val side = context.dp(SIDE_DP) + leftInset
+        // Past a side rail on the left (phone on its side), which already covers the bar or cutout there.
+        val side = context.dp(SIDE_DP) + max(leftInset, ChartFrame.of(root)?.startInset() ?: 0)
         if (params.bottomMargin != bottom || params.marginStart != side) {
             params.bottomMargin = bottom
             params.marginStart = side

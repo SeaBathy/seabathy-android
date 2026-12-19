@@ -28,6 +28,7 @@ import au.opendepth.app.model.RoutePoint
 import au.opendepth.app.model.Waypoint
 import au.opendepth.app.tides.TideFeature
 import au.opendepth.app.track.TrackFeature
+import au.opendepth.app.ui.ChartFrame
 import au.opendepth.app.ui.ChartHud
 import au.opendepth.app.ui.DepthProfileDialog
 import au.opendepth.app.ui.MainViews
@@ -216,9 +217,16 @@ class NavigationFeature(
     // Setup ----------------------------------------------------------------
 
     private var compassTop = -1
+    private var compassEnd = -1
 
-    /** What sits along the top of the chart: the top bar, the tide chip and the navigation display. */
-    val topViews: List<View> get() = listOf(views.topBar, tides.chipView, navHud.view)
+    /** The top bar, or the side rail with the phone on its side: what the chart's top views keep clear of. */
+    private val frame: ChartFrame? get() = ChartFrame.of(views.mapView)
+
+    /**
+     * What sits along the top of the chart: the top bar (or beside a side rail, the coordinates
+     * label; the rail itself is never one), the tide chip and the navigation display.
+     */
+    val topViews: List<View> get() = (frame?.topViews ?: listOf(views.topBar)) + listOf(tides.chipView, navHud.view)
 
     /** More boxes under those (the sea conditions values) for the compass to keep below. */
     var extraTopViews: List<View> = emptyList()
@@ -231,12 +239,20 @@ class NavigationFeature(
      */
     fun placeCompass() {
         val map = mapHolder.map ?: return
-        val shown = (topViews + extraTopViews).filter { it.visibility == View.VISIBLE }
-        val top = (shown.maxOfOrNull { it.bottom } ?: 0) + activity.dp(8)
-        if (top == compassTop) return
+        val frame = frame
+        val end = activity.dp(12) + (frame?.endInset() ?: 0)
+        val top = if (frame != null) {
+            // Only what shares the compass's corner of the screen pushes it down.
+            val right = views.mapView.width - end
+            frame.below(right - activity.dp(COMPASS_DP), right, topViews + extraTopViews, activity.dp(8))
+        } else {
+            ((topViews + extraTopViews).filter { it.visibility == View.VISIBLE }.maxOfOrNull { it.bottom } ?: 0) + activity.dp(8)
+        }
+        if (top == compassTop && end == compassEnd) return
         compassTop = top
+        compassEnd = end
         map.uiSettings.compassGravity = Gravity.TOP or Gravity.END
-        map.uiSettings.setCompassMargins(0, top, activity.dp(12), 0)
+        map.uiSettings.setCompassMargins(0, top, end, 0)
     }
 
     fun bind() {
@@ -259,12 +275,19 @@ class NavigationFeature(
         anchor.bind(statusChips)
         tracks.bind(statusChips)
         measure.bind()
-        // The navigation display and the chips sit just below the top bar, whatever height the status bar gives it.
-        views.topBar.addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ ->
-            val below = bar.bottom + activity.dp(6)
-            (navHud.view.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != below) { it.topMargin = below; navHud.view.requestLayout() } }
-            (statusChips.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != bar.bottom) { it.topMargin = bar.bottom; statusChips.requestLayout() } }
+        // The navigation display and the chips sit just below the top bar, whatever height the status bar gives it;
+        // with the phone on its side, beside the rail and under the status bar (or the coordinates label).
+        val frame = frame
+        val placeTop = {
+            val navTop = (frame?.below(navHud.view) ?: views.topBar.bottom) + activity.dp(6)
+            val chipsTop = frame?.below(statusChips) ?: views.topBar.bottom
+            (navHud.view.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != navTop) { it.topMargin = navTop; navHud.view.requestLayout() } }
+            (statusChips.layoutParams as ViewGroup.MarginLayoutParams).let { if (it.topMargin != chipsTop) { it.topMargin = chipsTop; statusChips.requestLayout() } }
         }
+        views.topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeTop() }
+        frame?.onChange(placeTop)
+        frame?.clearSides(navHud.view, activity.dp(8), activity.dp(8))
+        frame?.clearSides(statusChips, activity.dp(10), 0)
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeCompass() }
 
         views.btnRouteUndo.setOnClickListener { routes.undo(); refreshRoute() }
@@ -696,6 +719,8 @@ class NavigationFeature(
         const val COURSE_UP_MIN_SPEED_MS = 0.5f
         /** Dark red at about 45% opacity: dims and reddens without hiding the chart. */
         const val NIGHT_FILTER_COLOUR = 0x73400000
+        /** About the width of MapLibre's compass, for what shares its corner. */
+        const val COMPASS_DP = 48
     }
 }
 

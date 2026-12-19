@@ -260,7 +260,7 @@ log** lists them by species and shares them as GPX.
 <details>
 <summary><b>Man overboard</b></summary>
 
-Tap the red **MOB** button at the top. It marks the boat's position (or the first GPS fix, if the
+Tap the red **MOB** button at the top (at the foot of the side rail with the phone on its side). It marks the boat's position (or the first GPS fix, if the
 GPS was off) as a waypoint, buzzes, and starts steering back to it. An aid only: steering back needs
 GPS and SeaBathy open, so call for help first: VHF 16, 000 or your EPIRB.
 </details>
@@ -408,6 +408,7 @@ height, wind (including Beaufort), waves and swell, current and sea temperature.
 - Offline map downloads of an area you draw, from the built-in satellite maps or your own link, with a tile count, a size estimate, background progress and retries
 - Waypoints with icons, colours, notes, groups, search and sorting by name, nearest or newest, grouped into numbered circles when zoomed out; measurement tool with time, fuel, least depth and a seabed profile; positions written as DDM, DMS or DD, your choice
 - A scale bar, a course arrow on the boat, and a storage screen showing what the app keeps
+- A side rail when the phone is on its side, for phones mounted at the helm: the buttons run down one side (MOB at the foot) so the chart keeps its full height (Settings → Map display → Sideways layout, Rail side)
 - Licences and credits screen in Settings
 </details>
 

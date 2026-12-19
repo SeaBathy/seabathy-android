@@ -24,13 +24,31 @@ class ChartHud(private val views: MainViews) {
             parseColorOrDefault(settings.coordinateColor, accent)
         )
         views.coordinates.textSize = settings.coordinateTextSize
+        views.railCoords.setTextColor(parseColorOrDefault(settings.coordinateColor, accent))
+        // A small label beside the side rail: no bigger than the bar's readout.
+        views.railCoords.textSize = minOf(settings.coordinateTextSize, RAIL_COORDS_MAX_SP)
         views.crosshairDepth.textSize = settings.depthTextSize
     }
+
+    /**
+     * The coordinates go to the label beside the side rail while that is up ([HelmLayout]),
+     * otherwise to the top bar's readout. Only the one shown is written: a hidden one would
+     * still lay the screen out again for every frame of a move.
+     */
+    var railMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            val from = if (value) views.coordinates else views.railCoords
+            val to = if (value) views.railCoords else views.coordinates
+            to.text = from.text
+        }
 
     fun showCoordinates(lat: Double, lng: Double) {
         // Called for every frame of a move: setting the same text again still lays the screen out again.
         val text = CoordinateFormatter.format(lat, lng)
-        if (views.coordinates.text?.toString() != text) views.coordinates.text = text
+        val view = if (railMode) views.railCoords else views.coordinates
+        if (view.text?.toString() != text) view.text = text
     }
 
     private var fullCredits = ""
@@ -139,6 +157,9 @@ class ChartHud(private val views: MainViews) {
     }
 
     private companion object {
+        /** The coordinates label beside the side rail is at most this size, sp. */
+        const val RAIL_COORDS_MAX_SP = 12f
+
         /** The least height, in dp, that takes a tap comfortably. */
         const val MIN_TAP_DP = 48
 

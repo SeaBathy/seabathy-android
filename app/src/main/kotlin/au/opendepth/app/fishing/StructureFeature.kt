@@ -165,6 +165,8 @@ class StructureFeature(
             gravity = Gravity.TOP or Gravity.START
             marginStart = activity.dp(10)
         })
+        // Beside a side rail (phone on its side) it moves in past the rail.
+        au.opendepth.app.ui.ChartFrame.of(root)?.clearSides(chip, activity.dp(10), 0)
         root.viewTreeObserver.addOnGlobalLayoutListener { placeChip() }
         clearChip = chip
     }
@@ -172,8 +174,10 @@ class StructureFeature(
     private fun placeChip() {
         val chip = clearChip ?: return
         if (chip.visibility != View.VISIBLE) return
-        val right = if (chip.width > 0) chip.left + chip.width else activity.dp(CHIP_WIDTH_DP)
-        val top = (chipBelow().filter { it.visibility == View.VISIBLE && it.left < right }.maxOfOrNull { it.bottom } ?: 0) + activity.dp(8)
+        val right = if (chip.width > 0) chip.left + chip.width else chip.left + activity.dp(CHIP_WIDTH_DP)
+        val frame = au.opendepth.app.ui.ChartFrame.of(chip)
+        val top = frame?.below(chip.left, right, chipBelow(), activity.dp(8))
+            ?: ((chipBelow().filter { it.visibility == View.VISIBLE && it.left < right }.maxOfOrNull { it.bottom } ?: 0) + activity.dp(8))
         if (chip.translationY != top.toFloat()) chip.translationY = top.toFloat()
     }
 

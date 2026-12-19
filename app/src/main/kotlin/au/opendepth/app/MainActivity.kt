@@ -148,6 +148,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var offlineDownloads: OfflineTileDownloadController
 
     private lateinit var hud: ChartHud
+    /** The top bar, or a side rail with the phone on its side (Settings > Map display). */
+    private lateinit var helm: au.opendepth.app.ui.HelmLayout
     private lateinit var sidePanel: SidePanel
     private lateinit var basemapSelector: BasemapSelector
     private lateinit var panels: PanelDialogs
@@ -306,7 +308,8 @@ class MainActivity : AppCompatActivity() {
         waypointOverlay.setClustering(settingsRepository.loadWaypointClusters())
         styleCoordinator.loadSettings()
 
-        InsetBinder.bind(views)
+        InsetBinder.bind(views, helm.frame)
+        helm.apply(resources.configuration)
         // Back closes the 3D view, the waypoint sheet and the side panel first. A
         // callback (not onBackPressed, which Android 16 no longer calls for apps
         // targeting it) also gives the system's predictive back animation.
@@ -555,6 +558,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildUi() {
         hud = ChartHud(views)
+        // First: the floating views placed below ask its frame where the top bar or rail is.
+        helm = au.opendepth.app.ui.HelmLayout(this, views, hud, preferences)
         navFeature = NavigationFeature(
             activity = this,
             views = views,
@@ -1269,6 +1274,7 @@ class MainActivity : AppCompatActivity() {
                         graticule.setVisible(visible)
                     },
                     showScaleBar = { settingsRepository.loadShowScaleBar() },
+                    helm = helm,
                     onShowScaleBarChanged = { shown ->
                         settingsRepository.saveShowScaleBar(shown)
                         scaleBar.setShown(shown)
@@ -2804,6 +2810,12 @@ class MainActivity : AppCompatActivity() {
             outState.putString(STATE_PHOTO_FOR_ID, id)
             outState.putString(STATE_PHOTO_FOR_FILE, file.name)
         }
+    }
+
+    /** Not recreated on rotation (see the manifest): the top bar becomes a side rail, or back. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::helm.isInitialized) helm.apply(newConfig)
     }
 
     override fun onLowMemory() {

@@ -174,9 +174,11 @@ class TideFeature(
             marginStart = activity.dp(8)
             marginEnd = activity.dp(8)
         })
-        topBar.addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ ->
-            val below = bar.bottom + activity.dp(6)
+        // Just under the top bar; with the phone on its side, under the status bar beside the rail.
+        val frame = au.opendepth.app.ui.ChartFrame.of(root)
+        val place = {
             for (view in listOf(chip, pickBanner)) {
+                val below = (frame?.below(view) ?: topBar.bottom) + activity.dp(6)
                 val params = view.layoutParams as ViewGroup.MarginLayoutParams
                 if (params.topMargin != below) {
                     params.topMargin = below
@@ -184,6 +186,10 @@ class TideFeature(
                 }
             }
         }
+        topBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
+        frame?.onChange(place)
+        frame?.clearSides(chip, 0, activity.dp(10))
+        frame?.clearSides(pickBanner, activity.dp(8), activity.dp(8))
         scope.launch {
             try {
                 loadTides()

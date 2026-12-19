@@ -319,7 +319,10 @@ class OfflineTest(
         addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = activity.dp(6)
         })
-        topBar.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // Beside a side rail (phone on its side) the frame floats it along the top instead.
+        val frame = ChartFrame.of(topBar)
+        if (frame != null) frame.hostBanner(this)
+        else topBar.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     private companion object {

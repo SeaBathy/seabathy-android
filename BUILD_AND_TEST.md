@@ -100,7 +100,13 @@ screens need a device or emulator (`arm64-v8a` or `x86_64`):
 14. Export GPX and open it in another app. Names containing `&`, `<` and `"` should come
     through intact.
 15. Turn GPS off and on, try locate and follow, and send the app to the background and back.
-16. Rotate the screen and check the layers and waypoints are restored.
+16. Rotate the screen and check the layers and waypoints are restored. On a phone on its side the
+    top bar becomes a rail down the left (Settings → Map display → Sideways layout: Automatic),
+    MOB at its foot and the coordinates beside it; the tide chip, values box, chips, compass,
+    scale bar, credit line and cards all clear it. Rail side Right mirrors it; Top bar always
+    puts the bar back. On the emulator: `adb shell settings put system accelerometer_rotation 0`,
+    then `adb shell settings put system user_rotation 1` (sideways) and `0` (upright); set
+    `accelerometer_rotation` back to 1 after.
 17. Open a depth layer in 3D and check it renders and rotates smoothly.
 18. Turn the GPS on: the boat should show within a couple of seconds. With Android's
     Location switched off, the app should say so.

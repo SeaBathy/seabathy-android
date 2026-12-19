@@ -21,55 +21,102 @@ object InsetBinder {
 
     private const val SHEET_EXTRA_PADDING_DP = 8
 
-    fun bind(views: MainViews) {
+    /**
+     * [frame] (the top bar or side rail the chart's cards keep clear of) gets the system bars
+     * from the top bar's listener, which runs before the cards' (the bar comes first in the
+     * layout), so they clear a side rail by its width in the same pass. It is only held by
+     * the listeners, never here: this object outlives the activity.
+     */
+    fun bind(views: MainViews, frame: ChartFrame? = null) {
         val topBarSides = SidePadding(views.topBar)
         ViewCompat.setOnApplyWindowInsetsListener(views.topBar) { view, insets ->
-            views.statusBarSpacer.layoutParams.height =
-                insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            topBarSides.pad(edges(insets))
+            val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            views.statusBarSpacer.layoutParams.height = statusTop
+            val edges = edges(insets)
+            when (frame?.railSide) {
+                // As a side rail it runs under the bar or cutout on its own side, and its foot
+                // (man overboard) clears a navigation bar along the bottom.
+                RailSide.LEFT -> view.setPadding(edges.left, 0, 0, edges.bottom)
+                RailSide.RIGHT -> view.setPadding(0, 0, edges.right, edges.bottom)
+                null -> {
+                    topBarSides.pad(edges)
+                    if (view.paddingBottom != 0) view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, 0)
+                }
+            }
+            frame?.onInsets(edges, statusTop)
             view.requestLayout()
             insets
         }
         applyPanelInsets(views.sidePanel, views.panelStatusSpacer, views.basemapSpinner.parent as? View)
         // The route card holds the custom speed box, so it clears the keyboard too.
-        applyBottomInset(views.routeCard, views.navBarSpacer, withKeyboard = true)
-        applyBottomInset(views.measureCard, views.measureNavSpacer, withKeyboard = false)
+        applyBottomInset(views.routeCard, views.navBarSpacer, withKeyboard = true, frame)
+        applyBottomInset(views.measureCard, views.measureNavSpacer, withKeyboard = false, frame)
         applyKeyboardInset(views.waypointSheet, views.waypointNavSpacer)
         applySideInsets(views.waypointSheetScrim)
-        applySideInsets(views.hint)
-        applyStartMargin(views.mapAttribution)
+        applySideInsets(views.hint, frame)
+        applyStartMargin(views.mapAttribution, frame)
     }
 
     /** What can cover an edge of the screen: the system bars and the camera cutout. */
     private fun edges(insets: WindowInsetsCompat): Insets =
         insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
 
-    /** Keeps [view]'s own left and right padding, plus whatever covers that side of the screen. */
-    private class SidePadding(private val view: View) {
+    /**
+     * Keeps [view]'s own left and right padding, plus whatever covers that side of the screen;
+     * with a [frame], a side rail's side is left to its margin ([RailMargins]) instead.
+     */
+    private class SidePadding(private val view: View, private val frame: ChartFrame? = null) {
         private val left = view.paddingLeft
         private val right = view.paddingRight
 
         fun pad(edges: Insets) {
-            view.setPadding(left + edges.left, view.paddingTop, right + edges.right, view.paddingBottom)
+            val side = frame?.railSide
+            val l = if (side == RailSide.LEFT) 0 else edges.left
+            val r = if (side == RailSide.RIGHT) 0 else edges.right
+            view.setPadding(left + l, view.paddingTop, right + r, view.paddingBottom)
         }
     }
 
-    private fun applySideInsets(host: View) {
-        val sides = SidePadding(host)
+    /** Moves a view laid across the chart in past a side rail, by the rail's width on its side. */
+    private class RailMargins(private val view: View, private val frame: ChartFrame?) {
+        private val params = view.layoutParams as? ViewGroup.MarginLayoutParams
+        private val start = params?.marginStart ?: 0
+        private val end = params?.marginEnd ?: 0
+
+        fun apply() {
+            val margins = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            val f = frame
+            val (s, e) = HelmRules.sideMargins(start, end, f?.railSide, f?.railWidth() ?: 0)
+            if (margins.marginStart != s || margins.marginEnd != e) {
+                margins.marginStart = s
+                margins.marginEnd = e
+                view.layoutParams = margins
+            }
+        }
+    }
+
+    /** With a [frame], [host] also keeps clear of a side rail. */
+    private fun applySideInsets(host: View, frame: ChartFrame? = null) {
+        val sides = SidePadding(host, frame)
+        val rail = frame?.let { RailMargins(host, it) }
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             sides.pad(edges(insets))
+            rail?.apply()
             view.requestLayout()
             insets
         }
     }
 
-    /** The credit line sits at the bottom left: it moves in past a bar or cutout on that side. */
-    private fun applyStartMargin(host: View) {
+    /**
+     * The credit line sits at the bottom left: it moves in past a bar or cutout on that side,
+     * or past a side rail there.
+     */
+    private fun applyStartMargin(host: View, frame: ChartFrame?) {
         val params = host.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val start = params.marginStart
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { margins ->
-                val side = start + edges(insets).left
+                val side = start + maxOf(edges(insets).left, frame?.startInset() ?: 0)
                 if (margins.marginStart != side) {
                     margins.marginStart = side
                     view.layoutParams = margins
@@ -83,13 +130,15 @@ object InsetBinder {
      * A bottom card: the spacer clears the navigation bar (and with [withKeyboard] the
      * keyboard, whichever is taller), and the sides clear a bar or cutout there.
      */
-    private fun applyBottomInset(host: View, spacer: View, withKeyboard: Boolean) {
-        val sides = SidePadding(host)
+    private fun applyBottomInset(host: View, spacer: View, withKeyboard: Boolean, frame: ChartFrame?) {
+        val sides = SidePadding(host, frame)
+        val rail = RailMargins(host, frame)
         ViewCompat.setOnApplyWindowInsetsListener(host) { view, insets ->
             val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             val keyboard = if (withKeyboard) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
             spacer.layoutParams.height = maxOf(keyboard, navigation)
             sides.pad(edges(insets))
+            rail.apply()
             view.requestLayout()
             insets
         }

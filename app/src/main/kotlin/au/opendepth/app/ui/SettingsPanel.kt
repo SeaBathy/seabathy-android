@@ -67,6 +67,8 @@ class SettingsPanel(
         val onZonesChanged: () -> Unit = {},
         val showScaleBar: () -> Boolean = { true },
         val onShowScaleBarChanged: (Boolean) -> Unit = {},
+        /** The side rail for a phone on its side: Map display > Sideways layout and Rail side. */
+        val helm: HelmLayout? = null,
         /** How positions are written: one of [CoordinateFormatter.MODES]. */
         val positionFormat: () -> String = { CoordinateFormatter.MODE_DDM },
         val onPositionFormatChanged: (String) -> Unit = {},
@@ -297,6 +299,31 @@ class SettingsPanel(
                     refresh()
                 }
             }.also { panels.addRow(body, it) }
+
+            callbacks.helm?.let { helm ->
+                lateinit var layoutRow: TextView
+                layoutRow = panels.row("Sideways layout", helm.setting.label) {
+                    panels.showChoicePanel(
+                        title = "Sideways layout",
+                        labels = SidewaysLayout.entries.map { it.label },
+                        selectedIndex = helm.setting.ordinal
+                    ) { index ->
+                        helm.changeSetting(SidewaysLayout.entries[index])
+                        layoutRow.text = "Sideways layout\n${helm.setting.label}"
+                    }
+                }.also { panels.addRow(body, it) }
+                lateinit var sideRow: TextView
+                sideRow = panels.row("Rail side", helm.side.label) {
+                    panels.showChoicePanel(
+                        title = "Rail side",
+                        labels = RailSide.entries.map { it.label },
+                        selectedIndex = helm.side.ordinal
+                    ) { index ->
+                        helm.changeSide(RailSide.entries[index])
+                        sideRow.text = "Rail side\n${helm.side.label}"
+                    }
+                }.also { panels.addRow(body, it) }
+            }
         }
 
         fun depths(body: android.widget.LinearLayout) {
@@ -631,7 +658,7 @@ class SettingsPanel(
         }
 
         val categories = listOf(
-            Triple("Map display", "Crosshair, text sizes, waypoint names, grid, scale bar, position format", ::mapDisplay),
+            Triple("Map display", "Crosshair, text sizes, waypoint names, grid, scale bar, position format, sideways layout", ::mapDisplay),
             Triple("Depths", "Seabed downloads, your own files, depth colours", ::depths),
             Triple("Online and offline maps", "Satellite and other map layers, save maps offline", ::maps),
             Triple("Boat and navigation", "Boat, units, routes, anchor alarm, tracks, drift planner", ::boat),

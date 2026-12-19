@@ -119,11 +119,13 @@ class AreaPicker(
             // the margin) or at a side, and of a camera cutout, as the chart draws edge to edge.
             ViewCompat.setOnApplyWindowInsetsListener(it) { view, insets ->
                 val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                // And of a side rail (phone on its side), which covers the bar or cutout on its side.
+                val frame = ChartFrame.of(root)
                 (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
                     params.setMargins(
-                        context.dp(12) + edges.left,
+                        context.dp(12) + max(edges.left, frame?.startInset() ?: 0),
                         0,
-                        context.dp(12) + edges.right,
+                        context.dp(12) + max(edges.right, frame?.endInset() ?: 0),
                         max(context.dp(24), edges.bottom + context.dp(8))
                     )
                     view.layoutParams = params

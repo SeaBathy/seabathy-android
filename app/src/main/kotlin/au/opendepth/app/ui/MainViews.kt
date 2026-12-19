@@ -25,6 +25,10 @@ class MainViews(activity: Activity) {
     val btnMenu: ImageButton = activity.findViewById(R.id.btnMenu)
     val coordinates: TextView = activity.findViewById(R.id.tvCoords)
     val btnGps: ImageButton = activity.findViewById(R.id.btnGps)
+    /** The flexible space above man overboard while the top bar is a side rail ([HelmLayout]). */
+    val railSpacer: View = activity.findViewById(R.id.railSpacer)
+    /** The coordinates beside the side rail, in place of [coordinates]. */
+    val railCoords: TextView = activity.findViewById(R.id.railCoords)
 
     val crosshairContainer: FrameLayout = activity.findViewById(R.id.crosshairContainer)
     val crosshairDot: TextView = activity.findViewById(R.id.crosshairDot)
@@ -104,6 +108,9 @@ class MainViews(activity: Activity) {
 
         coordinates.setTextColor(palette.accent)
         coordinates.background =
+            context.roundedBackground(palette.surface, palette.border, UiRadius.CONTROL)
+        railCoords.setTextColor(palette.accent)
+        railCoords.background =
             context.roundedBackground(palette.surface, palette.border, UiRadius.CONTROL)
 
         btnSettings.setTextColor(palette.primaryText)

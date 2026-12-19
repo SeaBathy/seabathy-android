@@ -97,6 +97,13 @@
                 android:src="@drawable/ic_measure_ruler"
                 app:tint="@color/text_primary" />
 
+            <!-- The flexible space above man overboard when this row is a side rail. -->
+            <Space
+                android:id="@+id/railSpacer"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone" />
+
             <!-- Man overboard: marks the boat's position and steers back to it. -->
             <TextView
                 android:id="@+id/btnMob"
@@ -115,6 +122,24 @@
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- The coordinates beside the side rail (phone on its side); placed by ChartFrame -->
+    <TextView
+        android:id="@+id/railCoords"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:background="@drawable/bg_top_coord"
+        android:elevation="4dp"
+        android:fontFamily="monospace"
+        android:paddingStart="8dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="3dp"
+        android:textColor="@color/teal"
+        android:textSize="11sp"
+        android:visibility="gone"
+        tools:ignore="SmallSp" />
 
     <!-- Centre crosshair and the depth readout beneath it -->
     <FrameLayout
