@@ -116,10 +116,14 @@ object ConditionsTiles {
 
     /**
      * What a drape of [choice] is named by: the hour it shows for a forecast map, the
-     * satellite's day for one that doesn't change with the time ([satelliteDate]).
+     * satellite's day for one that doesn't change with the time ([satelliteDate]); the hourly
+     * passes by their newest hour, as a new look the same day is a new map.
      */
-    fun hourKey(choice: ColourChoice, time: Long, satelliteDate: Long?): String =
-        if (choice.forecast || satelliteDate == null) "h${Math.floorDiv(time, HOUR_MS)}" else "d${Math.floorDiv(satelliteDate, DAY_MS)}"
+    fun hourKey(choice: ColourChoice, time: Long, satelliteDate: Long?): String = when {
+        choice.forecast || satelliteDate == null -> "h${Math.floorDiv(time, HOUR_MS)}"
+        choice == ColourChoice.SEA_TEMP_HOURLY -> "p${Math.floorDiv(satelliteDate, HOUR_MS)}"
+        else -> "d${Math.floorDiv(satelliteDate, DAY_MS)}"
+    }
 
     /** The 3D view's id for the sea layer [choice] at [hourKey]: a new time is a new map there. */
     fun drapeId(choice: ColourChoice, hourKey: String): String = "sea-${choice.name}-$hourKey"

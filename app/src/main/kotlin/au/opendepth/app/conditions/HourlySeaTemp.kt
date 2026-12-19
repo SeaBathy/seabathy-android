@@ -186,13 +186,17 @@ object HourlySeaTemp {
 
     /**
      * When the passes run to, in the zone times are shown in: "14:00" on [nowMillis]'s day, else
-     * "Tue 14:00"; with the zone's tag when it isn't the phone's.
+     * "Tue 14:00" within the week, else "9 Dec 14:00" (a saved picture can be weeks old offline);
+     * with the zone's tag when it isn't the phone's.
      */
     fun passTime(
         millis: Long, nowMillis: Long, zone: java.time.ZoneId = DisplayTime.zoneId, locale: Locale = Locale.getDefault()
     ): String {
-        val sameDay = DisplayTime.startOfDay(millis, 0, zone) == DisplayTime.startOfDay(nowMillis, 0, zone)
-        return DisplayTime.format(if (sameDay) "HH:mm" else "EEE HH:mm", millis, zone, locale) + DisplayTime.tag(millis)?.let { " $it" }.orEmpty()
+        val today = DisplayTime.startOfDay(nowMillis, 0, zone)
+        val sameDay = DisplayTime.startOfDay(millis, 0, zone) == today
+        val thisWeek = millis >= DisplayTime.startOfDay(nowMillis, -6, zone)
+        val pattern = if (sameDay) "HH:mm" else if (thisWeek) "EEE HH:mm" else "d MMM HH:mm"
+        return DisplayTime.format(pattern, millis, zone, locale) + DisplayTime.tag(millis)?.let { " $it" }.orEmpty()
     }
 
     /** The credits for a saved hourly picture: its satellite's, or both when it wasn't noted. */

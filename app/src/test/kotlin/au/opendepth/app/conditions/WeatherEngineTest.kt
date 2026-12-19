@@ -1126,6 +1126,26 @@ class WeatherEngineTest {
         // What was saved stays.
         assertNotNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
     }
+
+    @Test
+    fun hourlyPassesComeStraightAwayWhenTheSpotMovesToANewBlock() {
+        engine.setSpot(offMonterey)
+        engine.keepHourly(engine.spotArea!!)
+        assertEquals(1, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+        // 300 km down the coast, ten minutes on: a new block, its passes not saved yet.
+        advance(10 * 60_000L)
+        val south = offMonterey.first - 2.7 to offMonterey.second
+        engine.setSpot(south)
+        assertTrue(engine.spotArea!!.middleContains(south.first, south.second))
+        assertNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
+        engine.keepHourly(engine.spotArea!!)
+        assertEquals(2, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.SEA_TEMP_HOURLY])
+        // Then once an hour again.
+        advance(10 * 60_000L)
+        engine.keepHourly(engine.spotArea!!)
+        assertEquals(2, net.kindsAsked.count { it == SatelliteKind.SEA_TEMP_HOURLY })
+    }
 }
 
 class WeatherReadingsTest {

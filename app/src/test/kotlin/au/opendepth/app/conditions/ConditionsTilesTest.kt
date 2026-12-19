@@ -147,6 +147,10 @@ class ConditionsTilesTest {
         assertNotEquals(hour, ConditionsTiles.hourKey(ColourChoice.CURRENT, time + 3_600_000L, null))
         val day = ConditionsTiles.hourKey(ColourChoice.SEA_TEMP_SATELLITE, time, time - 86_400_000L)
         assertEquals(day, ConditionsTiles.hourKey(ColourChoice.SEA_TEMP_SATELLITE, time + 3_600_000L, time - 86_400_000L))
+        // The hourly passes: a newer look the same day is a new map in 3D, not the old one's tiles.
+        val passes = ConditionsTiles.hourKey(ColourChoice.SEA_TEMP_HOURLY, time, time - 3_600_000L)
+        assertNotEquals(passes, ConditionsTiles.hourKey(ColourChoice.SEA_TEMP_HOURLY, time, time))
+        assertEquals(passes, ConditionsTiles.hourKey(ColourChoice.SEA_TEMP_HOURLY, time + 3_600_000L, time - 3_600_000L))
         assertTrue(ConditionsTiles.drapeId(ColourChoice.CURRENT, hour).startsWith("sea-CURRENT-h"))
         assertEquals("Current speed, Tue 14:00", ConditionsTiles.label(ColourChoice.CURRENT, "Tue 14:00"))
         assertFalse(ConditionsTiles.drapeId(ColourChoice.WAVES, hour) == ConditionsTiles.drapeId(ColourChoice.CURRENT, hour))

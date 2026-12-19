@@ -265,6 +265,8 @@ class HourlySeaTempTest {
         val now = java.time.ZonedDateTime.of(2026, 12, 19, 16, 30, 0, 0, zone).toInstant().toEpochMilli()
         assertEquals("14:00", HourlySeaTemp.passTime(now - 150 * 60_000L, now, zone, Locale.US))
         assertEquals("Fri 23:00", HourlySeaTemp.passTime(now - 17 * hour - 30 * 60_000L, now, zone, Locale.US))
+        // A picture kept for weeks offline says its date, not just a weekday.
+        assertEquals("28 Nov 14:00", HourlySeaTemp.passTime(now - 21 * 24 * hour - 150 * 60_000L, now, zone, Locale.US))
     }
 
     @Test

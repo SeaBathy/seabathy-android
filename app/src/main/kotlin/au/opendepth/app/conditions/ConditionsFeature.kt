@@ -1039,7 +1039,8 @@ class ConditionsFeature(
         val satellite = choice.satellite?.let { a.satellites[it] }
         if ((choice.satellite != null && satellite == null) || (choice.forecast && a.forecast == null)) return emptyList()
         val time = timeMillis
-        val whenText = if (satellite != null && !choice.forecast) day(satellite.dateMillis)
+        val whenText = if (satellite != null && choice == ColourChoice.SEA_TEMP_HOURLY) "passes to " + HourlySeaTemp.passTime(satellite.dateMillis, System.currentTimeMillis())
+        else if (satellite != null && !choice.forecast) day(satellite.dateMillis)
         else DisplayTime.format("EEE HH:mm", time, Locale.getDefault()) + zoneTag(time)
         val band = targetBand?.takeIf { choice.isTemperature }?.let { it.first..it.second }
         val reader = seaDrapeTiles.reader(

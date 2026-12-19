@@ -291,7 +291,10 @@ class WeatherEngine(
      */
     fun keepHourly(area: ConditionsArea) {
         if (!settings().withSatellite || !online() || !HourlySeaTemp.covers(area)) return
-        if (!HourlySeaTemp.due(kv.get(KEY_HOURLY_AT + area.id)?.toLongOrNull(), clock())) return
+        // A spot whose block moved since the last look has lost its passes: looked for again straight away.
+        val lastTry = kv.get(KEY_HOURLY_AT + area.id)?.toLongOrNull()
+            ?.takeIf { SatelliteKind.SEA_TEMP_HOURLY in area.satellites || it >= area.fetchedMillis }
+        if (!HourlySeaTemp.due(lastTry, clock())) return
         val job = Job.Hourly(area.id)
         if (running?.key == job.key || queue.any { it.key == job.key }) return
         enqueue(job)
