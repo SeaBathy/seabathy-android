@@ -402,8 +402,10 @@ class NavigationFeature(
 
     fun refreshRoute() {
         routes.refresh()
-        showRouteSummary()
+        // Drop the old route's depth note first, so a cleared or changed route
+        // never shows it; the new one follows once it is worked out.
         scheduleRouteDepthCheck()
+        showRouteSummary()
     }
 
     fun showRouteSummary() {
