@@ -418,14 +418,8 @@ class TideStore(context: Context) {
      */
     suspend fun refresh(key: String, lat: Double, lng: Double, userAsked: Boolean = false): TideForecast = withContext(Dispatchers.IO) {
         val body = atSea(lat, lng, userAsked) { sLat, sLng ->
-            val url = String.format(
-                Locale.US,
-                "https://marine-api.open-meteo.com/v1/marine?latitude=%.4f&longitude=%.4f" +
-                    "&hourly=sea_level_height_msl&timeformat=unixtime&past_days=1&forecast_days=16&cell_selection=sea",
-                sLat,
-                sLng
-            )
-            get(url, "Tide service", openMeteoCalls(1, 1L + 16), userAsked).also { parseModelHourly(JsonParser.parseString(it).asJsonObject) }
+            get(modelForecastUrl(sLat, sLng), "Tide service", openMeteoCalls(1, MODEL_PAST_DAYS + MODEL_AHEAD_DAYS), userAsked)
+                .also { parseModelHourly(JsonParser.parseString(it).asJsonObject) }
         }
         // Kept against where the user is (not the sea point), so moving on re-checks from there.
         val json = JsonParser.parseString(body).asJsonObject.apply {
@@ -834,6 +828,25 @@ fun lowestTideHolds(lat: Double, lng: Double, lowLat: Double, lowLng: Double): B
  * What the forecast service counts a request as: a call a point, per two weeks of data (more
  * is counted in part calls; rounded up here). A year of tides at one point is 27, not 1.
  */
+/**
+ * Days of the model's tides asked for before today (UTC): the sea conditions time bar goes back
+ * [au.opendepth.app.conditions.TimeLine.HINDCAST_HOURS] (48), and the tide chip follows it there.
+ * With one day, a place with only the model's tides (no gauge, no saved year) had none for the
+ * bar's first day ("Tide at Fri 14:00 —"). Three cover it at any hour, with the half-hour shift
+ * ([MODEL_TIME_SHIFT_MS]) to spare, and cost no more calls than one did: 19 days is still two.
+ */
+const val MODEL_PAST_DAYS = 3L
+/** And after: the service's reach. */
+const val MODEL_AHEAD_DAYS = 16L
+
+/** The model's tides at the sea point [lat]/[lng]: [MODEL_PAST_DAYS] back to [MODEL_AHEAD_DAYS] ahead. */
+internal fun modelForecastUrl(lat: Double, lng: Double): String = String.format(
+    Locale.US,
+    "https://marine-api.open-meteo.com/v1/marine?latitude=%.4f&longitude=%.4f" +
+        "&hourly=sea_level_height_msl&timeformat=unixtime&past_days=%d&forecast_days=%d&cell_selection=sea",
+    lat, lng, MODEL_PAST_DAYS, MODEL_AHEAD_DAYS
+)
+
 fun openMeteoCalls(points: Int, days: Long): Int = points * ((days + 13) / 14).toInt().coerceAtLeast(1)
 
 /**
@@ -1058,12 +1071,13 @@ private const val SEAM_MS = 24 * TideCurve.HOUR_MS
 
 /**
  * The forecast ([raw]) and the saved prediction ([harmonics], to [untilMillis]) joined into one
- * hourly curve ([joinedHeights]) from two days before [nowMillis]. The hours line up with the
+ * hourly curve ([joinedHeights]) from [MODEL_PAST_DAYS] days before [nowMillis] (the time bar's 48
+ * hours back, its first hour on the hour, with room to spare). The hours line up with the
  * forecast's own (half past, [MODEL_TIME_SHIFT_MS]), so the curve goes through each of its
  * samples and runs on from the last without a step; on the hour, it would be read between them.
  */
 internal fun joinedCurve(raw: TideCurve?, harmonics: TideHarmonics, untilMillis: Long, nowMillis: Long, seamMs: Long = SEAM_MS): TideCurve {
-    val from = minOf(raw?.startMillis ?: nowMillis, nowMillis - 2 * DAY_MS)
+    val from = minOf(raw?.startMillis ?: nowMillis, nowMillis - MODEL_PAST_DAYS * DAY_MS)
     val to = maxOf(untilMillis, raw?.endMillis ?: 0L)
     val start = from - Math.floorMod(from - (raw?.startMillis ?: 0L), TideCurve.HOUR_MS)
     val count = ((to - start) / TideCurve.HOUR_MS).toInt() + 1

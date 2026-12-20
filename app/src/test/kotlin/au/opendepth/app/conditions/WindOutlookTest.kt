@@ -104,6 +104,24 @@ class WindOutlookTest {
     }
 
     @Test
+    fun `a failure's wait holds neither for Update now nor past the setting being turned on again`() {
+        val end = now + 2 * day
+        // Five failures in a row: half a day's wait.
+        assertFalse(WindOutlook.due(null, end, null, now, 5, now + hour))
+        // The user's own Update now goes at once.
+        assertTrue(WindOutlook.due(null, end, null, now, 5, now + hour, userAsked = true))
+        // Turned off and on again since that try: at once too.
+        assertTrue(WindOutlook.due(null, end, null, now, 5, now + hour, wantedSince = now + 30 * 60_000L))
+        // A try after it was turned on: waits as usual.
+        assertFalse(WindOutlook.due(null, end, null, now, 1, now + 30 * 60_000L, wantedSince = now - hour))
+        // Update now with a good outlook held: nothing to fetch.
+        val o = outlook(end, now + 15 * day)
+        assertFalse(WindOutlook.due(o, end, now, now, 0, now + hour, userAsked = true))
+        assertEquals(WindOutlook.EVERY_MS, WindOutlook.retryWaitMs(9))
+        assertEquals(WindOutlook.RETRY_MS, WindOutlook.retryWaitMs(1))
+    }
+
+    @Test
     fun `it is kept with a new forecast only while it still reaches past it`() {
         val o = outlook(now + 2 * day, now + 15 * day)
         assertNotNull(WindOutlook.keep(o, now + 3 * day))

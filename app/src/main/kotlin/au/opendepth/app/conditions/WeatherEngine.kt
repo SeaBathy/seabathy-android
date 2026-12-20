@@ -203,6 +203,34 @@ class WeatherEngine(
         spotArea = savedSpot
     }
 
+    /** What a setting brings down besides the forecast and the daily pictures. */
+    enum class Extra { WIND_OUTLOOK, EDDY_FORECAST, CURRENTS_MEET }
+
+    /**
+     * [extra]'s setting was just turned on (the settings already say so): what it brings is due at
+     * once, whatever an earlier try left behind (a failure before it was turned off, or the
+     * pictures' round of the day): for the spot straight away (with automatic updates on), for any
+     * area at its next update or Update now.
+     */
+    fun turnedOn(extra: Extra) {
+        kv.put(KEY_ON_AT + extra.name, clock().toString())
+        evaluate()
+    }
+
+    /** When [extra]'s setting was last turned on, or 0 when not known. */
+    private fun onAt(extra: Extra): Long = kv.get(KEY_ON_AT + extra.name)?.toLongOrNull() ?: 0L
+
+    /** The setting that brings [kind] (an ocean model's), or null for the daily pictures. */
+    private fun extraOf(kind: SatelliteKind): Extra? = when (kind) {
+        SatelliteKind.MODEL_SEA_LEVEL -> Extra.EDDY_FORECAST
+        SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V -> Extra.CURRENTS_MEET
+        else -> null
+    }
+
+    /** [kind]'s setting was turned on after [lastPictures] (the area's last pictures were asked for). */
+    private fun turnedOnSince(kind: SatelliteKind, lastPictures: Long): Boolean =
+        extraOf(kind)?.let { onAt(it) > lastPictures } == true
+
     /** Where the spot is now (the boat, a set spot, or null while there's no position). Cheap: call on every fix. */
     fun setSpot(at: Pair<Double, Double>?) {
         spot = at
@@ -270,7 +298,9 @@ class WeatherEngine(
         val a = spotArea ?: return
         if (running != null || queue.isNotEmpty() || !online()) return
         val last = kv.get(KEY_SATELLITES_AT + a.id)?.toLongOrNull()
-        val pictures = settings().withSatellite && last != null && now - last > SATELLITE_RETRY_MS && satelliteKindsDue(a, true, now).isNotEmpty()
+        // Within the hour after the last pictures only for a model whose setting was turned on since.
+        val due = if (settings().withSatellite && last != null) satelliteKindsDue(a, true, now) else emptyList()
+        val pictures = due.isNotEmpty() && (now - last!! > SATELLITE_RETRY_MS || due.any { turnedOnSince(it, last) })
         // The wind outlook rides on the same job: no forecast is asked for.
         if (!pictures && !outlookDue(a, now)) return
         enqueue(Job.Pictures)
@@ -704,6 +734,8 @@ class WeatherEngine(
             savedAny = withContext(io) { runCatching { store.save(area) }.onFailure { problems += "Saving: ${message(it)}" }.isSuccess }
             if (savedAny) {
                 publish(area, isSpot)
+                // A block of its own: the last outlook's tries were for the old one, and say nothing here.
+                if (!sameBlock) for (key in listOf(KEY_OUTLOOK_AT, KEY_OUTLOOK_TRIED, KEY_OUTLOOK_FAILS)) kv.put(key + id, null)
                 // The newest run there was when this came down: a newer one is told from it by the service's own times.
                 when (source) {
                     ConditionsArea.SOURCE_MAIN -> {
@@ -719,7 +751,7 @@ class WeatherEngine(
             }
         }
         // The wind outlook, after the forecast: for the spot, and an area the user updates by hand.
-        if (s.windOutlook && (isSpot || userAsked)) fetchOutlook(area, b, userAsked)?.let { got ->
+        if (s.windOutlook && (isSpot || userAsked)) fetchOutlook(area, b, userAsked, problems)?.let { got ->
             area = got
             if (withContext(io) { runCatching { store.save(got) }.isSuccess }) {
                 savedAny = true
@@ -727,7 +759,7 @@ class WeatherEngine(
             }
         }
         // Satellite pictures: once a day.
-        val kinds = if (s.withSatellite) satelliteKindsDue(area, sameBlock, now) else emptyList()
+        val kinds = if (s.withSatellite) satelliteKindsDue(area, sameBlock, now, userAsked) else emptyList()
         if (kinds.isNotEmpty() && online()) {
             setState(WeatherState.Working("Getting satellite pictures…", userAsked))
             val t0 = System.nanoTime()
@@ -738,6 +770,8 @@ class WeatherEngine(
                         kind to runCatching { net.satellite(kind, b[0], b[1], b[2], b[3], s.depthM) }
                             .onFailure {
                                 if (kind.required) problems += "${kind.label}: ${message(it)}"
+                                // The ocean model's are only asked for while their setting is on: said too, once for both current parts.
+                                else if (kind.isModel) modelProblem(kind, it)?.let { p -> synchronized(problems) { if (p !in problems) problems += p } }
                                 // A server that failed is asked again within hours; "nothing here today" waits for tomorrow.
                                 if (it !is ConditionsClient.NoDataException) again += kind.name
                             }
@@ -767,7 +801,8 @@ class WeatherEngine(
             }
         }
         val result = area.takeIf { savedAny || upToDate }
-        events.finished(result, problems.toList(), userAsked, note, upToDate && !keepForecast)
+        // "Nothing newer is out" only when nothing at all came: a wind outlook or a model just turned on is news.
+        events.finished(result, problems.toList(), userAsked, note, upToDate && !keepForecast && !savedAny)
         // OpenFreeMap allows downloads the user starts, not ones the app makes by itself: automatic
         // updates keep the built-in outline until the user asks (a picture then fetches it too).
         if (savedAny && userAsked) {
@@ -781,36 +816,62 @@ class WeatherEngine(
         return upToDate || (forecast != null && source == ConditionsArea.SOURCE_MAIN)
     }
 
-    /** Whether [area]'s wind outlook wants downloading now ([WindOutlook.due]); never with the setting off or no forecast. */
-    private fun outlookDue(area: ConditionsArea, now: Long): Boolean {
+    /**
+     * Whether [area]'s wind outlook wants downloading now ([WindOutlook.due]); never with the setting
+     * off or no forecast. The user's own Update now, and the first look after the setting is turned
+     * on, don't wait for a failed try's time.
+     */
+    private fun outlookDue(area: ConditionsArea, now: Long, userAsked: Boolean = false): Boolean {
         val end = area.forecast?.endMillis ?: return false
         if (!settings().windOutlook || WindOutlook.window(end, now) == null) return false
         val id = area.id
         return WindOutlook.due(
             area.outlook, end, kv.get(KEY_OUTLOOK_AT + id)?.toLongOrNull(), kv.get(KEY_OUTLOOK_TRIED + id)?.toLongOrNull(),
-            kv.get(KEY_OUTLOOK_FAILS + id)?.toIntOrNull() ?: 0, now
+            outlookFailures(id), now, userAsked, onAt(Extra.WIND_OUTLOOK).takeIf { it > 0L }
         )
+    }
+
+    private fun outlookFailures(id: String): Int = kv.get(KEY_OUTLOOK_FAILS + id)?.toIntOrNull() ?: 0
+
+    /**
+     * When the wind outlook of area [id] is tried again after its last try failed, or null when it
+     * didn't fail (or the setting is off): for a word beside the area, as an automatic update's
+     * failure is told nowhere else.
+     */
+    fun outlookRetryAt(id: String): Long? {
+        if (!settings().windOutlook) return null
+        val fails = outlookFailures(id).takeIf { it > 0 } ?: return null
+        val tried = kv.get(KEY_OUTLOOK_TRIED + id)?.toLongOrNull() ?: return null
+        return tried + WindOutlook.retryWaitMs(fails)
     }
 
     /**
      * [area] with a fresh wind outlook over the block [b], when one is due and comes; null
-     * otherwise (what's saved stays). A failure waits longer each time ([WindOutlook.due]).
+     * otherwise (what's saved stays). A failure waits longer each time ([WindOutlook.due]) and is
+     * said in [problems] (shown when the user asked; beside the area otherwise, [outlookRetryAt]).
      */
-    private suspend fun fetchOutlook(area: ConditionsArea, b: DoubleArray, userAsked: Boolean): ConditionsArea? {
+    private suspend fun fetchOutlook(area: ConditionsArea, b: DoubleArray, userAsked: Boolean, problems: MutableList<String>): ConditionsArea? {
         val now = clock()
-        if (!online() || !outlookDue(area, now)) return null
+        if (!online() || !outlookDue(area, now, userAsked)) return null
         val window = WindOutlook.window(area.forecast!!.endMillis, now) ?: return null
         val id = area.id
         kv.put(KEY_OUTLOOK_TRIED + id, now.toString())
         setState(WeatherState.Working("Downloading the wind outlook…", userAsked))
         val started = System.nanoTime()
+        var error: Throwable? = null
         val got = withContext(io) {
             runCatching { net.windOutlook(b[0], b[1], b[2], b[3], window.startMillis, window.endMillis, userAsked) }
-                .onFailure { DiagnosticLog.logError(TAG, "wind outlook download FAILED", it) }
+                .onFailure {
+                    error = it
+                    DiagnosticLog.logError(TAG, "wind outlook download FAILED", it)
+                }
                 .getOrNull()
         }
         if (got == null) {
-            kv.put(KEY_OUTLOOK_FAILS + id, ((kv.get(KEY_OUTLOOK_FAILS + id)?.toIntOrNull() ?: 0) + 1).toString())
+            val fails = outlookFailures(id) + 1
+            kv.put(KEY_OUTLOOK_FAILS + id, fails.toString())
+            problems += outlookProblem(error?.let(::message) ?: "no answer", WindOutlook.retryWaitMs(fails))
+            log("wind outlook: ${error?.let(::message)}; tried again in ${WindOutlook.retryWaitMs(fails) / 60_000L} min")
             return null
         }
         kv.put(KEY_OUTLOOK_FAILS + id, null)
@@ -877,7 +938,7 @@ class WeatherEngine(
      * older copy saved, or when the copy is days behind ([modelBehind]); and its two current parts
      * always together, as the lines need both from the same days.
      */
-    private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long): List<SatelliteKind> {
+    private fun satelliteKindsDue(area: ConditionsArea, sameBlock: Boolean, now: Long, userAsked: Boolean = false): List<SatelliteKind> {
         // The ocean model's sea level only while the eddy forecast is on: off, the next fetch is skipped.
         // Its currents likewise only while the lines where the currents meet are on.
         val s = settings()
@@ -894,10 +955,15 @@ class WeatherEngine(
         val tried = kv.get(KEY_SATELLITES_TRIED + area.id)?.split(',')?.toSet()
             ?: (area.satellites.keys.map { it.name } + again).toSet()
         val round = kv.get(KEY_SATELLITES_ROUND + area.id)?.split(',')?.toSet().orEmpty()
+        // The user's own Update now doesn't wait the hour for what's missing or failed.
+        val waited = userAsked || age > SATELLITE_RETRY_MS
         val due = all.filter {
             val saved = area.satellites[it]
-            if (saved == null) it.name !in tried || ((it.required || it.name in again) && age > SATELLITE_RETRY_MS)
-            else age > SATELLITE_RETRY_MS && (
+            // A model whose setting was turned on since the last pictures: at once, unless what's saved is
+            // up to date. (Asked for once before, with the setting on earlier, it would wait for the day's round.)
+            if (turnedOnSince(it, last) && (saved == null || modelBehind(saved, now))) true
+            else if (saved == null) it.name !in tried || ((it.required || it.name in again) && waited)
+            else waited && (
                 (staleSaved(area, it, now) && it.name !in round) ||
                     (it.isModel && (it.name in again || modelBehind(saved, now)))
                 )
@@ -943,6 +1009,8 @@ class WeatherEngine(
         const val KEY_SATELLITES_ROUND = "conditions_sat_round2_"
         /** The newest forecast run there was when an area's forecast was downloaded, by area. */
         const val KEY_RUN_AT = "conditions_run_at_"
+        /** By what it brings ([Extra]): when a setting was last turned on. */
+        const val KEY_ON_AT = "conditions_on_at_"
         /** By area: when its wind outlook was downloaded, last tried, and how many tries in a row failed. */
         const val KEY_OUTLOOK_AT = "conditions_outlook_at_"
         const val KEY_OUTLOOK_TRIED = "conditions_outlook_tried_"
@@ -981,6 +1049,31 @@ class WeatherEngine(
         }
 
         private fun ago(millis: Long, now: Long): String = ConditionsFeature.ago(millis, now)
+
+        /** "in 40 min", "in about 2 h": when something failed is tried again. */
+        fun inAbout(waitMs: Long): String {
+            val minutes = (waitMs + 59_999L) / 60_000L
+            return if (minutes < 90) "in $minutes min" else "in about ${(minutes + 30) / 60} h"
+        }
+
+        /** The words for a wind outlook that couldn't be had: why, and when it's tried again. */
+        fun outlookProblem(why: String, retryMs: Long): String =
+            "Wind to 16 days: couldn't download ($why). Tried again ${inAbout(retryMs)}, or with Update now."
+
+        /**
+         * The words for an ocean model ([kind]) that couldn't be had, named by the setting that wants
+         * it; null for any other kind. One with nothing here waits for tomorrow; one whose server
+         * failed is tried again within the hour.
+         */
+        fun modelProblem(kind: SatelliteKind, error: Throwable): String? {
+            val what = when (kind) {
+                SatelliteKind.MODEL_SEA_LEVEL -> "Eddy forecast"
+                SatelliteKind.MODEL_CURRENT_U, SatelliteKind.MODEL_CURRENT_V -> "Where currents meet"
+                else -> return null
+            }
+            val again = if (error is ConditionsClient.NoDataException) "tried again tomorrow" else "tried again within the hour, or with Update now"
+            return "$what: the ocean model couldn't be had (${message(error)}); $again."
+        }
 
         /**
          * Whether the ocean model's saved [grid] starts more than a day before a fetch now would

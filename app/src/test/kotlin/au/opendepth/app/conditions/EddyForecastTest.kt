@@ -157,6 +157,18 @@ class EddyForecastTest {
     }
 
     @Test
+    fun `the card says why there are no paths, the model not in yet or not reaching the map's day`() {
+        val sat = sla(bump(-34.0, 154.0, 30.0))
+        val good = model(9) { bump(-34.0, 154.0, 30.0) }
+        assertEquals(null, EddyForecast.missingNote(true, sat, good))
+        assertEquals(null, EddyForecast.missingNote(false, sat, null))
+        assertEquals(null, EddyForecast.missingNote(true, null, null))
+        assertTrue(EddyForecast.missingNote(true, sat, null)!!.contains("not downloaded yet"))
+        val old = SatelliteGrid(SatelliteKind.MODEL_SEA_LEVEL, grid, slaDay - 12 * day, FloatArray(grid.size * 3), days = 3)
+        assertTrue(EddyForecast.missingNote(true, sat, old)!!.contains("don't reach"))
+    }
+
+    @Test
     fun `light paths over other maps, and only the sea level map's own kinds draw them`() {
         val t = EddyForecast.Track(false, listOf(EddyForecast.Stop(0, -34.0, 154.0, -20.0), EddyForecast.Stop(1, -34.05, 154.0, -20.0)))
         val f = EddyForecast.features(listOf(t), 0, light = true) { "d$it" }.single()

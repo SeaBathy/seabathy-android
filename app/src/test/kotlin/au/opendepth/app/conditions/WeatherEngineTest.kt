@@ -1139,6 +1139,127 @@ class WeatherEngineTest {
         assertEquals(1, net.outlooks)
     }
 
+    @Test
+    fun aFailedOutlookIsTriedAgainByUpdateNowAndSaidInWords() {
+        // As on the test phone: the automatic download's outlook fails, then Update now with nothing newer out.
+        withOutlook()
+        net.run = now - hour
+        engine.checkRun(force = true)
+        net.outlookFail = { IOException("the wind service is down") }
+        engine.setSpot(goldCoast)
+        assertEquals(1, net.outlooks)
+        assertNull(engine.spotArea!!.outlook)
+        // Beside the area: that it failed, and when it's tried again.
+        val retryAt = engine.outlookRetryAt(ConditionsFeature.SPOT_ID)
+        assertEquals(now + WindOutlook.RETRY_MS, retryAt)
+        // Ten minutes on, Update now: tried again at once (not after the hour), and the failure said.
+        advance(10 * 60_000L)
+        said.clear()
+        engine.evaluate(userAsked = true)
+        assertEquals(1, net.forecasts)
+        assertEquals(2, net.outlooks)
+        assertTrue(said.last().toString(), said.last().any { it.startsWith("Wind to 16 days: couldn't download") })
+        // Back again: Update now brings it, and doesn't say "nothing newer is out" over it.
+        net.outlookFail = null
+        advance(10 * 60_000L)
+        engine.evaluate(userAsked = true)
+        assertEquals(3, net.outlooks)
+        assertNotNull(engine.spotArea!!.outlook)
+        assertFalse(latestFlags.last())
+        assertNull(engine.outlookRetryAt(ConditionsFeature.SPOT_ID))
+        // Asked again with it in hand: nothing fetched, and now nothing newer is out.
+        advance(10 * 60_000L)
+        engine.evaluate(userAsked = true)
+        assertEquals(3, net.outlooks)
+        assertTrue(latestFlags.last())
+    }
+
+    @Test
+    fun turnedOnTheOutlookComesAtOnceWhateverOldFailuresLeft() {
+        withOutlook()
+        net.outlookFail = { IOException("offline test") }
+        engine.setSpot(goldCoast)
+        // Failures in a row (the offline test, say), then the setting off for a while.
+        repeat(4) { advance(13 * hour); engine.setSpot(goldCoast) }
+        val tries = net.outlooks
+        assertTrue(engine.outlookRetryAt(ConditionsFeature.SPOT_ID)!! > now + hour)
+        settings = settings.copy(windOutlook = false)
+        net.outlookFail = null
+        advance(hour)
+        // On again: it comes straight away, with no Update now and no forecast download.
+        val forecasts = net.forecasts
+        withOutlook()
+        engine.turnedOn(WeatherEngine.Extra.WIND_OUTLOOK)
+        assertEquals(tries + 1, net.outlooks)
+        assertNotNull(engine.spotArea!!.outlook)
+        assertEquals(forecasts, net.forecasts)
+    }
+
+    @Test
+    fun aNewBlockGetsItsOutlookEvenWithinTheHourOfTheLast() {
+        withOutlook()
+        engine.setSpot(goldCoast)
+        assertEquals(1, net.outlooks)
+        // Twenty minutes on, 220 km north: a new block, and its own outlook straight away.
+        advance(20 * 60_000L)
+        engine.setSpot(goldCoast.first + 2.0 to goldCoast.second)
+        assertEquals(2, net.forecasts)
+        assertEquals(2, net.outlooks)
+        assertNotNull(engine.spotArea!!.outlook)
+    }
+
+    @Test
+    fun eddyForecastTurnedOnAgainGetsItsModelAtOnceThoughItWasTriedBefore() {
+        // On before, its model found nothing (so marked as tried), then off.
+        settings = settings.copy(eddyForecast = true)
+        net.satelliteFail = { kind -> if (kind == SatelliteKind.MODEL_SEA_LEVEL) ConditionsClient.NoDataException("none") else null }
+        engine.setSpot(atSea)
+        assertEquals(1, modelAsks())
+        settings = settings.copy(eddyForecast = false)
+        net.satelliteFail = null
+        // Hours later the spot is downloaded again (the same block): the day's pictures are in hand.
+        advance(3 * hour)
+        // On again with the lines where currents meet: both models at once, before any update.
+        val before = net.satellites
+        settings = settings.copy(eddyForecast = true)
+        engine.turnedOn(WeatherEngine.Extra.EDDY_FORECAST)
+        assertEquals(2, modelAsks())
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_SEA_LEVEL])
+        settings = settings.copy(currentsMeet = true)
+        advance(60_000L)
+        engine.turnedOn(WeatherEngine.Extra.CURRENTS_MEET)
+        assertEquals(2, currentAsks())
+        // Only those: not the day's other pictures, nor the forecast.
+        assertEquals(before + 3, net.satellites)
+        assertEquals(1, net.forecasts)
+        // And then quiet until the next round.
+        sail(6)
+        assertEquals(2, modelAsks())
+        assertEquals(2, currentAsks())
+    }
+
+    @Test
+    fun updateNowRetriesAFailedModelAtOnceAndSaysWhy() {
+        settings = settings.copy(eddyForecast = true)
+        net.run = now - hour
+        engine.checkRun(force = true)
+        net.satelliteFail = { kind -> if (kind == SatelliteKind.MODEL_SEA_LEVEL) IOException("503") else null }
+        engine.setSpot(atSea)
+        assertEquals(1, modelAsks())
+        // Ten minutes on, Update now with nothing newer out: the model is asked again, and its failure said.
+        advance(10 * 60_000L)
+        said.clear()
+        engine.evaluate(userAsked = true)
+        assertEquals(2, modelAsks())
+        assertTrue(said.last().toString(), said.last().any { it.startsWith("Eddy forecast: the ocean model couldn't be had") })
+        net.satelliteFail = null
+        advance(10 * 60_000L)
+        engine.evaluate(userAsked = true)
+        assertEquals(3, modelAsks())
+        assertNotNull(engine.spotArea!!.satellites[SatelliteKind.MODEL_SEA_LEVEL])
+        assertEquals(1, net.forecasts)
+    }
+
     // The hourly satellite passes ([HourlySeaTemp]) -------------------------------------------
 
     private val offMonterey = 36.6 to -122.2

@@ -888,7 +888,8 @@ class TideFeature(
                 val tag = DisplayTime.tag(now)
                 when {
                     !s.locationChosen && (curve == null || height == null) -> "Tides: tap to set up"
-                    curve == null || height == null -> TideChipTime.text(where, at, null, null, tag)
+                    curve == null || height == null ->
+                        TideChipTime.text(where, at, null, null, tag, curve?.let { c -> TideChipTime.gap(c.startMillis, c.endMillis, now) }.takeIf { bar != null })
                     else -> {
                         val rate = curve.rateMPerHour(now) ?: 0.0
                         val arrow = if (rate > 0.02) "▲" else if (rate < -0.02) "▼" else "■"

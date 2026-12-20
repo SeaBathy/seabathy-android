@@ -45,12 +45,33 @@ object EddyForecast {
      */
     class Days(val startMillis: Long, val levels: List<FloatArray>)
 
+    /** The model's day that is the satellite map's day, as a model day index (negative: before its first). */
+    private fun mapDay(sla: SatelliteGrid, model: SatelliteGrid): Int =
+        Math.round((sla.dateMillis - model.dateMillis).toDouble() / DAY_MS).toInt()
+
+    /** Whether [model]'s days reach [sla]'s (within [MAX_BIAS_DAYS]), with a day after it to show. */
+    fun reaches(sla: SatelliteGrid, model: SatelliteGrid): Boolean {
+        val at = mapDay(sla, model)
+        return at >= -MAX_BIAS_DAYS && at.coerceAtLeast(0) + 1 < model.days
+    }
+
+    /**
+     * Why the eddy forecast's paths can't be drawn on [sla]'s map, in words for the card, or null
+     * when they can (or it's off, [on] false, or there's no map): its model not saved yet, or its days
+     * not reaching the map's. Without it, a map with eddies and no paths says nothing about why.
+     */
+    fun missingNote(on: Boolean, sla: SatelliteGrid?, model: SatelliteGrid?): String? = when {
+        !on || sla == null -> null
+        model == null -> "eddy forecast: not downloaded yet, comes with the next update"
+        !reaches(sla, model) -> "eddy forecast: the model's days don't reach this map's, comes with the next update"
+        else -> null
+    }
+
     /** The forecast's [Days], or null when the model doesn't reach the satellite map's day (within [MAX_BIAS_DAYS]). */
     fun seaLevels(sla: SatelliteGrid, model: SatelliteGrid): Days? {
         val g = sla.grid
-        // The model's day that is the satellite map's day, as a model day index.
-        val at = Math.round((sla.dateMillis - model.dateMillis).toDouble() / DAY_MS).toInt()
-        if (at >= model.days || at < -MAX_BIAS_DAYS) return null
+        if (!reaches(sla, model)) return null
+        val at = mapDay(sla, model)
         val biasDay = at.coerceAtLeast(0)
         fun onSla(day: Int) = FloatArray(g.size) { i -> model.sampleDay(day, g.lats[i / g.cols], g.lngs[i % g.cols]) }
         val reference = onSla(biasDay)

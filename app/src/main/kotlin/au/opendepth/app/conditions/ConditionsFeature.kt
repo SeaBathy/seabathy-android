@@ -1771,6 +1771,11 @@ class ConditionsFeature(
         val meetNote = meetLines.source(a, meetDay)?.let { model ->
             " · currents meet: ${if (model) "model" else "forecast"}, ${day(Convergence.noonOf(meetDay!!))}"
         }.orEmpty()
+        // The eddy forecast on, its outlines drawn, but no paths it could draw: why, in words.
+        val eddiesDrawn = eddyMode == EddyMode.ALWAYS || (eddyMode == EddyMode.WITH_SEA_LEVEL && colour == ColourChoice.SEA_LEVEL)
+        val eddyNote = EddyForecast.missingNote(
+            eddyForecast && eddiesDrawn && withSatellite, a.satellites[SatelliteKind.SEA_LEVEL], a.satellites[SatelliteKind.MODEL_SEA_LEVEL]
+        )?.let { " · $it" }.orEmpty()
         title.text = when {
             // A forecast's lines over a satellite (or model) picture: both times, the picture's day and the bar's hour.
             usesForecast && satellite != null && linesName != null && time <= endShown + ForecastGrid.HOUR_MS ->
@@ -1778,7 +1783,7 @@ class ConditionsFeature(
             whenText.isEmpty() -> "$what — ${a.name}"
             satellite != null && !usesForecast -> "$what\n$whenText$linesNote"
             else -> "$what\n$whenText"
-        } + meetNote
+        } + meetNote + eddyNote
         val frontKinds = if (frontsDay(a) != null) frontMode.kindsOver(colour).map { if (it == FrontLines.Kind.TEMP) SatelliteKind.SEA_TEMP else SatelliteKind.CHLOROPHYLL } else emptyList()
         showWarning(
             cardWarning, a, OUTLOOK_NOTE.takeIf { inOutlook && time <= endShown + ForecastGrid.HOUR_MS },
@@ -3007,6 +3012,8 @@ class ConditionsFeature(
                         ?.let { !WeatherEngine.modelBehind(it, System.currentTimeMillis()) } == true
                     if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
                     else if (!saved) callbacks.toast("Saved: the next update gets the eddy forecast")
+                    // The ocean model's sea level is due at once, not at the next day's round of pictures.
+                    engine.turnedOn(WeatherEngine.Extra.EDDY_FORECAST)
                 }
                 redraw()
                 refreshDialog()
@@ -3037,6 +3044,8 @@ class ConditionsFeature(
                         ?.let { !WeatherEngine.modelBehind(it, System.currentTimeMillis()) } == true
                     if (!withSatellite) callbacks.toast("Saved: it needs Satellite sea maps on, under Downloads")
                     else if (!saved) callbacks.toast("Saved: the next update gets the ocean model's currents")
+                    // Its currents are due at once, not at the next day's round of pictures.
+                    engine.turnedOn(WeatherEngine.Extra.CURRENTS_MEET)
                 }
                 redraw()
                 refreshDialog()
@@ -3097,6 +3106,8 @@ class ConditionsFeature(
             val windText = listOfNotNull(area, spotArea).firstOrNull { it.id == s.id }
                 ?.let { WindOutlook.windEnd(it.forecast, shownOutlook(it))?.takeIf { end -> end > (it.forecast?.endMillis ?: Long.MAX_VALUE) } }
                 ?.takeIf { it > System.currentTimeMillis() }?.let { "wind to ${day(it)}" }
+                // Its last try failed (an automatic update says so nowhere else): when it's tried again.
+                ?: engine.outlookRetryAt(s.id)?.let { "wind to 16 days failed, again ${format.clock(maxOf(it, System.currentTimeMillis()))}" }
             val maps = s.satellites.filter { !it.isModel }
             val satText = when (maps.size) {
                 0 -> null
@@ -3139,7 +3150,8 @@ class ConditionsFeature(
                 // The spot's comes at its next look; an area of its own with Update now.
                 if (on) {
                     callbacks.toast("Saved: the wind outlook comes with the next update, or tap Update now")
-                    engine.evaluate()
+                    // Due at once, whatever an earlier try left (a failure while it was off waits no longer).
+                    engine.turnedOn(WeatherEngine.Extra.WIND_OUTLOOK)
                 }
                 // Turned off, the saved outlook leaves the map at once (and its credit, beside a backup forecast).
                 if (shown) redraw()

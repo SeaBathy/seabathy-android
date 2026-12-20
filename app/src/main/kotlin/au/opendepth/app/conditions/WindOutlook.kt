@@ -61,16 +61,23 @@ object WindOutlook {
      * forecast does; but never sooner than [RETRY_MS] after the last try, doubled for each
      * failure in a row ([failures]), so a failing service is never asked over and over.
      * [gotAt]: when the outlook held was downloaded; [triedAt]: the last try, whatever came of it.
+     * The wait doesn't hold for the user's own Update now ([userAsked]), nor for a try made before
+     * the setting was last turned on ([wantedSince]): an old failure (with the setting off, or in
+     * the offline test) would otherwise keep the outlook away for up to [EVERY_MS] after turning it on.
      */
-    fun due(outlook: ForecastGrid?, forecastEndMillis: Long, gotAt: Long?, triedAt: Long?, failures: Int, nowMillis: Long): Boolean {
-        if (triedAt != null) {
-            val wait = min(EVERY_MS, RETRY_MS shl (failures - 1).coerceIn(0, 4))
-            if (nowMillis - triedAt in 0 until wait) return false
-        }
+    fun due(
+        outlook: ForecastGrid?, forecastEndMillis: Long, gotAt: Long?, triedAt: Long?, failures: Int, nowMillis: Long,
+        userAsked: Boolean = false, wantedSince: Long? = null
+    ): Boolean {
+        val oldTry = triedAt != null && wantedSince != null && triedAt < wantedSince
+        if (triedAt != null && !userAsked && !oldTry && nowMillis - triedAt in 0 until retryWaitMs(failures)) return false
         if (outlook == null) return true
         if (gotAt == null || nowMillis - gotAt !in 0..EVERY_MS) return true
         return outlook.endMillis <= forecastEndMillis
     }
+
+    /** How long after a try the next waits: [RETRY_MS], doubled for each failure in a row after the first, up to [EVERY_MS]. */
+    fun retryWaitMs(failures: Int): Long = min(EVERY_MS, RETRY_MS shl (failures - 1).coerceIn(0, 4))
 
     /**
      * [outlook] kept with a new forecast ending at [forecastEndMillis] when it still reaches past
