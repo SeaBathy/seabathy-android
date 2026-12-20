@@ -1532,7 +1532,8 @@ class MainActivity : AppCompatActivity() {
             bottomViews = listOf(views.hint, views.routeCard, views.measureCard, views.mapAttribution)
         )
         navFeature.extraTopViews = listOf(conditions.boxView)
-        fishingTools.structure.bind(views.mapView.parent as android.view.ViewGroup) { navFeature.topViews }
+        // Under the anchor, track and catch chips, not on top of them.
+        fishingTools.structure.bind(views.mapView.parent as android.view.ViewGroup) { navFeature.topViews + navFeature.chipColumn }
     }
 
     /** Also stops reading the depths under the line, so no late text comes back. */

@@ -155,6 +155,9 @@ class HelmLayout(
     private var original: Original? = null
     private var plan: HelmRules.RailPlan? = null
 
+    /** The rail's own layout, the only one [fitWidth] resizes; null with the top bar. */
+    private var railParams: CoordinatorLayout.LayoutParams? = null
+
     private val column = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
@@ -180,6 +183,9 @@ class HelmLayout(
         val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
         val wanted = if (HelmRules.useRail(setting, landscape, config.screenHeightDp)) side else null
         if (wanted == frame.railSide) return
+        // Kept before the frame changes: its listeners size the bar for the rail ([fitWidth]),
+        // and a copy taken after that would bring the bar back only as wide as the rail.
+        if (wanted != null && original == null) save()
         frame.setRail(wanted)
         if (wanted == null) toTopBar() else toRail(wanted, config)
         hud.railMode = wanted != null
@@ -233,6 +239,7 @@ class HelmLayout(
         val params = CoordinatorLayout.LayoutParams(frame.railWidth(), ViewGroup.LayoutParams.MATCH_PARENT).apply {
             gravity = Gravity.TOP or if (side == RailSide.LEFT) Gravity.START else Gravity.END
         }
+        railParams = params
         topBar.layoutParams = params
         row.post { fitButtons() }
     }
@@ -251,14 +258,20 @@ class HelmLayout(
         row.gravity = saved.rowGravity
         row.setPadding(saved.rowPadding[0], saved.rowPadding[1], saved.rowPadding[2], saved.rowPadding[3])
         row.layoutParams = LinearLayout.LayoutParams(saved.rowParams)
+        railParams = null
         topBar.layoutParams = CoordinatorLayout.LayoutParams(saved.topBarParams)
         plan = null
     }
 
-    /** The rail is as wide as its own width and the system bar or cutout on its side. */
+    /**
+     * The rail is as wide as its own width and the system bar or cutout on its side. Only the
+     * rail's own layout is resized: the frame says it is a rail before [toRail] has made that,
+     * and the top bar's own layout must stay as it was to come back to.
+     */
     private fun fitWidth() {
         if (!frame.isRail) return
-        val params = topBar.layoutParams ?: return
+        val params = railParams ?: return
+        if (topBar.layoutParams !== params) return
         val width = frame.railWidth()
         if (params.width != width) {
             params.width = width

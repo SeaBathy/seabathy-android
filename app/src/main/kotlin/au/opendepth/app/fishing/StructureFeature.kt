@@ -141,8 +141,8 @@ class StructureFeature(
     private var chipBelow: () -> List<View> = { emptyList() }
 
     /**
-     * Adds the Clear button to [root], top left: under [below] (the top bar and what hangs
-     * from it), skipping those off to the right, like the tide chip.
+     * Adds the Clear button to [root], top left: under [below] (the top bar, what hangs from
+     * it and the column of anchor, track and catch chips), skipping those off to the right.
      */
     fun bind(root: ViewGroup, below: () -> List<View>) {
         chipBelow = below

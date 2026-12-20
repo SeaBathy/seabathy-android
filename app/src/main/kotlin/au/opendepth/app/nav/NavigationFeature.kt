@@ -133,6 +133,9 @@ class NavigationFeature(
     /** The anchor and recording chips, stacked under the top bar on the left. */
     private val statusChips = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
+    /** The column of chips under the top bar on the left (anchor, track, catch): other chips there stack below it. */
+    val chipColumn: View get() = statusChips
+
     /** What the chips added by [addStatusChip] do when navigation starts or stops. */
     private val chipRefreshers = mutableListOf<() -> Unit>()
 

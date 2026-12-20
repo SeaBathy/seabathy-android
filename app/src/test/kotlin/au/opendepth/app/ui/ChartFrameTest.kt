@@ -61,6 +61,22 @@ class ChartFrameTest {
     }
 
     @Test
+    fun `the Clear structure chip stacks under the anchor, track and catch chips`() {
+        val barFoot = statusBar + dp(52)
+        val bar = FrameMath.Span(0, 0, screenWidth, barFoot)
+        val chipLeft = dp(10)
+        val chipRight = chipLeft + dp(140)
+        // The column holding the Catch chip, at the same top-left spot under the bar.
+        val column = FrameMath.Span(chipLeft, barFoot, chipLeft + dp(110), barFoot + dp(6) + dp(36))
+        val top = FrameMath.below(barFoot, listOf(bar, column), chipLeft, chipRight, dp(8))
+        assertEquals(column.bottom + dp(8), top)
+        assertTrue(top >= column.bottom)
+        // With no chip in the column (it has no height), it sits under the bar as before.
+        val empty = FrameMath.Span(chipLeft, barFoot, chipLeft, barFoot)
+        assertEquals(barFoot + dp(8), FrameMath.below(barFoot, listOf(bar, empty), chipLeft, chipRight, dp(8)))
+    }
+
+    @Test
     fun `cards across the chart clear the rail on its side`() {
         val base = dp(8)
         assertEquals(base + rail to base, HelmRules.sideMargins(base, base, RailSide.LEFT, rail))

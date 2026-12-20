@@ -141,7 +141,9 @@ class ChartScaleBar(
         if (params.bottomMargin != bottom || params.marginStart != side) {
             params.bottomMargin = bottom
             params.marginStart = side
-            view.requestLayout()
+            // Set again, not only laid out again: a start margin changed in place is never
+            // turned into the left margin the layout uses, so the bar stayed under a side rail.
+            view.layoutParams = params
         }
     }
 
