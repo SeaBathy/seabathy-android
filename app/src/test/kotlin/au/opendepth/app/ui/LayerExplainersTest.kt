@@ -55,6 +55,14 @@ class LayerExplainersTest {
     }
 
     @Test
+    fun `seagrass says its one service is sometimes down`() {
+        // IMAS serves it alone (checked 2026-12-20: no other official service has the layer), and it times out at times.
+        val fresh = LayerExplainers.forFishing(LayerExplainers.SEAGRASS)!!.fresh
+        assertTrue(fresh, fresh.contains("sometimes down"))
+        assertTrue(fresh, fresh.contains("isn't answering"))
+    }
+
+    @Test
     fun `credits are the ones the chart shows`() {
         assertEquals(MarineZonesController.CREDIT, LayerExplainers.ZONES.credit)
         assertEquals(MarineZonesController.NAMES_CREDIT, LayerExplainers.NAMES.credit)

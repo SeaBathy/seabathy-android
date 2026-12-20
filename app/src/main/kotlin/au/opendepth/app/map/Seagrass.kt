@@ -15,7 +15,9 @@ import kotlin.math.tan
  * Mapped seagrass beds from Seamap Australia's National Benthic Habitat Layer (IMAS, CC BY 4.0),
  * drawn from the IMAS map service's pictures (online only; the chart keeps recent ones in its
  * cache). The outlines as data are far too big to fetch (a test of 200 was 39 MB), so a tap asks
- * the service what is under that one point.
+ * the service what is under that one point. IMAS's geoserver is the layer's only live service (its
+ * other copy is the whole layer as a 900 MB download), checked 2026-12-20: when it is down the
+ * layer draws nothing and a tap gets [notAnsweringCard].
  */
 object Seagrass {
 
@@ -134,7 +136,7 @@ object Seagrass {
     fun notAnsweringCard(): MapInfo = MapInfo(
         badge = "Seagrass", badgeColour = badge(),
         title = "Seagrass service not answering",
-        paragraphs = listOf("The IMAS map service didn't answer. Try again later."),
+        paragraphs = listOf("The IMAS map service, the only one with this layer, didn't answer: it is sometimes down. Try again later."),
         fine = FishingInfo.SEAGRASS_CREDIT
     )
 }

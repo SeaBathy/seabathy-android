@@ -102,13 +102,31 @@ class TrackSpeedLinesTest {
     }
 
     @Test
-    fun `a long track is thinned before it is banded`() {
+    fun `a long track is banded, then thinned`() {
         val points = leg(5.0, 3_000)
         val out = features(points)
         assertEquals(1, out.size)
         assertEquals(1, band(out[0]))
         // A straight run keeps only its ends.
         assertEquals(2, coordinates(out[0]).size)
+    }
+
+    @Test
+    fun `a long straight track that speeds up keeps each speed's colour when thinned`() {
+        // 4 kn then 15 kn on one straight line, long enough to be thinned. Thinned first, it kept
+        // only its two ends and drew one band from the average speed.
+        val slow = leg(4.0, 1_000)
+        val points = slow + leg(15.0, 1_000, from = slow.last())
+        val out = features(points)
+        val bands = out.map(::band)
+        assertEquals(1, bands.first())
+        assertEquals(3, bands.last())
+        assertEquals(bands.distinct(), bands)
+        // Each run is thinned on its own and they still meet end to end.
+        assertTrue(out.sumOf { coordinates(it).size } < 20)
+        out.zipWithNext().forEach { (a, b) -> assertEquals(coordinates(a).last(), coordinates(b).first()) }
+        assertEquals(points.first().lng to points.first().lat, coordinates(out.first()).first())
+        assertEquals(points.last().lng to points.last().lat, coordinates(out.last()).last())
     }
 
     @Test

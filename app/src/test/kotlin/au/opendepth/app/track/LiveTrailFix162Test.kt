@@ -183,14 +183,34 @@ class LiveTrailFix162Test {
         // and the whole trip a few steps for each point, not ever more as it grows.
         assertTrue("most $most", most <= 50 + 15)
         assertTrue("total $total", total < 6L * points.size)
-        // It draws the same points as the plain line, thinned the same way.
-        val plain = LiveTrail(chunk = 50, toleranceM = 2.0).coordinates(points)!!
-        val plainLines = JsonParser.parseString("[$plain]").asJsonArray
-            .map { line -> line.asJsonArray.map { c -> c.asJsonArray[0].asDouble to c.asJsonArray[1].asDouble } }
+        // It draws the trip's own points, in order, thinned: fewer of them than were recorded.
         val banded = lineCoordinates(atOnce!!)
         val joined = mutableListOf<Pair<Double, Double>>()
         banded.forEach { line -> joined += if (joined.isNotEmpty() && joined.last() == line.first()) line.drop(1) else line }
-        assertEquals(plainLines.flatten(), joined)
+        val recorded = points.map { it.lng to it.lat }
+        var at = 0
+        joined.forEach { p -> while (at < recorded.size && recorded[at] != p) at++; assertTrue("$p not in order", at < recorded.size) }
+        assertTrue(joined.size < points.size)
+        // Every stretch keeps its own colour: slow and fast both drawn, nothing averaged away.
+        assertTrue(atOnce.contains("\"b\":1") && atOnce.contains("\"b\":3"))
+    }
+
+    @Test
+    fun `coloured by speed, a straight run that speeds up inside one chunk keeps both colours`() {
+        // 4 kn then 15 kn on one straight line: thinned before banding it kept only its two ends, one band.
+        val slow = leg(4.0, 40, TrackPoint(start, lat0, lng0))
+        val fast = leg(15.0, 40, slow.last())
+        val points = listOf(TrackPoint(start, lat0, lng0)) + slow + fast + leg(15.0, 5, fast.last())
+        val trail = LiveSpeedTrail(chunk = 60, toleranceM = 2.0, kind = "live")
+        val live = mutableListOf<TrackPoint>()
+        points.forEach { live += it; trail.features(live) }
+        val features = JsonParser.parseString("[${trail.features(live)}]").asJsonArray
+        val bands = features.map { it.asJsonObject.getAsJsonObject("properties").get("b").asInt }
+        assertEquals(1, bands.first())
+        assertEquals(3, bands.last())
+        // Still thinned: the slow stretch is a straight line, drawn from far fewer points than it had.
+        val slowLine = lineCoordinates(features.first().toString()).first()
+        assertTrue("${slowLine.size}", slowLine.size < 10)
     }
 
     @Test

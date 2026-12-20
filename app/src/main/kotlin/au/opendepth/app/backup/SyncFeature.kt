@@ -196,13 +196,18 @@ class SyncFeature(
         }
         val r = result ?: return if (manual) "Changes were being made: sync again in a moment" else null
         saveSeen(folder)
-        val newer = if (folder.newer > 0) " A device uses a newer SeaBathy: update this one to sync with it." else ""
+        val newer = (if (folder.newer > 0) " A device uses a newer SeaBathy: update this one to sync with it." else "") +
+            (if (folder.unreadable.isNotEmpty()) " ${plural(folder.unreadable.size, "device file")} in the sync folder can't be read: see Backup and restore." else "")
         // Tracks whose points couldn't be fetched didn't come in.
         val changes = (r.changes - missed).coerceAtLeast(0)
         return when {
             r.conflicts > 0 -> SyncMerge.conflictMessage(r) + newer
             changes > 0 -> "Synced: ${plural(changes, "change")} from your other devices" + newer
-            manual -> (if (folder.devices.isEmpty()) "No other devices in the sync folder yet" else "Synced: nothing new from your other devices") + newer
+            manual -> when {
+                folder.devices.isNotEmpty() -> "Synced: nothing new from your other devices"
+                folder.unreadable.isEmpty() -> "No other devices in the sync folder yet"
+                else -> "Nothing read from your other devices."
+            } + newer
             newer.isNotEmpty() -> newer.trim()
             else -> null
         }
@@ -255,7 +260,9 @@ class SyncFeature(
         val allRead: Boolean,
         val newer: Int,
         val photos: List<Child>,
-        val tracks: Map<String, Child>
+        val tracks: Map<String, Child>,
+        /** Device files that can't be used, by the id in their name: listed, not dropped unsaid. */
+        val unreadable: Map<String, SyncFile.Found.Unreadable> = emptyMap()
     )
 
     private suspend fun readFolder(tree: Uri, device: String): Folder? {
@@ -265,6 +272,7 @@ class SyncFeature(
         val dir = top.firstOrNull { it.isDir && it.name == SyncFile.DIR } ?: return null
         val children = timed(LIST_TIMEOUT_MS) { listChildren(resolver, tree, dir.id) } ?: error("couldn't list the sync folder")
         val devices = ArrayList<SyncDeviceFile>()
+        val unreadable = LinkedHashMap<String, SyncFile.Found.Unreadable>()
         var allRead = true
         var newer = 0
         for (child in children) {
@@ -273,12 +281,17 @@ class SyncFeature(
             val text = if (child.size > MAX_DEVICE_FILE) null else timed(FILE_TIMEOUT_MS) {
                 resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, child.id))?.use { readCapped(it, MAX_DEVICE_FILE) }
             }
-            when (val read = text?.let { SyncFile.decode(String(it, Charsets.UTF_8)) }) {
-                is SyncFile.Read.Ok -> if (read.file.device == id) devices += read.file else allRead = false
-                is SyncFile.Read.Newer -> { newer++; allRead = false }
-                else -> {
+            val read = text?.let { SyncFile.decode(String(it, Charsets.UTF_8)) }
+            when (val found = SyncFile.found(id, read, device)) {
+                is SyncFile.Found.Device -> {
+                    if ((read as? SyncFile.Read.Ok)?.file?.device != id) DiagnosticLog.log(TAG, "a device file names another device inside: read as the one its name says")
+                    devices += found.file
+                }
+                is SyncFile.Found.Newer -> { newer++; allRead = false }
+                is SyncFile.Found.Unreadable -> {
                     allRead = false
-                    DiagnosticLog.log(TAG, "a device file was skipped (damaged, too big or too slow)")
+                    unreadable[id] = found
+                    DiagnosticLog.log(TAG, "a device file can't be used: ${found.reason}")
                 }
             }
         }
@@ -291,7 +304,8 @@ class SyncFeature(
             allRead = allRead && (photosDir == null || photos != null),
             newer = newer,
             photos = photos.orEmpty(),
-            tracks = tracks.orEmpty().filter { !it.isDir }.associateBy { it.name }
+            tracks = tracks.orEmpty().filter { !it.isDir }.associateBy { it.name },
+            unreadable = unreadable
         )
     }
 
@@ -377,11 +391,21 @@ class SyncFeature(
     }
 
     private fun saveSeen(folder: Folder) {
+        val before = seen().associateBy { it.id }
         val o = JsonObject()
         folder.devices.forEach { f ->
             o.add(f.device, JsonObject().apply {
                 addProperty("name", f.deviceName)
                 addProperty("written", f.written)
+            })
+        }
+        // Listed with why, under the name it had (or its file's), so it can be seen and forgotten.
+        folder.unreadable.forEach { (id, u) ->
+            if (o.has(id)) return@forEach
+            o.add(id, JsonObject().apply {
+                addProperty("name", u.name ?: before[id]?.name ?: SyncFile.fileName(id))
+                addProperty("written", u.written.takeIf { it > 0L } ?: before[id]?.written ?: 0L)
+                addProperty("problem", u.reason)
             })
         }
         preferences.edit().putString(SyncKeys.SEEN, o.toString()).apply()
@@ -453,9 +477,10 @@ class SyncFeature(
             topPaddingDp = 4
         ))
         if (!on) return
-        seen().forEach { (id, pair) ->
-            val (name, written) = pair
-            panels.addRow(body, panels.row(name, "Last saved ${stamp(written)} · Forget this device") {
+        seen().forEach { (id, name, written, problem) ->
+            val saved = if (written > 0L) "Last saved ${stamp(written)}" else null
+            val line = listOfNotNull(problem?.let { "Can't be read: $it" }, saved, "Forget this device").joinToString(" · ")
+            panels.addRow(body, panels.row(name, line) {
                 panels.confirm(
                     "Forget $name?",
                     "Its file is deleted from the sync folder. What this device already has from it stays. If it syncs again, it comes back.",
@@ -490,16 +515,19 @@ class SyncFeature(
         else DisplayTime.format("d MMM HH:mm", ms)
     }
 
-    /** The other devices seen at the last sync: id to name and when written, newest first. */
-    private fun seen(): List<Pair<String, Pair<String, Long>>> {
+    /** A device in the sync folder at the last sync; [problem] says why its file can't be read. */
+    private data class Seen(val id: String, val name: String, val written: Long, val problem: String?)
+
+    /** The other devices seen at the last sync, newest first. */
+    private fun seen(): List<Seen> {
         val o = runCatching { JsonParser.parseString(preferences.getString(SyncKeys.SEEN, null) ?: "{}").asJsonObject }.getOrNull()
             ?: return emptyList()
         return o.entrySet().mapNotNull { (id, v) ->
             runCatching {
                 val e = v.asJsonObject
-                id to ((e.get("name")?.asString ?: "Device") to (e.get("written")?.asLong ?: 0L))
+                Seen(id, e.get("name")?.asString ?: "Device", e.get("written")?.asLong ?: 0L, e.get("problem")?.asString)
             }.getOrNull()
-        }.sortedByDescending { it.second.second }
+        }.sortedByDescending { it.written }
     }
 
     private fun rename(reopen: () -> Unit) {

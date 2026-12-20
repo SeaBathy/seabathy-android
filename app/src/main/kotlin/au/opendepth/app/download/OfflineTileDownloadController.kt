@@ -55,7 +55,7 @@ class OfflineTileDownloadController(
     /**
      * Saving [source] offline starts on the chart: the panels close and the person draws the
      * area as a box, with the DETAIL to save and how many tiles that needs. "Next" opens the
-     * download screen for exactly that box. Nothing is fetched until "Assess".
+     * download screen for exactly that box. Nothing is fetched until "Assess" or "Download".
      */
     fun beginDownload(source: DataSource) {
         noOfflineReason(source.urlTemplate)?.let { onError(it); return }

@@ -75,6 +75,35 @@ object SyncFile {
         object Damaged : Read()
     }
 
+    /** What a device file in the folder comes to, see [found]. */
+    sealed class Found {
+        /** Read: its records come in, as the device the file is named for. */
+        class Device(val file: SyncDeviceFile) : Found()
+        /** Written by a newer SeaBathy. */
+        class Newer(val format: Int) : Found()
+        /** Can't be used: shown in the devices list with [reason], never dropped unsaid. */
+        class Unreadable(val reason: String, val name: String? = null, val written: Long = 0L) : Found()
+    }
+
+    /**
+     * What the file named for device [nameId] comes to, read as [read] (null: too big or too slow
+     * to read), on the device [localDevice]. The file's name is the device's key in the folder
+     * (each device writes only its own name, and Forget deletes by it), so a file whose "device"
+     * says something else (renamed or copied by hand) is taken as the device its name says; it
+     * used to be skipped with nothing shown. A copy of this device's own file under another name
+     * is not taken in as another device: it is listed as unreadable.
+     */
+    fun found(nameId: String, read: Read?, localDevice: String): Found = when (read) {
+        null -> Found.Unreadable("too big or too slow to read")
+        is Read.Newer -> Found.Newer(read.format)
+        Read.Damaged -> Found.Unreadable("damaged, or not a SeaBathy sync file")
+        is Read.Ok -> when (read.file.device) {
+            nameId -> Found.Device(read.file)
+            localDevice -> Found.Unreadable("a copy of this device's own file", read.file.deviceName, read.file.written)
+            else -> Found.Device(read.file.copy(device = nameId))
+        }
+    }
+
     fun fileName(deviceId: String): String = "$PREFIX$deviceId$SUFFIX"
 
     /** The device id in a sync file's name, or null when it isn't one. */

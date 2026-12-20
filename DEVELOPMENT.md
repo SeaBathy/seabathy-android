@@ -266,7 +266,11 @@ id kept in `sync_device_id`), `deviceName` (Build.MODEL unless renamed), `writte
 `waypoints` and `catches` (whole records, as saved in the app's settings), `tracks` (each track's
 summary, with `renamed` and `updated`), and `waypointsDeleted`, `catchesDeleted`, `tracksDeleted`
 (id to the ms it was deleted). Fields a reader doesn't know are ignored; a newer `format` is left
-alone until the app is updated; a damaged file is skipped. Files are written under an
+alone until the app is updated. The file's name is the device's key in the folder: a file whose
+`device` field says something else (renamed or copied by hand) is read as the device its name
+says (`SyncFile.found`), except a copy of this device's own file, which is not taken in. That
+copy, and a damaged, too big or too slow file, is listed under Backup and restore's devices with
+why it can't be read (and Forget), never skipped unsaid. Files are written under an
 `unfinished-` name and renamed once whole; ones left over a day are cleared.
 
 Change times: `WaypointStore` and `CatchStore` remember each record as loaded or saved, and

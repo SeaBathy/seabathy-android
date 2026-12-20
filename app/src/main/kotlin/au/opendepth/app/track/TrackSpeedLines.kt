@@ -70,30 +70,47 @@ object TrackSpeedLines {
     /**
      * A track as GeoJSON features, one LineString for each run of steps in the same band, with
      * "kind" ([kind]) and "b" (the band, or [NO_SPEED]). Split where the track breaks (lost GPS,
-     * a pause), and stretches longer than [simplifyAbove] points thinned first, as the plain line is.
+     * a pause). Stretches longer than [simplifyAbove] points are banded from every fix first and
+     * only then thinned, a run at a time: thinned first, a straight run that sped up kept only its
+     * two ends and was drawn in one band, from its average speed.
      */
     fun features(points: List<TrackPoint>, kind: String, simplifyAbove: Int, toleranceM: Double): List<String> {
         val out = mutableListOf<String>()
         for (segment in TrackMath.segments(points)) {
-            val line = if (segment.size > simplifyAbove) TrackMath.simplify(segment, toleranceM) else segment
-            lineFeatures(line, kind, out)
+            lineFeatures(segment, kind, out, if (segment.size > simplifyAbove) toleranceM else null)
         }
         return out
     }
 
-    /** One unbroken [line]'s features, added to [out]. Runs share their end points, so the line has no gaps. */
-    fun lineFeatures(line: List<TrackPoint>, kind: String, out: MutableList<String>) {
+    /**
+     * One unbroken [line]'s features, added to [out]. Runs share their end points, so the line has
+     * no gaps. With [thinM] each run is thinned to that tolerance after the bands are worked out.
+     */
+    fun lineFeatures(line: List<TrackPoint>, kind: String, out: MutableList<String>, thinM: Double? = null) {
         if (line.size < 2) return
         val bands = bands(line)
+        for ((start, end) in runs(bands)) {
+            val run = line.subList(start, end + 1).let { if (thinM != null) TrackMath.simplify(it, thinM) else it }
+            val text = StringBuilder(run.size * 40 + 120).append(HEAD)
+            run.forEachIndexed { k, p -> appendPoint(text, p, comma = k > 0) }
+            out += text.append(tail(kind, bands[start])).toString()
+        }
+    }
+
+    /**
+     * The runs of steps in one band, as (first point, last point) of each: neighbouring runs share
+     * a point. [bands] holds a band per step, so a line of n points gives runs ending at n - 1.
+     */
+    fun runs(bands: IntArray): List<Pair<Int, Int>> {
+        val out = mutableListOf<Pair<Int, Int>>()
         var start = 0
         for (i in 1..bands.size) {
             if (i == bands.size || bands[i] != bands[start]) {
-                val text = StringBuilder((i + 1 - start) * 40 + 120).append(HEAD)
-                for (k in start..i) appendPoint(text, line[k], comma = k > start)
-                out += text.append(tail(kind, bands[start])).toString()
+                out += start to i
                 start = i
             }
         }
+        return out
     }
 
     /**
@@ -122,9 +139,11 @@ object TrackSpeedLines {
 
 /**
  * The live track as speed-coloured lines, kept as the track grows the way [LiveTrail] keeps the
- * plain line (the same chunks, thinned the same way, so both draw the same points). A step's band
- * is worked out once for good when a point [TrackSpeedLines.WINDOW_MS] after it is in, so each
- * redraw works out only the newest steps: what is written stays written.
+ * plain line (the same chunks). A chunk is banded from every fix before it is thinned, and then
+ * thinned a run of one band at a time, so a straight run that sped up keeps its change of colour
+ * (thinned first, it kept only its ends and one average band). The newest steps' bands are worked
+ * out once for good when a point [TrackSpeedLines.WINDOW_MS] after them is in, and a thinned
+ * chunk keeps the bands it had, so each redraw works out only the newest steps.
  */
 class LiveSpeedTrail(private val chunk: Int, private val toleranceM: Double, private val kind: String) {
 
@@ -132,6 +151,8 @@ class LiveSpeedTrail(private val chunk: Int, private val toleranceM: Double, pri
     private val closed = StringBuilder()
     /** The open line's start, thinned. */
     private val frozen = mutableListOf<TrackPoint>()
+    /** The band of each of [frozen]'s steps, from the fixes before thinning. */
+    private val frozenBands = mutableListOf<Int>()
     /** The open line's newest points; once [frozen] has some, the first of these is its last. */
     private val tail = mutableListOf<TrackPoint>()
     /** How many of the track's points are in here, and the first and last of them. */
@@ -146,7 +167,7 @@ class LiveSpeedTrail(private val chunk: Int, private val toleranceM: Double, pri
     private var runBand = TrackSpeedLines.NO_SPEED
     /** The open line's steps before this one are in [done] or [run] for good. */
     private var settled = 0
-    /** Bands of the steps from [settled] on that can't change until the tail is next thinned. */
+    /** Bands of the tail's steps (from [settled] on) that can't change any more. */
     private val known = mutableListOf<Int>()
 
     /** Steps worked out by the last call: stays small however long the track grows. */
@@ -199,6 +220,7 @@ class LiveSpeedTrail(private val chunk: Int, private val toleranceM: Double, pri
         runBand = TrackSpeedLines.NO_SPEED
         settled = 0
         known.clear()
+        frozenBands.clear()
     }
 
     private fun add(point: TrackPoint) {
@@ -215,24 +237,34 @@ class LiveSpeedTrail(private val chunk: Int, private val toleranceM: Double, pri
         }
         tail += point
         if (tail.size > chunk) {
-            val thinned = TrackMath.simplify(tail, toleranceM)
-            // The tail starts at the last point already frozen, when there is one.
-            frozen += if (frozen.isNotEmpty()) thinned.subList(1, thinned.size) else thinned
+            // The tail's steps are banded from every fix (those already known kept), then each
+            // run of one band is thinned on its own: the thinned line keeps every change of band.
+            val base = line.size - tail.size
+            val bands = IntArray(tail.size - 1) { k ->
+                if (k < known.size) known[k] else {
+                    lastWorked++
+                    TrackSpeedLines.stepBand(line, base + k)
+                }
+            }
+            for ((start, end) in TrackSpeedLines.runs(bands)) {
+                val thinned = TrackMath.simplify(tail.subList(start, end + 1), toleranceM)
+                // Each run starts at the last point already frozen, when there is one.
+                val added = if (frozen.isNotEmpty()) thinned.subList(1, thinned.size) else thinned
+                frozen += added
+                repeat(frozen.size - 1 - frozenBands.size) { frozenBands += bands[start] }
+            }
             val end = tail.last()
             tail.clear()
             tail += end
-            // The thinned points replace the tail's: bands that reached into it are worked out again.
             known.clear()
             settle()
         }
     }
 
-    /** Puts the frozen steps whose window is now fixed into [done] and [run], once. */
+    /** Puts the frozen steps into [done] and [run], once: their bands were fixed when they were frozen. */
     private fun settle() {
-        val endTime = frozen.last().timeMillis
-        while (settled < frozen.size - 1 && endTime - frozen[settled].timeMillis >= TrackSpeedLines.WINDOW_MS) {
-            val band = TrackSpeedLines.stepBand(frozen, settled)
-            lastWorked++
+        while (settled < frozen.size - 1) {
+            val band = frozenBands[settled]
             if (run.isEmpty()) {
                 runBand = band
                 TrackSpeedLines.appendPoint(run, frozen[settled], comma = false)

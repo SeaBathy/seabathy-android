@@ -105,4 +105,38 @@ class SyncFileTest {
         assertFalse(SyncFile.isSafeFileName(".."))
         assertFalse(SyncFile.isSafeFileName("a/b.jpg"))
     }
+
+    // A device file whose "device" doesn't match its name was skipped with nothing shown ----------
+
+    private val local = "aaaaaaaa-0000-0000-0000-000000000000"
+
+    @Test
+    fun `a file whose device matches its name is read as it is`() {
+        val found = SyncFile.found(sample.device, SyncFile.Read.Ok(sample), local)
+        assertSame(sample, (found as SyncFile.Found.Device).file)
+    }
+
+    @Test
+    fun `a file renamed by hand is read as the device its name says`() {
+        val found = SyncFile.found("test", SyncFile.decode(SyncFile.encode(sample)), local) as SyncFile.Found.Device
+        assertEquals("test", found.file.device)
+        // Everything else in it comes in.
+        assertEquals(sample.copy(device = "test"), found.file)
+    }
+
+    @Test
+    fun `a copy of this device's own file under another name is listed, not taken in`() {
+        val mine = sample.copy(device = local, deviceName = "This phone")
+        val found = SyncFile.found("old-copy", SyncFile.Read.Ok(mine), local) as SyncFile.Found.Unreadable
+        assertEquals("a copy of this device's own file", found.reason)
+        assertEquals("This phone", found.name)
+        assertEquals(mine.written, found.written)
+    }
+
+    @Test
+    fun `damaged, too big and newer files each say why`() {
+        assertTrue(SyncFile.found("x", SyncFile.Read.Damaged, local) is SyncFile.Found.Unreadable)
+        assertEquals("too big or too slow to read", (SyncFile.found("x", null, local) as SyncFile.Found.Unreadable).reason)
+        assertEquals(2, (SyncFile.found("x", SyncFile.Read.Newer(2), local) as SyncFile.Found.Newer).format)
+    }
 }

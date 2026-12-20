@@ -326,7 +326,7 @@ object LayerExplainers {
             "Seagrass",
             "Mapped seagrass beds, shaded on the chart; tap one for what it is.",
             "Seamap Australia (IMAS, University of Tasmania), national benthic habitat layer.",
-            "Online only: fetched while you look.",
+            "Online only: fetched while you look. IMAS's map service, the only one serving it, is sometimes down; then no beds are shaded and a tap says the service isn't answering.",
             "Mapped by many surveys of different years; beds come and go.",
             FishingInfo.SEAGRASS_CREDIT
         )

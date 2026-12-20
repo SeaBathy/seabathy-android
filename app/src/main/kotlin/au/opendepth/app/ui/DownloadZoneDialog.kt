@@ -16,9 +16,11 @@ import au.opendepth.app.util.CoordinateFormatter
 /**
  * The download screen for an area already chosen (the box drawn on the
  * chart, or the area shown in 3D): pick zooms, then "Assess" (nothing is
- * fetched before that), then "Download". Changing the zooms after assessing
- * turns Download off until assessed again, so the download always matches
- * the estimate.
+ * fetched before that) and "Download". Download pressed before an estimate
+ * for the zooms shown (none yet, or the zooms changed since) checks the
+ * size first, the same way, and starts once that passes: it was greyed out
+ * until Assess, and a press on it seemed to do nothing. The download always
+ * matches the estimate shown.
  */
 class DownloadZoneDialog(
     private val context: Context,
@@ -77,21 +79,21 @@ class DownloadZoneDialog(
         val statusLabel = TextView(context).apply {
             textSize = 13f
             setTextColor(palette.secondaryText)
-            text = "Tap Assess to see how big the download is. Nothing is downloaded yet."
+            text = "Tap Assess to see how big the download is, or Download to check that and start. Nothing is downloaded yet."
             setPadding(0, 0, 0, context.dp(12))
         }
         body.addView(statusLabel)
 
         lateinit var confirmButton: Button
+        lateinit var assessButton: Button
 
         // The range the shown estimate is for: Download only ever starts this range.
         var assessedRange: IntRange? = null
 
         fun resetToUnassessed() {
             assessedRange = null
-            confirmButton.isEnabled = false
             statusLabel.setTextColor(palette.secondaryText)
-            statusLabel.text = "Zoom range changed — tap Assess again."
+            statusLabel.text = "Zoom range changed. Tap Assess to see the size again, or Download to check it and start."
         }
 
         val zoomChangedWatcher = object : TextWatcher {
@@ -102,48 +104,64 @@ class DownloadZoneDialog(
         minZoomInput.addTextChangedListener(zoomChangedWatcher)
         maxZoomInput.addTextChangedListener(zoomChangedWatcher)
 
-        val assessButton = Button(context).apply {
-            text = "Assess"
-            applySecondaryStyle(palette)
-            setOnClickListener {
-                val zoomRange = readZoomRange(minZoomInput.text.toString(), maxZoomInput.text.toString())
-                if (zoomRange == null) {
+        fun start(zoomRange: IntRange) {
+            dialog.dismiss()
+            onConfirm(zoomRange)
+        }
+
+        /** Checks the size for [zoomRange]; with [thenDownload] the download starts once it passes. */
+        fun assess(zoomRange: IntRange, thenDownload: Boolean) {
+            assessButton.isEnabled = false
+            confirmButton.isEnabled = false
+            assessButton.text = "Assessing…"
+            statusLabel.setTextColor(palette.secondaryText)
+            statusLabel.text = if (thenDownload) "Checking the size before downloading…" else "Checking a few tiles…"
+            onAssess(
+                zoomRange,
+                { message ->
+                    assessButton.isEnabled = true
+                    confirmButton.isEnabled = true
+                    // The fields changed while sampling: this estimate is for a range no longer shown.
+                    if (readZoomRange(minZoomInput.text.toString(), maxZoomInput.text.toString()) != zoomRange) {
+                        assessButton.text = "Assess"
+                        return@onAssess
+                    }
+                    assessedRange = zoomRange
+                    assessButton.text = "Re-assess"
+                    statusLabel.setTextColor(palette.secondaryText)
+                    statusLabel.text = message
+                    // Not if the screen was closed while checking: that was a change of mind.
+                    if (thenDownload && dialog.isShowing) start(zoomRange)
+                },
+                { message ->
+                    assessButton.isEnabled = true
+                    confirmButton.isEnabled = true
+                    assessButton.text = "Assess"
+                    statusLabel.setTextColor(palette.destructive)
+                    statusLabel.text = message
+                }
+            )
+        }
+
+        fun press(download: Boolean) {
+            val shown = readZoomRange(minZoomInput.text.toString(), maxZoomInput.text.toString())
+            when (val action = pressAction(download, assessedRange, shown)) {
+                PressAction.BadZooms -> {
                     statusLabel.setTextColor(palette.destructive)
                     statusLabel.text = "Zooms run 0–${WebMercatorTiles.MAX_SANE_ZOOM}, min no higher than max."
-                    return@setOnClickListener
                 }
-
-                isEnabled = false
-                text = "Assessing…"
-                statusLabel.setTextColor(palette.secondaryText)
-                statusLabel.text = "Checking a few tiles…"
-                onAssess(
-                    zoomRange,
-                    { message ->
-                        isEnabled = true
-                        // The fields changed while sampling: this estimate is for a range no longer shown.
-                        if (readZoomRange(minZoomInput.text.toString(), maxZoomInput.text.toString()) != zoomRange) {
-                            text = "Assess"
-                            return@onAssess
-                        }
-                        assessedRange = zoomRange
-                        text = "Re-assess"
-                        statusLabel.setTextColor(palette.secondaryText)
-                        statusLabel.text = message
-                        confirmButton.isEnabled = true
-                    },
-                    { message ->
-                        isEnabled = true
-                        text = "Assess"
-                        statusLabel.setTextColor(palette.destructive)
-                        statusLabel.text = message
-                        confirmButton.isEnabled = false
-                    }
-                )
+                is PressAction.Start -> start(action.zooms)
+                is PressAction.Assess -> assess(action.zooms, action.thenDownload)
             }
         }
 
-        // Looked tappable while disabled, so tapping it before Assess seemed to do nothing.
+        assessButton = Button(context).apply {
+            text = "Assess"
+            applySecondaryStyle(palette)
+            setOnClickListener { press(download = false) }
+        }
+
+        // Shown faded only while a check is running: otherwise a press always does something.
         confirmButton = object : AppCompatButton(context) {
             override fun setEnabled(enabled: Boolean) {
                 super.setEnabled(enabled)
@@ -152,14 +170,7 @@ class DownloadZoneDialog(
         }.apply {
             text = "Download"
             applyPrimaryStyle(palette)
-            isEnabled = false
-            setOnClickListener {
-                val zoomRange = assessedRange
-                    ?.takeIf { it == readZoomRange(minZoomInput.text.toString(), maxZoomInput.text.toString()) }
-                    ?: return@setOnClickListener
-                dialog.dismiss()
-                onConfirm(zoomRange)
-            }
+            setOnClickListener { press(download = true) }
         }
 
         val buttonRow = LinearLayout(context).apply {
@@ -187,11 +198,34 @@ class DownloadZoneDialog(
         setSingleLine(true)
     }
 
-    private fun readZoomRange(minText: String, maxText: String): IntRange? {
-        val min = minText.toIntOrNull() ?: return null
-        val max = maxText.toIntOrNull() ?: return null
-        if (min < 0 || max > WebMercatorTiles.MAX_SANE_ZOOM || min > max) return null
-        return min..max
+    /** What a press on Assess or Download does. */
+    sealed interface PressAction {
+        /** The zoom fields don't make a range: say so. */
+        data object BadZooms : PressAction
+        /** Check the size for [zooms], and with [thenDownload] start once it passes. */
+        data class Assess(val zooms: IntRange, val thenDownload: Boolean) : PressAction
+        /** The estimate shown is for [zooms]: start. */
+        data class Start(val zooms: IntRange) : PressAction
+    }
+
+    companion object {
+        /**
+         * What a press does: Download with an estimate for the zooms [shown] starts; Download
+         * without one (never assessed, or the zooms changed since) checks the size first and
+         * then starts; Assess always checks. [shown] is null when the fields aren't a range.
+         */
+        fun pressAction(download: Boolean, assessed: IntRange?, shown: IntRange?): PressAction = when {
+            shown == null -> PressAction.BadZooms
+            download && assessed == shown -> PressAction.Start(shown)
+            else -> PressAction.Assess(shown, thenDownload = download)
+        }
+
+        internal fun readZoomRange(minText: String, maxText: String): IntRange? {
+            val min = minText.trim().toIntOrNull() ?: return null
+            val max = maxText.trim().toIntOrNull() ?: return null
+            if (min < 0 || max > WebMercatorTiles.MAX_SANE_ZOOM || min > max) return null
+            return min..max
+        }
     }
 }
 
