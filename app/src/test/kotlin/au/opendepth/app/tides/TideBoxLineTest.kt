@@ -40,7 +40,7 @@ class TideBoxLineTest {
 
     @Test
     fun `the box line is for show only and needs the tides' credit on the chart`() {
-        val source = File("src/main/kotlin/au/opendepth/app/tides/TideFeature.kt").readText()
+        val source = File("src/main/kotlin/au/opendepth/app/tides/TideFeature.kt").readText().replace("\r\n", "\n")
         val start = source.indexOf("fun boxLine(")
         assertTrue(start >= 0)
         val body = source.substring(start, source.indexOf("\n    }\n", start))

@@ -14,9 +14,9 @@ data class Waypoint(
     var photos: MutableList<WaypointPhoto>? = null,
     /** The group it is filed under ("Reef", "Ramps"), or null; see [au.opendepth.app.data.WaypointGroups]. */
     var group: String? = null,
-    /** When it was made, in ms; null in waypoints saved before 1.6.4, which list in the order added. */
+    /** When it was made, in ms; null in waypoints saved before 1.6.3, which list in the order added. */
     var created: Long? = null,
-    /** When it was last changed, in ms; null in waypoints saved before 1.6.4. */
+    /** When it was last changed, in ms; null in waypoints saved before 1.6.3. */
     var updated: Long? = null
 ) {
     companion object {

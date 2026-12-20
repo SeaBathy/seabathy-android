@@ -25,7 +25,7 @@ class MeasureSummaryTest {
     private val whitsundays = listOf(RoutePoint(-20.30, 148.90), RoutePoint(-20.25, 148.95))
     private val short = listOf(RoutePoint(-33.85, 151.30), RoutePoint(-33.8504, 151.3003))
 
-    /** The card's text before 1.6.4, kept here to prove the first line reads the same. */
+    /** The card's text before 1.6.3, kept here to prove the first line reads the same. */
     private fun oldSummary(points: List<RoutePoint>): String {
         val nauticalMiles = GeoMath.totalNm(points.map { it.lat to it.lng })
         val bearing = GeoMath.bearingDegrees(points[points.size - 2], points.last())

@@ -17,7 +17,7 @@ object SatelliteCredits {
 
     /**
      * The credit for a satellite sea temperature from [source] ([SatelliteGrid.MUR] or a backup):
-     * MUR's when it wasn't recorded (pictures saved before 1.6.4), as the app credited them then.
+     * MUR's when it wasn't recorded (pictures saved before 1.6.3), as the app credited them then.
      */
     fun seaTemp(source: String?): String = when (source) {
         SatelliteGrid.CORAL_TEMP -> CORAL_TEMP_SST
@@ -43,7 +43,7 @@ object SatelliteCredits {
      * The credits for [satellites] (the observed ones: the ocean model's sea level is credited
      * while its paths show). Water clarity is Copernicus Marine's, or NASA's when that can't be had:
      * both are credited for a picture saved before the app noted which. Chlorophyll is Copernicus
-     * Marine's when it says so, else NOAA's blend (as every one saved before 1.6.4 was).
+     * Marine's when it says so, else NOAA's blend (as every one saved before 1.6.3 was).
      */
     fun of(satellites: Map<SatelliteKind, SatelliteGrid>): List<String> = buildList {
         val clarity = satellites[SatelliteKind.WATER_CLARITY]

@@ -245,7 +245,7 @@ class SyncMergeTest {
 
     @Test
     fun `old records with the same time but different copies are reported, even on the first sync`() {
-        // Saved before 1.6.4: no edit time on either device, so the higher device id's copy is kept.
+        // Saved before 1.6.3: no edit time on either device, so the higher device id's copy is kept.
         fun old(name: String) = Waypoint(id = "1", name = name, lat = -27.95, lng = 153.43)
         val onB = SyncMerge.merge(local("b", waypoints = listOf(old("Reef A, new notes"))), listOf(file("c", listOf(old("Reef A")))), lastImport = 0L, now = now)
         assertEquals("Reef A", onB.waypoints.items.single().name)
@@ -253,7 +253,7 @@ class SyncMergeTest {
         // The device whose copy was kept has nothing overwritten.
         val onC = SyncMerge.merge(local("c", waypoints = listOf(old("Reef A"))), listOf(file("b", listOf(old("Reef A, new notes")))), lastImport = 0L, now = now)
         assertEquals(0, onC.conflicts)
-        // A track renamed differently on each device before 1.6.4: both count from the same end time.
+        // A track renamed differently on each device before 1.6.3: both count from the same end time.
         val t = SyncMerge.merge(local("b", tracks = listOf(track("t", "Morning", 0L))), listOf(file("c", tracks = listOf(track("t", "Trip", 0L)))), 0L, now)
         assertEquals("Trip", t.tracks.items.single().name)
         assertEquals("1 track was changed on two devices: the newer change was kept", SyncMerge.conflictMessage(t))

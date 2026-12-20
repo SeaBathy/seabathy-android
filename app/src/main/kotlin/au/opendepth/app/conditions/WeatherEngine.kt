@@ -907,7 +907,7 @@ class WeatherEngine(
      * there are for the block [b] and reach the days wanted: then only the wind is downloaded.
      * Anything not known (the sea models' status, what was seen at the last download) says no.
      * Nor when they don't reach back over the time bar's past hours ([ConditionsClient.MAP_PAST_HOURS]):
-     * one saved with only a few (by the alerts, or before 1.6.4) would leave the hindcast's sea blank.
+     * one saved with only a few (by the alerts, or before 1.6.3) would leave the hindcast's sea blank.
      */
     private fun seaIsLatest(old: ConditionsArea, id: String, b: DoubleArray, s: WeatherSettings, now: Long): Boolean {
         val forecast = old.forecast ?: return false

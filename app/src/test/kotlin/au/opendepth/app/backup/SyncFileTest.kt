@@ -86,7 +86,7 @@ class SyncFileTest {
         assertEquals(listOf("ok"), f.waypoints.map { it.id })
         assertEquals(listOf("good.jpg"), f.waypoints.single().photos!!.map { it.file })
         assertEquals(listOf("t2"), f.tracks.map { it.id })
-        // A track saved before 1.6.4 has no change times: they read as 0.
+        // A track saved before 1.6.3 has no change times: they read as 0.
         assertEquals(0L, f.tracks.single().updated)
         assertEquals(listOf("c"), f.catches.map { it.id })
         assertNull(f.catches.single().photo)

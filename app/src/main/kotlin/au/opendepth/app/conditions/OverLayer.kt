@@ -53,7 +53,7 @@ enum class OverChoice(val label: String) {
     }
 
     companion object {
-        /** The saved choice, [MATCHING] when there's none (as before 1.6.4) or it isn't known. */
+        /** The saved choice, [MATCHING] when there's none (as before 1.6.3) or it isn't known. */
         fun of(saved: String?): OverChoice = entries.firstOrNull { it.name == saved } ?: MATCHING
 
         /** The temperature lines a map has of its own. */

@@ -55,7 +55,7 @@ data class ListOrigin(val lat: Double, val lng: Double, val label: String) {
 /**
  * The waypoints listed for a search, a group and an order. [from] is where "Nearest" measures
  * from; with none the list keeps the order added. Ties keep the order added. Waypoints from before
- * 1.6.4 have no time made, so "Newest first" puts them after the rest, the last added first.
+ * 1.6.3 have no time made, so "Newest first" puts them after the rest, the last added first.
  * Pure, unit-tested.
  */
 internal fun waypointListing(

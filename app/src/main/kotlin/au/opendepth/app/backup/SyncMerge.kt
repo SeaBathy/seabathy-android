@@ -14,7 +14,7 @@ import au.opendepth.app.track.TrackSummary
  * deleted. A deletion newer than an edit removes the record; an edit newer than a deletion brings
  * it back. Equal times go to the higher device id, then to the deletion. A conflict is a record
  * changed here since the last sync whose newer version came from another device, or one that
- * differs from another device's copy with the same time (waypoints and tracks saved before 1.6.4
+ * differs from another device's copy with the same time (waypoints and tracks saved before 1.6.3
  * carry no edit time, so which is newer can't be told): either way this device's copy was replaced.
  * Records are compared as [SyncFile] reads them, so a copy tidied on its way through the folder
  * isn't taken for a change.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.4 — 2026-12-19
+## 1.6.3 — 2026-12-20
 
 - **Time zone for times.** Settings > Tides and sea conditions > Time zone for times shown: this
   phone's (as before), UTC or any zone; tide, forecast, alert and route times follow it. When it
@@ -200,7 +200,7 @@
   The Map key (beside Settings in the Layers drawer, or tap the sea conditions' colour key) shows
   what each colour, line and mark on the chart means, in the same colours the chart uses.
 
-## 1.6.3 — 2026-12-17
+Tides:
 
 - **Tide gauges built in.** About 3,000 tide gauges worldwide now come with the app, each with
   its tide constants (TICON-4, CC BY 4.0). Within 10 km of one the tides are worked out on the phone

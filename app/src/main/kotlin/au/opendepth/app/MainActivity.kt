@@ -1617,7 +1617,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * What a photo is being taken for, while the camera is open: [PHOTO_FOR_WAYPOINT] or
-     * [PHOTO_FOR_CATCH] and its id (a waypoint's id alone, saved before 1.6.4), and the file.
+     * [PHOTO_FOR_CATCH] and its id (a waypoint's id alone, saved before 1.6.3), and the file.
      */
     private var photoFor: Pair<String, java.io.File>? = null
 

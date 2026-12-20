@@ -23,12 +23,12 @@ data class TrackSummary(
     val movingMillis: Long,
     val maxSpeedMs: Double,
     val pointCount: Int,
-    /** When it was last renamed, ms; 0 if never (or saved before 1.6.4). */
+    /** When it was last renamed, ms; 0 if never (or saved before 1.6.3). */
     val renamed: Long = 0L,
-    /** When this entry last changed (saved, renamed or synced in), ms; 0 when saved before 1.6.4. */
+    /** When this entry last changed (saved, renamed or synced in), ms; 0 when saved before 1.6.3. */
     val updated: Long = 0L
 ) {
-    /** When it last changed, for sync: a track saved before 1.6.4 counts from its end. */
+    /** When it last changed, for sync: a track saved before 1.6.3 counts from its end. */
     val changedMillis: Long get() = maxOf(updated, renamed, endMillis)
 
     val averageSpeedMs: Double get() = if (movingMillis > 0) distanceM / (movingMillis / 1000.0) else 0.0
