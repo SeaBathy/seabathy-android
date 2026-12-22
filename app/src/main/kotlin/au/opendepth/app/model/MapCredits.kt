@@ -3,9 +3,10 @@ package au.opendepth.app.model
 /**
  * One credit for something on the chart: what it is the credit of ([name]:
  * a layer's own name, or what a built-in set of data is), and the wording
- * its owner asks for ([text]).
+ * its owner asks for ([text]). [depths]: it is the credit of a depth file on the chart.
+ * [inView]: what it credits is on the part of the chart on screen (true when that isn't known).
  */
-data class MapCredit(val group: Group, val name: String, val text: String) {
+data class MapCredit(val group: Group, val name: String, val text: String, val depths: Boolean = false, val inView: Boolean = true) {
     enum class Group { BASEMAP, LAYER, BUILT_IN }
 }
 
@@ -47,42 +48,71 @@ object MapCredits {
             .joinToString(SEPARATOR)
 
     /**
-     * Words that keep a credit in the short line ([compactLine]), from each provider's terms:
-     * OpenStreetMap and the map built from it (OSM's attribution guidelines: visible on the
-     * map), EOX (its credit "clearly visible" wherever its pictures show), Open-Meteo (credit
-     * next to where its data shows) and Copernicus (the Copernicus Marine licence, and the
-     * "contains modified Copernicus Sentinel data" notice). The rest are CC BY or public
-     * domain: credited "in any reasonable manner", the full list one tap away.
-     */
-    private val ALWAYS_SHOWN = listOf("OpenStreetMap", "OpenMapTiles", "OpenFreeMap", "EOX", "Open-Meteo", "Copernicus")
-
-    /**
-     * The short credit line the full one ([line]) shrinks to a few seconds after it changes,
-     * or once the chart is moved, as OSM's attribution guidelines allow: "Not for navigation",
-     * the basemap's credit, the credits in [ALWAYS_SHOWN] (the sea conditions' named
-     * shortly), then how many more there are and "ⓘ". Tapping it shows the full list.
+     * The line on the chart: "Not for navigation", then the short names of whose data is on screen
+     * and "ⓘ": one line on most phones. Tapping it shows every credit in full with links.
+     *
+     * What each owner asks for decides what is in it (terms read 2026-12-22):
+     * - OpenStreetMap: "© OpenStreetMap" in sight without a tap, the licence one tap away.
+     * - OpenMapTiles: "© OpenMapTiles" in the corner of the map. OpenFreeMap's own name is optional.
+     * - EOX and the "contains modified Copernicus Sentinel data" notice of other satellite pictures:
+     *   the whole sentence, wherever the picture is shown; so only while it is on screen.
+     * - Open-Meteo: named by its data (the sea card also carries its credit), and Copernicus Marine.
+     * - CC BY and the rest: "in any reasonable manner", which may be a link to the full credit.
+     * - A basemap somebody added themselves: the credit they typed, as it is.
      */
     fun compactLine(credits: List<MapCredit>): String {
-        val all = credits.flatMap { c -> c.text.split("; ").map { c.group to it.trim() } }
-            .filter { it.second.isNotEmpty() }
-            .distinctBy { it.second }
-        val (kept, hidden) = all.partition { (group, text) -> group == MapCredit.Group.BASEMAP || ALWAYS_SHOWN.any { it in text } }
-        val end = if (hidden.isEmpty()) "ⓘ" else "+${hidden.size} more ⓘ"
-        return (listOf(NOT_FOR_NAVIGATION) + kept.map { shortened(it.second) }.distinct() + end).joinToString(SEPARATOR)
-    }
-
-    /** The sea conditions' long credit, by the names that must stay in sight; anything else as it is. */
-    private fun shortened(text: String): String {
-        if (!text.startsWith(SEA_PREFIX)) return text
-        val names = buildList {
-            if ("Open-Meteo" in text) add("Open-Meteo")
-            if ("Copernicus Marine" in text) add("Copernicus Marine")
-            if ("Copernicus Sentinel" in text) add("contains modified Copernicus Sentinel data")
+        val sentences = linkedSetOf<String>()
+        val depths = linkedSetOf<String>()
+        val names = linkedSetOf<String>()
+        val base = linkedSetOf<String>()
+        fun parts(c: MapCredit) = c.text.split("; ").map { it.trim() }.filter { it.isNotEmpty() }
+        // The layers come bottom first; the depths on top are the ones being looked at.
+        credits.asReversed().filter { it.depths && it.inView }.forEach { c -> parts(c).filter { !isSentence(it) }.forEach { depths += shortDepths(it) } }
+        for (c in credits) for (part in parts(c)) when {
+            c.group == MapCredit.Group.BASEMAP -> base += if ("OpenMapTiles" in part) "© OpenMapTiles © OpenStreetMap" else part
+            !c.inView -> Unit
+            c.group == MapCredit.Group.LAYER && isSentence(part) -> sentences += part
+            c.depths -> Unit
+            else -> names += NAMED.filter { (word, _) -> word in part }.map { it.second }
         }
-        return SEA_PREFIX + names.joinToString(", ") + " and others"
+        if (base.any { "OpenStreetMap" in it }) names -= OSM
+        return buildList {
+            add(NOT_FOR_NAVIGATION)
+            addAll(base)
+            addAll(sentences)
+            (depths.take(DEPTHS_SHOWN) + names).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(", ")) }
+        }.joinToString(SEPARATOR) + " ⓘ"
     }
 
-    private const val SEA_PREFIX = "Sea: "
+    private const val OSM = "© OpenStreetMap"
+
+    /** Owners named on the chart whenever their data is on it. */
+    private val NAMED = listOf("OpenStreetMap" to OSM, "Open-Meteo" to "Open-Meteo", "Copernicus" to "Copernicus")
+
+    /** A satellite picture's credit that its owner wants whole on the map. */
+    private fun isSentence(text: String) = "EOX" in text || "opernicus Sentinel" in text
+
+    /** Whose depths these are, in a word or two; a file's own unknown credit is kept, cut if it is long. */
+    private fun shortDepths(text: String): String {
+        DEPTH_NAMES.firstOrNull { (word, _) -> word in text }?.let { return it.second }
+        val own = text.removePrefix("Depths:").removePrefix("Depths (estimate):").trim()
+        return if (own.length <= OWN_CREDIT_CHARS) own else own.take(OWN_CREDIT_CHARS).trimEnd() + "…"
+    }
+
+    /** In this order: IMAS's credit names AusSeabed too. */
+    private val DEPTH_NAMES = listOf(
+        "GMRT" to "GMRT", "IMAS" to "IMAS", "NOAA" to "NOAA", "EMODnet" to "EMODnet", "Land Information New Zealand" to "LINZ",
+        "Digital Earth Pacific" to "Digital Earth Pacific", "Canadian Hydrographic" to "CHS", "NONNA" to "CHS",
+        "AusSeabed" to "AusSeabed", "Geoscience Australia" to "Geoscience Australia"
+    )
+    private const val OWN_CREDIT_CHARS = 40
+
+    /** Depth sources named in the line; more than this are one tap away with the rest. */
+    private const val DEPTHS_SHOWN = 3
+
+    /** Where the licences and owners are, under the full list: the links OpenStreetMap, OpenMapTiles, Open-Meteo and CC BY ask for. */
+    const val LINKS_NOTE = "Licences: https://www.openstreetmap.org/copyright (map data, ODbL) • https://openmaptiles.org • " +
+        "https://open-meteo.com • https://cloudless.eox.at • https://creativecommons.org/licenses/by/4.0/"
 
     /** One heading of the full list, with the credits under it, each on its own line. */
     data class Section(val title: String, val lines: List<String>)

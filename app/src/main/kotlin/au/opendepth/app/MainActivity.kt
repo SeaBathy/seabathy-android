@@ -164,6 +164,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contourLinesDialog: au.opendepth.app.ui.ContourLinesDialog
     private lateinit var chartMakerDialog: au.opendepth.app.ui.ChartMakerDialog
     private lateinit var settingsPanel: SettingsPanel
+    private lateinit var dataSourcesPanel: au.opendepth.app.ui.DataSourcesPanel
     private lateinit var storagePanel: au.opendepth.app.ui.StoragePanel
     private lateinit var xyzDialog: XyzTileDialog
     private lateinit var dataSourceDialog: DataSourceDialog
@@ -704,6 +705,7 @@ class MainActivity : AppCompatActivity() {
         dataSourceDialog = DataSourceDialog(this, panels)
         downloadZoneDialog = DownloadZoneDialog(this, panels)
         settingsPanel = SettingsPanel(this, panels, xyzDialog, dataSourceDialog)
+        dataSourcesPanel = au.opendepth.app.ui.DataSourcesPanel(this, panels, scope)
         storagePanel = au.opendepth.app.ui.StoragePanel(this, panels, scope, clear3dTiles = { terrain3d.clearSavedTiles() },
             clearReefOutlines = { fishing.clearReefOutlines() }, clearSeabedSamples = { fishing.clearSeabedSamples() })
         customBasemapDialog = CustomBasemapDialog(this, panels)
@@ -829,6 +831,9 @@ class MainActivity : AppCompatActivity() {
 
     private var onePositionAskedAt = 0L
 
+    /** Stops that wait when the app closes: Android would otherwise keep the closed screen in memory until a fix came. */
+    private var onePositionWait: android.os.CancellationSignal? = null
+
     /**
      * The phone remembers no position (just restarted, or the GPS hasn't been used): asks Android
      * once for where it is now, without turning the GPS button on, so the sea conditions can follow
@@ -843,7 +848,9 @@ class MainActivity : AppCompatActivity() {
         val provider = listOf(android.location.LocationManager.FUSED_PROVIDER, android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
             .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return
         runCatching {
-            manager.getCurrentLocation(provider, null, mainExecutor) { location ->
+            onePositionWait?.cancel()
+            val wait = android.os.CancellationSignal().also { onePositionWait = it }
+            manager.getCurrentLocation(provider, wait, mainExecutor) { location ->
                 if (location != null && ::conditions.isInitialized) conditions.onLocation(location.latitude, location.longitude)
             }
         }
@@ -941,8 +948,6 @@ class MainActivity : AppCompatActivity() {
             // a chartplotter; tap GPS again to follow.
             map.addOnMoveListener(object : org.maplibre.android.maps.MapLibreMap.OnMoveListener {
                 override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
-                    // Moving the chart shrinks the credit line to its short form (OSM's guidelines allow it on map interaction).
-                    hud.shrinkAttribution()
                     if (gpsController.releaseFollow()) updateGpsButton()
                 }
                 override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
@@ -966,6 +971,7 @@ class MainActivity : AppCompatActivity() {
                     cameraSavedAt = now
                     cameraSettings.saveCameraPosition(position)
                 }
+                styleCoordinator.refreshAttribution()
                 graticule.refresh()
                 // Contour lines are for the part of the chart on screen: worked out again once it rests.
                 overlays.refreshContours()
@@ -1306,6 +1312,7 @@ class MainActivity : AppCompatActivity() {
                     onPositionFormatChanged = ::setPositionFormat,
                     positionExample = { mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude } },
                     onStorage = { storagePanel.show() },
+                    onDataSources = { dataSourcesPanel.show() },
                     onDriftPlanner = { sidePanel.close(); fishingTools.drift.show() },
                     onPlotterExport = { sidePanel.close(); fishingTools.plotter.show() },
                     onCatchLog = { sidePanel.close(); catchLog.showList() },
@@ -1525,6 +1532,7 @@ class MainActivity : AppCompatActivity() {
         navFeature.addStatusChip(catchLog.chip, catchLog::refreshChip)
         scaleBar.bind(before = views.mapAttribution, shown = settingsRepository.loadShowScaleBar())
         hud.onAttributionTapped { creditsPanel.show(styleCoordinator.credits()) }
+        hud.keepCreditsClearOf(listOf(views.routeCard, views.measureCard))
         conditions.bind(
             root = views.mapView.parent as android.view.ViewGroup,
             mapView = views.mapView,
@@ -2354,7 +2362,7 @@ class MainActivity : AppCompatActivity() {
         val depthLayers = overlays.stackTopFirst.filter { overlays.isDepthLayer(it) }
         when {
             depthLayers.isEmpty() ->
-                toast("Load a GeoTIFF depth layer first")
+                toast(if (overlays.isOpeningSaved) "Your layers are still opening: try again in a moment" else "Load a GeoTIFF depth layer first")
 
             depthLayers.size == 1 ->
                 showDepthRampDialog(depthLayers.first())
@@ -2861,6 +2869,7 @@ class MainActivity : AppCompatActivity() {
         terrain3d.close()
         conditions.release()
         gpsController.stop()
+        onePositionWait?.cancel()
         depthQueryJob?.cancel()
         scope.cancel()
         rampFollower.release()

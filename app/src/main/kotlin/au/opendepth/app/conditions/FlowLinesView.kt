@@ -202,9 +202,12 @@ class FlowLinesView(context: Context, private val mapHolder: MapHolder) : View(c
         val field = field ?: return
         // The camera listener says when the map moves; taken now and then anyway, in case it didn't.
         if (transformStale || !haveTransform || ++framesSinceTransform >= TRANSFORM_FRAMES) {
+            val had = haveTransform
+            val a = m00; val b = m01; val c = m10; val d = m11; val e = tx; val f = ty
             haveTransform = takeTransform()
             transformStale = false
             framesSinceTransform = 0
+            if (had && haveTransform && count > 0) spreadAfterZoomOut(a, b, c, d, e, f)
         }
         if (!haveTransform || width == 0 || height == 0) return
         if (count == 0) seed()
@@ -364,8 +367,27 @@ class FlowLinesView(context: Context, private val mapHolder: MapHolder) : View(c
         }
     }
 
-    /** Puts a speck somewhere on screen over the area's water, with no trail yet. */
-    private fun respawn(i: Int) {
+    /**
+     * The map was zoomed out: the specks, spread over what the screen showed before (the old
+     * transform [a]..[f]), would sit bunched up in the middle until they died of age. Enough of
+     * them move to the part of the screen that has just come into view to keep the spread even.
+     */
+    private fun spreadAfterZoomOut(a: Double, b: Double, c: Double, d: Double, e: Double, f: Double) {
+        val oldDet = a * d - b * c
+        val det = m00 * m11 - m01 * m10
+        if (oldDet == 0.0 || !oldDet.isFinite()) return
+        val keep = FlowSpread.keepShare(oldDet, det)
+        if (keep >= 1.0) return
+        for (i in 0 until count) {
+            if (length[i] == 0 || random.nextDouble() < keep) continue
+            respawn(i) { x, y -> !FlowSpread.onScreen(a * x + b * y + e, c * x + d * y + f, width, height) }
+            // Part way through their lives, so the moved ones don't all fade together later.
+            if (length[i] > 0) ages[i] = random.nextInt((lifetimes[i] / 2).coerceAtLeast(1))
+        }
+    }
+
+    /** Puts a speck somewhere on screen over the area's water ([where] holds, given longitude and northing), with no trail yet. */
+    private inline fun respawn(i: Int, where: (Double, Double) -> Boolean = { _, _ -> true }) {
         lifetimes[i] = MIN_LIFE + random.nextInt(MAX_LIFE - MIN_LIFE)
         ages[i] = 0
         head[i] = 0
@@ -380,7 +402,7 @@ class FlowLinesView(context: Context, private val mapHolder: MapHolder) : View(c
                 val y = (-m10 * sx + m00 * sy) / det
                 val lat = latitudeOf(y)
                 val lng = Math.toDegrees(x)
-                if (lat in south..north && lng in west..east && field.at(lat, lng, flow)) {
+                if (lat in south..north && lng in west..east && where(x, y) && field.at(lat, lng, flow)) {
                     trailX[i * TRAIL] = x
                     trailY[i * TRAIL] = y
                     return

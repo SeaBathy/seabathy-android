@@ -205,7 +205,7 @@ object CatchRecords {
 
     /** A survey depth (negative down) as the crosshair reads it: "14.0 m", or "+0.4 m dries" above the datum. */
     fun depthWords(chartDepthM: Double, format: NavFormat): String =
-        if (chartDepthM > 0) "+" + format.depth(chartDepthM) + " dries" else format.depth(-chartDepthM)
+        au.opendepth.app.nav.DepthWords.of(chartDepthM, format)
 
     /** "16 Dec" from "satellite 2026-12-16"; null for the forecast's or a day that can't be read. */
     fun satelliteDay(seaTempFrom: String?): String? {

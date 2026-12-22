@@ -25,7 +25,13 @@ object GpxImporter {
     )
     data class ImportedRoute(val name: String?, val points: List<RoutePoint>)
     data class ImportedTrack(val name: String?, val points: List<TrackPoint>)
-    data class Result(val waypoints: List<ImportedWaypoint>, val routes: List<ImportedRoute>, val tracks: List<ImportedTrack>)
+    /** [skipped] counts the points left out because their position is missing or impossible. */
+    data class Result(
+        val waypoints: List<ImportedWaypoint>,
+        val routes: List<ImportedRoute>,
+        val tracks: List<ImportedTrack>,
+        val skipped: Int = 0
+    )
 
     fun parse(input: InputStream): Result {
         val factory = DocumentBuilderFactory.newInstance().apply {
@@ -38,17 +44,20 @@ object GpxImporter {
             isExpandEntityReferences = false
         }
         val document = runCatching { factory.newDocumentBuilder().parse(input) }
-            .getOrElse { throw IOException("This file isn't valid GPX (${it.message})") }
+            .getOrElse { throw IOException("This GPX file is damaged or incomplete. Export it again and retry.", it) }
         val root = document.documentElement
         if (root == null || root.localNameOrTag() != "gpx") throw IOException("This file isn't GPX")
 
+        var skipped = 0
+        fun Element.place(): Pair<Double, Double>? = latLng().also { if (it == null) skipped++ }
+
         val waypoints = root.childElements("wpt").mapNotNull { wpt ->
-            val (lat, lng) = wpt.latLng() ?: return@mapNotNull null
+            val (lat, lng) = wpt.place() ?: return@mapNotNull null
             ImportedWaypoint(wpt.childText("name"), wpt.childText("desc") ?: wpt.childText("cmt"), lat, lng, groupFromType(wpt.childText("type")))
         }
         val routes = root.childElements("rte").mapNotNull { rte ->
             val points = rte.childElements("rtept").mapNotNull { pt ->
-                val (lat, lng) = pt.latLng() ?: return@mapNotNull null
+                val (lat, lng) = pt.place() ?: return@mapNotNull null
                 RoutePoint(lat, lng, pt.childText("name"))
             }
             if (points.size < 2) null else ImportedRoute(rte.childText("name"), points)
@@ -57,7 +66,7 @@ object GpxImporter {
             val points = mutableListOf<TrackPoint>()
             trk.childElements("trkseg").forEach { seg ->
                 val segment = seg.childElements("trkpt").mapNotNull { pt ->
-                    val (lat, lng) = pt.latLng() ?: return@mapNotNull null
+                    val (lat, lng) = pt.place() ?: return@mapNotNull null
                     TrackPoint(pt.childText("time")?.let(::parseTime) ?: 0L, lat, lng)
                 }
                 // A later <trkseg> (a pause, or lost GPS) starts a new line, not a jump across.
@@ -65,7 +74,7 @@ object GpxImporter {
             }
             if (points.size < 2) null else ImportedTrack(trk.childText("name"), points)
         }
-        return Result(waypoints, routes, tracks)
+        return Result(waypoints, routes, tracks, skipped)
     }
 
     /**

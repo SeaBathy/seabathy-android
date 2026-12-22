@@ -22,6 +22,10 @@ class MapCreditsPanel(private val panels: PanelDialogs) {
         }
         body.addView(panels.caption(MapCredits.NOT_FOR_NAVIGATION_NOTE, topPaddingDp = 14))
         body.addView(panels.caption(MapCredits.ALL_SOURCES_NOTE, topPaddingDp = 0))
+        body.addView(panels.caption(MapCredits.LINKS_NOTE, topPaddingDp = 0).also {
+            it.setLinkTextColor(AppTheme.palette.accent)
+            android.text.util.Linkify.addLinks(it, android.text.util.Linkify.WEB_URLS)
+        })
         panels.showPanel(MapCredits.PANEL_TITLE, body)
         // A panel draws any text that reads like "remove" or "delete" as a warning; a layer's
         // name or a credit may happen to, and is neither.

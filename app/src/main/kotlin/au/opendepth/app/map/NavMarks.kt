@@ -34,8 +34,8 @@ class NavMarksController(private val mapHolder: MapHolder) {
 
     fun addTo(style: Style) {
         NavMarkIcons.KEYS.forEach { key -> style.addImage(key, NavMarkIcons.draw(key)) }
-        style.addSource(GeoJsonSource(LINES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
-        style.addSource(GeoJsonSource(MARKS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        style.addSource(emptySource(LINES_SOURCE))
+        style.addSource(emptySource(MARKS_SOURCE))
         dataGiven = false
         val shown = if (visible) Property.VISIBLE else Property.NONE
         val areaKinds = Expression.literal(arrayOf("area_anchorage", "area_mooring", "area_marina", "area_channel"))

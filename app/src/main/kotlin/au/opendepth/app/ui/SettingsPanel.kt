@@ -78,6 +78,7 @@ class SettingsPanel(
         val positionExample: () -> Pair<Double, Double>? = { null },
         /** Opens the Storage screen: what the app keeps on the phone. */
         val onStorage: () -> Unit = {},
+        val onDataSources: () -> Unit = {},
         /** Opens the drift planner over the chart. */
         val onDriftPlanner: (() -> Unit)? = null,
         /** Saves what's on the chart as a GPX file for a chartplotter. */
@@ -618,6 +619,12 @@ class SettingsPanel(
                 body,
                 panels.row("Storage", "What the app keeps on this phone") {
                     callbacks.onStorage()
+                }
+            )
+            panels.addRow(
+                body,
+                panels.row("Data sources", "Where the free data comes from, and what is working now") {
+                    callbacks.onDataSources()
                 }
             )
             body.addView(

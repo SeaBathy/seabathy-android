@@ -113,7 +113,9 @@ class LayerImportCoordinator(
                         "importGeoTiff SUCCESS: file=${imported.displayName} " +
                             "elapsedMs=${System.currentTimeMillis() - importStart}"
                     )
-                    val id = overlays.addGeoTiff(imported)
+                    // A depth file made by SeaBathy or BathyPicker says inside whose data it is: shown like any other credit.
+                    val credit = withContext(Dispatchers.IO) { importer.creditIn(imported) }
+                    val id = overlays.addGeoTiff(imported, credit)
                     val source = imported.sourceUri
                     // The same document copied in before and changed since (exported again): the new
                     // copy replaces the old layer, so picking it again never stacks a second one.

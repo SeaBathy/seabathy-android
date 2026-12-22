@@ -99,6 +99,18 @@ object HelmRules {
         null -> baseStart to baseEnd
     }
 
+    /**
+     * How wide the route and measure cards are with a phone on its side: half the screen, less
+     * room for the crosshair in the middle. Null for the full width (upright, or a tablet, whose
+     * cards leave the middle of the chart clear anyway).
+     */
+    fun cardWidthDp(landscape: Boolean, screenWidthDp: Int, screenHeightDp: Int): Int? =
+        if (landscape && screenHeightDp in 1 until PHONE_HEIGHT_DP && screenWidthDp >= MIN_SPLIT_DP) screenWidthDp / 2 - CROSSHAIR_ROOM_DP else null
+
+    private const val CROSSHAIR_ROOM_DP = 24
+    /** Narrower than this, half the screen is too little for the card's buttons. */
+    private const val MIN_SPLIT_DP = 620
+
     /** The rail's full width: its own and the system bar or camera cutout on its [side] (it runs under them). */
     fun railWidth(railPx: Int, edgeLeft: Int, edgeRight: Int, side: RailSide): Int =
         railPx + if (side == RailSide.LEFT) edgeLeft else edgeRight
@@ -181,6 +193,7 @@ class HelmLayout(
     /** Arranges the bar for [config]: the rail on the chosen side, or the top bar. */
     fun apply(config: Configuration) {
         val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        fitCards(config, landscape)
         val wanted = if (HelmRules.useRail(setting, landscape, config.screenHeightDp)) side else null
         if (wanted == frame.railSide) return
         // Kept before the frame changes: its listeners size the bar for the rail ([fitWidth]),
@@ -190,6 +203,21 @@ class HelmLayout(
         if (wanted == null) toTopBar() else toRail(wanted, config)
         hud.railMode = wanted != null
         ViewCompat.requestApplyInsets(root)
+    }
+
+    /**
+     * With a phone on its side the route and measure cards take the half of the screen away from
+     * the rail, not its whole width: laid right across they covered the middle of the chart, where
+     * the crosshair is and the next point goes.
+     */
+    private fun fitCards(config: Configuration, landscape: Boolean) {
+        val widthDp = HelmRules.cardWidthDp(landscape, config.screenWidthDp, config.screenHeightDp)
+        for (card in listOf(views.routeCard, views.measureCard)) {
+            val params = card.layoutParams as CoordinatorLayout.LayoutParams
+            params.width = if (widthDp == null) ViewGroup.LayoutParams.MATCH_PARENT else activity.dp(widthDp)
+            params.gravity = Gravity.BOTTOM or if (side == RailSide.RIGHT) Gravity.START else Gravity.END
+            card.layoutParams = params
+        }
     }
 
     fun changeSetting(value: SidewaysLayout) {

@@ -53,6 +53,12 @@ class FishingTools(
     val structure = StructureFeature(activity, panels, mapHolder, scope, object : StructureFeature.Callbacks {
         override fun depthUnit() = callbacks.units().depth
         override fun depthSource(layerId: String) = overlays.depthSourceFor(layerId)
+        override fun whenOpen(layer: au.opendepth.app.model.OverlayLayer, then: (au.opendepth.app.model.OverlayLayer, () -> Unit) -> Unit): Boolean {
+            val opening = overlays.isAsleep(layer.id)
+            return overlays.whenAwake(layer.id, au.opendepth.app.map.LayerUse.STRUCTURE, then).also {
+                if (it && opening) callbacks.toast("Opening ${layer.name}…")
+            }
+        }
         override fun tileZoom(layerId: String) = overlays.depthTileZoom(layerId)
         override fun closeSidePanel() = callbacks.closeSidePanel()
         override fun stopFollowing() = callbacks.stopFollowing()

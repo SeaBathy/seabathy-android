@@ -23,7 +23,7 @@ class ChartHud(private val views: MainViews) {
         views.coordinates.setTextColor(
             parseColorOrDefault(settings.coordinateColor, accent)
         )
-        views.coordinates.textSize = settings.coordinateTextSize
+        fitCoordinates()
         views.railCoords.setTextColor(parseColorOrDefault(settings.coordinateColor, accent))
         // A small label beside the side rail: no bigger than the bar's readout.
         views.railCoords.textSize = minOf(settings.coordinateTextSize, RAIL_COORDS_MAX_SP)
@@ -48,47 +48,81 @@ class ChartHud(private val views: MainViews) {
         // Called for every frame of a move: setting the same text again still lays the screen out again.
         val text = CoordinateFormatter.format(lat, lng)
         val view = if (railMode) views.railCoords else views.coordinates
-        if (view.text?.toString() != text) view.text = text
-    }
-
-    private var fullCredits = ""
-    private var shortCredits = ""
-    private var creditsInFull = false
-    private val shrinkCredits = Runnable {
-        creditsInFull = false
-        views.mapAttribution.text = shortCredits
-    }
-
-    /**
-     * The credit line: in [full] when what it credits changes (the map first shows, a layer is
-     * turned on), then [short] after [CREDITS_FULL_MS] or once the chart is moved
-     * ([shrinkAttribution]), as OSM's attribution guidelines allow. The short line still names
-     * OpenStreetMap and the sources whose terms ask to be seen ([MapCredits.compactLine]);
-     * tapping either shows the full list. Screen readers always get the full line.
-     */
-    fun showAttribution(full: String, short: String) {
-        val line = views.mapAttribution
-        val changed = full != fullCredits
-        fullCredits = full
-        shortCredits = short
-        line.contentDescription = "$CREDITS_DESCRIPTION $full"
-        line.visibility = if (full.isBlank()) View.GONE else View.VISIBLE
-        if (changed) {
-            creditsInFull = true
-            line.text = full
-            line.removeCallbacks(shrinkCredits)
-            line.postDelayed(shrinkCredits, CREDITS_FULL_MS)
-        } else if (!creditsInFull) {
-            line.text = short
+        if (view.text?.toString() != text) {
+            view.text = text
+            if (view === views.coordinates && text.length != fittedLength) fitCoordinates()
         }
     }
 
-    /** The chart was moved by hand: the credit line goes short at once. */
-    fun shrinkAttribution() {
-        if (!creditsInFull) return
-        views.mapAttribution.removeCallbacks(shrinkCredits)
-        shrinkCredits.run()
+    /** The length of the text the readout's size was last worked out for, and the width it had. */
+    private var fittedLength = -1
+
+    init {
+        views.coordinates.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+            if (r - l != or - ol) views.coordinates.post { fitCoordinates() }
+        }
     }
+
+    /**
+     * The chosen text size, or as much smaller as keeps a whole coordinate on each line: with the
+     * phone's own text set large the end of it was cut off by the buttons beside it.
+     */
+    private fun fitCoordinates() {
+        val view = views.coordinates
+        val wanted = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, visual.coordinateTextSize, view.resources.displayMetrics)
+        val room = view.width - view.paddingLeft - view.paddingRight
+        val text = view.text?.toString().orEmpty()
+        fittedLength = text.length
+        var size = wanted
+        if (room > 0 && text.isNotEmpty()) {
+            val paint = android.text.TextPaint(view.paint).apply { textSize = wanted }
+            // A coordinate a line: the text wraps at the space between latitude and longitude.
+            val longest = text.split(' ', '\n').maxOf { paint.measureText(it) }
+            if (longest > room) size = wanted * room / longest * 0.98f
+        }
+        if (kotlin.math.abs(view.textSize - size) > 0.5f) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+    }
+
+    /**
+     * The credit line: the [short] line, naming whose data is on screen ([MapCredits.compactLine]);
+     * tapping it shows every credit in full. Screen readers get the [full] line.
+     */
+    fun showAttribution(full: String, short: String) {
+        val line = views.mapAttribution
+        line.contentDescription = "$CREDITS_DESCRIPTION $full"
+        line.visibility = if (full.isBlank()) View.GONE else View.VISIBLE
+        if (line.text.toString() != short) line.text = short
+    }
+
+    /**
+     * Keeps the credit line in sight while one of [cards] is open at the foot of the screen: above a
+     * full-width card, or beside one that leaves room (a phone held sideways). Called once the line
+     * has its place ([onAttributionTapped]).
+     */
+    fun keepCreditsClearOf(cards: List<View>) {
+        val line = views.mapAttribution
+        val root = line.parent as? View ?: return
+        val base = (line.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: return
+        // Half the room for a finger under the text, where nothing is drawn, may go behind the card: the
+        // rest stays above it, so the line can still be tapped.
+        val blank = (line.paddingBottom - line.paddingTop) / 2
+        val place = {
+            val params = line.layoutParams as ViewGroup.MarginLayoutParams
+            val open = cards.filter { it.visibility == View.VISIBLE && it.height > 0 }
+            val beside = open.isNotEmpty() && open.all { it.left > root.width / 3 }
+            val margin = if (open.isEmpty() || beside) base
+                else maxOf(base, open.maxOf { root.height - it.top } + line.context.dp(4) - blank)
+            val room = if (beside) open.minOf { it.left } - params.leftMargin - line.context.dp(8) else Int.MAX_VALUE
+            if (line.maxWidth != room) line.maxWidth = room
+            if (params.bottomMargin != margin) {
+                params.bottomMargin = margin
+                line.layoutParams = params
+            }
+        }
+        root.viewTreeObserver.addOnGlobalLayoutListener { place() }
+        place()
+    }
+
 
     /**
      * Tapping the credit line runs [action] (the full list of credits). The
@@ -166,7 +200,5 @@ class ChartHud(private val views: MainViews) {
         /** Read out before the credit line's own text, saying what a tap on it does. */
         const val CREDITS_DESCRIPTION = "Map and depth credits, tap for the full list."
 
-        /** How long the credit line stays in full after it changes: OSM's guidelines allow it to shrink after five seconds. */
-        const val CREDITS_FULL_MS = 5_000L
     }
 }

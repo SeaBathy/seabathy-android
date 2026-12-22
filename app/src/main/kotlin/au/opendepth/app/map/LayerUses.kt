@@ -12,7 +12,10 @@ enum class LayerUse {
     GO_TO,
 
     /** Making a chart from the layer's depths, from the tap until the chart is made, stopped or the sheet closed. */
-    CHART
+    CHART,
+
+    /** Looking for structure in the layer's depths, from the tap until they have been read. */
+    STRUCTURE
 }
 
 /**

@@ -196,6 +196,7 @@ async function loadGrid() {
     const refit = Boolean(model) && Boolean(model.isolated) !== Boolean(meta.isolated);
     const first = !model;
     model = { ...meta, values };
+    showCredit();
     if (meta.pixelRatio) terrain.setMaxPixelRatio(meta.pixelRatio);
     $('safety-note').hidden = !meta.safety;
     // Opens with the chart's colours and range, so 2D and 3D match.
@@ -439,7 +440,8 @@ function renderMapList() {
 /** The chosen map's credit on screen, as its provider asks (the app names a custom link's server). */
 function showCredit() {
   const d = currentDrape();
-  const text = d ? d.attribution || d.label : '';
+  // Whose depths these are, always, then the map draped on them.
+  const text = [model?.credit, d ? d.attribution || d.label : ''].filter(Boolean).join(' · ');
   $('map-credit').textContent = text;
   $('map-credit').hidden = !text;
 }

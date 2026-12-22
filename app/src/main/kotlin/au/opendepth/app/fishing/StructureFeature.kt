@@ -60,6 +60,11 @@ class StructureFeature(
         fun depthUnit(): DepthUnit
         /** The layer's depths, or null when it has none (or its file is closed). */
         fun depthSource(layerId: String): DepthSource?
+        /**
+         * Runs [then] once the layer's file is open (a layer just turned on is still opening), and
+         * keeps it open until [then] calls the `done` it is given. False when a search of it is already waiting.
+         */
+        fun whenOpen(layer: OverlayLayer, then: (layer: OverlayLayer, done: () -> Unit) -> Unit): Boolean
         /** The finest zoom a large survey's tiles are drawn at. */
         fun tileZoom(layerId: String): Int
         fun closeSidePanel()
@@ -95,6 +100,8 @@ class StructureFeature(
     private var channels: List<ChannelFinder.Line> = emptyList()
     private var channelGrid: ChannelFinder.Prepared? = null
     private var channelJob: Job? = null
+    /** Lets go of the layer being read (does nothing the second time). */
+    private var letGo: (() -> Unit)? = null
     /** The layer searched and the part of the chart, to trace again or clear when the layer goes. */
     private var searched: OverlayLayer? = null
     /** The layer the search under way is reading. */
@@ -216,22 +223,37 @@ class StructureFeature(
             callbacks.toast("Turn ${overlay.name} on to look for structure in it")
             return
         }
+        // A new search stops the one under way, which then lets go of its layer.
+        if (searching == overlay.id) job?.cancel()
+        letGo?.invoke()
+        callbacks.whenOpen(overlay) { opened, done -> findIn(opened, done) }
+    }
+
+    /** Looks in [overlay], whose file is open; [done] lets go of it. */
+    private fun findIn(overlay: OverlayLayer, done: () -> Unit) {
+        letGo = done
+        val reading = startSearch(overlay)
+        if (reading == null) done() else reading.invokeOnCompletion { activity.runOnUiThread(done) }
+    }
+
+    /** Starts the search and returns it; null when there is nothing to search (said) or the list is just shown again. */
+    private fun startSearch(overlay: OverlayLayer): Job? {
         val source = callbacks.depthSource(overlay.id)
         if (source == null) {
             callbacks.toast("${overlay.name} has no depths to look in")
-            return
+            return null
         }
-        val map = mapHolder.map ?: return
+        val map = mapHolder.map ?: return null
         val view = ScreenDepths.viewOf(map)
         if (view == null) {
             callbacks.toast("Move the chart off the date line to look for structure")
-            return
+            return null
         }
         val small = ScreenDepths.isSmall(source)
         val area: GeoBounds? = if (small) source.bounds else ScreenDepths.partOf(view.bounds, source.bounds)
         if (area == null) {
             callbacks.toast("${overlay.name} isn't on screen: go to it first")
-            return
+            return null
         }
         callbacks.closeSidePanel()
         val key = "${overlay.id}/" + if (small) "whole" else String.format(Locale.US, "%.5f/%.5f/%.5f/%.5f/%.1f", area.west, area.south, area.east, area.north, view.zoom)
@@ -239,7 +261,7 @@ class StructureFeature(
         if (key == searchKey && job?.isActive != true) {
             if (layer.isEmpty) drawMarks()
             showList()
-            return
+            return null
         }
         job?.cancel()
         channelJob?.cancel()
@@ -304,6 +326,7 @@ class StructureFeature(
             drawMarks()
             showList()
         }
+        return job
     }
 
     /**

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.6.4 — 2026-12-22
+
+- **Marine zones, boat ramps, names and buoys show again when the app opens.** Since 1.6.2 they could
+  stay off the chart if they were already on at the start, depending on the phone's speed.
+- **Data sources** (Settings > Waypoints and backup): every free service the app gets its data from,
+  what it is used for, its licence, and whether it is working or down right now. Checked only when you
+  open the page.
+- **The credit is inside the depth files.** Depths you download carry the credit of the data they are
+  made of (the TIFF Copyright tag), so it stays with a copy, and opening a depth file that has one shows
+  it in the corner of the chart. The 3D view credits the depths too, not only the map over them.
+- **Structure** waits for a depth layer that is still opening instead of saying nothing is loaded.
+- **Wind and current lines** stay evenly spread when you zoom out, with no dense patch left behind.
+- **Minutes read "8 min"**, not "8m", which looked like metres.
+- **Overseas high detail** still downloads when GMRT, which fills the gaps round it, sends an empty
+  answer or is down: it is asked again, then the finer depths are saved without it.
+- **Clearer messages** when a download server is busy or down (which one, and what to try), when a GPX
+  file is damaged, and when some of its points have no usable position.
+- **Depths above the water:** ground the tide never covers reads "land", not "dries".
+- **Sideways and large text:** the route and measure cards take half the screen on a phone held
+  sideways, large text no longer cuts off the coordinates, and every button on a layer's card fits.
+- **A much shorter credit line.** One line with the short names of whose data is on screen; layers saved for
+  other places no longer fill it. Tap it for every credit in full, with links to the licences. It also stays
+  in sight above the route and measure cards, which used to cover it.
+- Less memory used after the app is closed and opened again while it waits for a first position.
+- The sharp coastline is fetched for a new place when you move the map with the sea on show.
+
 ## 1.6.3 — 2026-12-20
 
 - **Time zone for times.** Settings > Tides and sea conditions > Time zone for times shown: this

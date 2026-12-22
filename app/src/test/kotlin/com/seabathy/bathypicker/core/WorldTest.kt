@@ -168,7 +168,7 @@ class WorldTest {
     fun `only the global fill in the US is no high detail`() {
         val a = assess(keyWest, FakeNet(mapOf(World.NOAA_SERVICE + "/query" to """{"features":[]}""")))
         assertFalse(a.ok)
-        assertEquals("No high-detail depths here (NOAA has no coastal DEM for this box). Cancel and choose Standard.", a.line)
+        assertEquals("No high-detail depths here (NOAA has no coastal DEM for this box). Standard (worldwide) depths may still work.", a.line)
     }
 
     @Test
@@ -196,14 +196,14 @@ class WorldTest {
         // No surveys in the sample: none.
         val none = assess(halifax, FakeNet(files = mapOf(World.NONNA_WCS to sample(0.0))))
         assertFalse(none.ok)
-        assertEquals("No high-detail depths here (no CHS surveys in this box). Cancel and choose Standard.", none.line)
+        assertEquals("No high-detail depths here (no CHS surveys in this box). Standard (worldwide) depths may still work.", none.line)
     }
 
     @Test
     fun `a server that doesn't answer is said, not taken for no data`() {
         val a = assess(halifax, FakeNet())
         assertFalse(a.ok)
-        assertEquals("CHS didn't answer (HTTP 503). Check the internet connection or try again later, or cancel and choose Standard.", a.line)
+        assertEquals("Canada's depth server (CHS) didn't answer (HTTP 503). Try again later, or get the Standard (worldwide) depths.", a.line)
     }
 
     @Test
@@ -239,7 +239,7 @@ class WorldTest {
         // Off a coast with no lidar yet.
         val canterbury = assess(box(172.6, -43.65, 172.8, -43.5), FakeNet(mapOf(World.LINZ_BASE + "collection.json" to linzCollection)))
         assertFalse(canterbury.ok)
-        assertEquals("No high-detail depths here (New Zealand's coastal lidar doesn't reach this box yet). Cancel and choose Standard.", canterbury.line)
+        assertEquals("No high-detail depths here (New Zealand's coastal lidar doesn't reach this box yet). Standard (worldwide) depths may still work.", canterbury.line)
     }
 
     @Test
@@ -256,7 +256,7 @@ class WorldTest {
         assertTrue(a.line, a.line.startsWith("Fiji: satellite estimate of the reef shallows, 10 m; GMRT fills the rest. Up to about "))
         val empty = assess(mamanuca, FakeNet(mapOf(World.DEP_SEARCH to """{"features":[]}""")))
         assertFalse(empty.ok)
-        assertEquals("No high-detail depths here (no satellite depths for this box). Cancel and choose Standard.", empty.line)
+        assertEquals("No high-detail depths here (no satellite depths for this box). Standard (worldwide) depths may still work.", empty.line)
     }
 
     @Test

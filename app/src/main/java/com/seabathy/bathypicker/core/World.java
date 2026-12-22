@@ -373,11 +373,14 @@ public final class World {
 
         @Override public void save(String url, File file, Http.Cancel cancel, AtomicLong counter) throws IOException {
             IOException last = null;
-            for (int attempt = 0; attempt < 3; attempt++) {
+            // GMRT's server answers "200" with an empty file about one time in three, and the same
+            // request works a moment later: an empty answer gets more tries, sooner.
+            boolean empty = false;
+            for (int attempt = 0; attempt < (empty ? EMPTY_TRIES : 3); attempt++) {
                 if (cancel != null) cancel.check();
                 if (attempt > 0) {
                     try {
-                        Thread.sleep(3000L * attempt);
+                        Thread.sleep(empty ? 1500L : 3000L * attempt);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new InterruptedIOException("Cancelled");
@@ -406,6 +409,11 @@ public final class World {
                             if (cancel != null && cancel.cancelled()) throw new InterruptedIOException("Cancelled");
                         }
                     }
+                    empty = got == 0;
+                    if (empty) {
+                        last = new IOException(host + " sent an empty file. Its server may be busy: try again in a minute.");
+                        continue;
+                    }
                     checkTiff(file, host);
                     saved = true;
                     return;
@@ -429,6 +437,9 @@ public final class World {
             throw last != null ? last : new IOException("Download failed");
         }
     };
+
+    /** How many times a request answered with an empty file is made. */
+    private static final int EMPTY_TRIES = 6;
 
     private static HttpURLConnection open(String url, int readMs) throws IOException {
         au.opendepth.app.util.NetworkGate.check(url);
@@ -670,7 +681,7 @@ public final class World {
         }
     }
 
-    public static final String NONE = "No high-detail depths here. Cancel and choose Standard.";
+    public static final String NONE = "No high-detail depths here. Standard (worldwide) depths may still work.";
 
     /**
      * What a box outside Australia will get: which sources have data there (a few small requests:
@@ -681,10 +692,10 @@ public final class World {
         Assessment a = new Assessment(b);
         // A server that doesn't answer leaves its source out; when none answers, the line says so.
         Map<String, String> down = new LinkedHashMap<>();
-        if (any(US, b)) lookup("NOAA", down, () -> noaa(a, net, cancel));
-        if (any(CANADA, b)) lookup("CHS", down, () -> sampled(a, NONNA, workDir, net, cancel));
-        if (any(EUROPE, b)) lookup("EMODnet", down, () -> sampled(a, EMODNET, workDir, net, cancel));
-        if (any(NZ_AREA, b)) lookup("LINZ", down, () -> linz(a, net, cancel));
+        if (any(US, b)) lookup("NOAA's depth server", down, () -> noaa(a, net, cancel));
+        if (any(CANADA, b)) lookup("Canada's depth server (CHS)", down, () -> sampled(a, NONNA, workDir, net, cancel));
+        if (any(EUROPE, b)) lookup("Europe's depth server (EMODnet)", down, () -> sampled(a, EMODNET, workDir, net, cancel));
+        if (any(NZ_AREA, b)) lookup("New Zealand's depth server (LINZ)", down, () -> linz(a, net, cancel));
         if (pacific(b)) lookup("Digital Earth Pacific", down, () -> dep(a, net, cancel));
         a.uses.sort((x, y) -> Double.compare(x.resM, y.resM));
         String missing = "";
@@ -695,9 +706,9 @@ public final class World {
         if (a.uses.isEmpty()) {
             a.ok = false;
             if (!down.isEmpty()) {
-                a.line = missing + ". Check the internet connection or try again later, or cancel and choose Standard.";
+                a.line = missing + ". Try again later, or get the Standard (worldwide) depths.";
             } else {
-                a.line = a.looked.size() == 1 ? "No high-detail depths here (" + a.looked.get(0) + "). Cancel and choose Standard." : NONE;
+                a.line = a.looked.size() == 1 ? "No high-detail depths here (" + a.looked.get(0) + "). Standard (worldwide) depths may still work." : NONE;
             }
             return a;
         }
@@ -967,6 +978,8 @@ public final class World {
         public final List<Use> uses = new ArrayList<>();
         public String gmrtUrl;
         public double gmrtResM;
+        /** GMRT didn't answer: the finer depths were used alone, with nothing where they have none. */
+        public boolean fillerMissing;
         final List<File> temp = new ArrayList<>();
 
         Prepared(Planner.Plan plan, Assessment a) {
@@ -1068,12 +1081,17 @@ public final class World {
             Map<String, RemoteTiff> got = download(files, urls, owner, net, pool, job, downloaded);
 
             RemoteTiff gmrt = got.get("gmrt");
-            Planner.Base base = new Planner.Base();
-            base.tiff = gmrt;
-            base.proj = Proj.parse("EPSG:4326");
-            base.label = "GMRT";
-            plan.bases.add(base);
-            out.gmrtResM = Math.min(Math.abs(gmrt.gt[1]), Math.abs(gmrt.gt[5])) * Catalog.M_PER_DEG;
+            if (gmrt != null) {
+                Planner.Base base = new Planner.Base();
+                base.tiff = gmrt;
+                base.proj = Proj.parse("EPSG:4326");
+                base.label = "GMRT";
+                plan.bases.add(base);
+                out.gmrtResM = Math.min(Math.abs(gmrt.gt[1]), Math.abs(gmrt.gt[5])) * Catalog.M_PER_DEG;
+            } else {
+                out.fillerMissing = true;
+                out.gmrtResM = GMRT_TYPICAL_M;
+            }
             plan.imasResM = out.gmrtResM;
 
             // The cloud-optimised files: their headers, read in parallel.
@@ -1135,6 +1153,9 @@ public final class World {
         }
     }
 
+    /** GMRT's usual cell near shore, for the blending when its own file never came. */
+    private static final double GMRT_TYPICAL_M = 120;
+
     private static void add(Map<String, File> files, Map<String, String> urls, Map<String, String> owner, File dir, String tag,
                             String key, String url, String source) {
         files.put(key, new File(dir, "world-" + tag + "-" + key + ".tif"));
@@ -1189,8 +1210,10 @@ public final class World {
                     Thread.currentThread().interrupt();
                     throw new InterruptedIOException("Cancelled");
                 } catch (ExecutionException ee) {
-                    for (Future<RemoteTiff> f : fs.values()) f.cancel(true);
                     Throwable c = ee.getCause();
+                    // GMRT only fills in round the finer depths: without it they are still worth having.
+                    if (GMRT.equals(owner.get(e.getKey())) && c instanceof IOException && !(c instanceof InterruptedIOException && job.cancelled())) break;
+                    for (Future<RemoteTiff> f : fs.values()) f.cancel(true);
                     if (c instanceof IOException) throw (IOException) c;
                     throw new IOException(String.valueOf(c), c);
                 }
@@ -1262,7 +1285,7 @@ public final class World {
             Long n = layerPixels.get(u.source);
             if (n == null || n > 0) out.add(u.source);
         }
-        if (basePixels != 0) out.add(GMRT);
+        if (basePixels != 0 && !prep.fillerMissing) out.add(GMRT);
         return out;
     }
 

@@ -78,6 +78,24 @@ object SeabedDownload {
         if (target.length() > 0) return target
         val partial = File(dir, "${target.name}.part")
         try {
+            fetch(area, partial, onProgress)
+            if (!looksLikeTiff(partial)) throw IOException("The depth service has no data for this area")
+            // Whose depths these are, inside the file too: it stays with a copy that is shared.
+            runCatching { com.seabathy.bathypicker.core.TiffCredit.write(partial, CREDIT) }
+            if (!partial.renameTo(target)) throw IOException("Couldn't save the depths")
+            return target
+        } finally {
+            partial.delete()
+        }
+    }
+
+    /**
+     * Saves the service's answer to [partial]. It sends an empty file about one time in three,
+     * and the same request works a moment later, so an empty answer is asked for again.
+     */
+    private fun fetch(area: Area, partial: File, onProgress: (Long) -> Unit) {
+        repeat(EMPTY_TRIES) { attempt ->
+            if (attempt > 0) Thread.sleep(EMPTY_WAIT_MS)
             client.newCall(Request.Builder().url(url(area)).header("User-Agent", "SeaBathy (Android seabed depths)").build()).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("The depth service answered ${response.code}. Try again later.")
                 val body = response.body ?: throw IOException("The depth service sent nothing")
@@ -95,13 +113,13 @@ object SeabedDownload {
                     }
                 }
             }
-            if (!looksLikeTiff(partial)) throw IOException("The depth service has no data for this area")
-            if (!partial.renameTo(target)) throw IOException("Couldn't save the depths")
-            return target
-        } finally {
-            partial.delete()
+            if (partial.length() > 0) return
         }
+        throw IOException("The depth service (GMRT) sent an empty file $EMPTY_TRIES times. Its server may be busy: try again in a minute.")
     }
+
+    private const val EMPTY_TRIES = 6
+    private const val EMPTY_WAIT_MS = 1_500L
 
     private fun looksLikeTiff(file: File): Boolean = file.inputStream().use { input ->
         val head = ByteArray(4)

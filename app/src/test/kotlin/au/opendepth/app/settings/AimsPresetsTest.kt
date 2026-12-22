@@ -66,7 +66,6 @@ class AimsPresetsTest {
         listOf(clear, lowTide).forEach { p ->
             val line = MapCredits.compactLine(listOf(MapCredit(MapCredit.Group.LAYER, p.label, p.attribution)))
             assertTrue(line, line.contains(p.attribution))
-            assertFalse(line, line.contains("more"))
         }
     }
 

@@ -97,7 +97,7 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
 
     /** The zone areas: under the buoys and the user's own marks. */
     fun addAreas(style: Style) {
-        style.addSource(GeoJsonSource(ZONES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        style.addSource(emptySource(ZONES_SOURCE))
         val c = Expression.get("c")
         val colour = Expression.match(c, Expression.literal(GEN_COLOUR), Expression.stop("nt", NT_COLOUR), Expression.stop("lim", LIM_COLOUR))
         style.addLayer(FillLayer(ZONE_FILL, ZONES_SOURCE).withProperties(
@@ -129,8 +129,8 @@ class MarineZonesController(private val mapHolder: MapHolder, private val prefs:
 
     /** Names and ramps: above everything else on the chart. */
     fun addPoints(style: Style) {
-        style.addSource(GeoJsonSource(PLACES_SOURCE, MapLayerIds.EMPTY_GEOJSON))
-        style.addSource(GeoJsonSource(RAMPS_SOURCE, MapLayerIds.EMPTY_GEOJSON))
+        style.addSource(emptySource(PLACES_SOURCE))
+        style.addSource(emptySource(RAMPS_SOURCE))
         style.addImage(RAMP_ICON, rampIcon())
         val k = Expression.get("k")
         val underwater = Expression.`in`(k, Expression.literal(arrayOf("reef", "shoal", "bank", "seamount")))

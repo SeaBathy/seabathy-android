@@ -425,8 +425,7 @@ class NavigationFeature(
      * unit. No tide is added; the tide chip shows the tide now.
      */
     fun formatDepth(surveyMetres: Double): String {
-        val format = NavFormat(settings.units)
-        return if (surveyMetres > 0) "+" + format.depth(surveyMetres) + " dries" else format.depth(-surveyMetres)
+        return DepthWords.of(surveyMetres, NavFormat(settings.units))
     }
 
     // Navigation -------------------------------------------------------------------
@@ -630,6 +629,7 @@ class NavigationFeature(
                 fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
                 append("Imported ${count(added, "waypoint")}")
                 append(if (savedTracks > 0) ", ${count(savedRoutes.size, "route")} and ${count(savedTracks, "track")}." else " and ${count(savedRoutes.size, "route")}.")
+                if (result.skipped > 0) append(" ${count(result.skipped, "point")} left out: no usable position.")
                 if (savedRoutes.isNotEmpty()) append(" Routes are in Saved routes.")
                 if (savedTracks > 0) append(" Tracks are in Settings → Boat and navigation → Tracks.")
             }

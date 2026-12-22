@@ -64,9 +64,9 @@ class NavMathTest {
     @Test
     fun `durations and clock times`() {
         val f = NavFormat(NavUnits(), TimeZone.getTimeZone("UTC"))
-        assertEquals("<1m", f.duration(0.01))
-        assertEquals("45m", f.duration(0.75))
-        assertEquals("2h 05m", f.duration(2.0 + 5.0 / 60))
+        assertEquals("<1 min", f.duration(0.01))
+        assertEquals("45 min", f.duration(0.75))
+        assertEquals("2h 05min", f.duration(2.0 + 5.0 / 60))
         assertEquals("3d 2h", f.duration(74.0))
         assertEquals("01:00", f.clock(3_600_000L, nowMillis = 0L))
         assertEquals("Fri 00:00", f.clock(86_400_000L, nowMillis = 0L))

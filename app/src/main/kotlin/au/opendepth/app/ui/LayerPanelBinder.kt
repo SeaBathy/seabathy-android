@@ -105,7 +105,7 @@ class LayerPanelBinder(
     ).apply { bottomMargin = context.dp(8) }
 
     private fun emptyState(): View = TextView(context).apply {
-        text = "No map layers loaded yet"
+        text = if (controller.isOpeningSaved) "Opening your layers…" else "No map layers loaded yet"
         textSize = 12f
         setTextColor(palette.secondaryText)
         setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
@@ -228,10 +228,7 @@ class LayerPanelBinder(
             val stack = controller.stackTopFirst
             val index = stack.indexOfFirst { it.id == layer.id }
             val labels = topRowLabels(stack.size, onAbout != null)
-            val firstRight = labels.first { it != UP && it != DOWN }
             for (label in labels) {
-                // Up and down on the left, the rest on the right.
-                if (label == firstRight) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                 addTopChip(label, layer, index, stack.size)
             }
         })
@@ -283,8 +280,8 @@ class LayerPanelBinder(
         when (label) {
             UP -> addView(chip(UP, "Move ${layer.name} up") { controller.move(layer.id, 1) }.apply { setUsable(index > 0) })
             DOWN -> addView(chip(DOWN, "Move ${layer.name} down") { controller.move(layer.id, -1) }.apply { setUsable(index < stackSize - 1) })
-            ABOUT -> addView(chip(ABOUT, "About ${layer.name}") { onAbout?.invoke(layer) })
-            RENAME -> addView(chip(RENAME, "Rename ${layer.name}") { renameLayer(layer) })
+            ABOUT -> addView(chip(ABOUT, "About ${layer.name}") { onAbout?.invoke(layer) }.share())
+            RENAME -> addView(chip(RENAME, "Rename ${layer.name}") { renameLayer(layer) }.share())
             REMOVE -> addView(
                 chip(REMOVE, "Remove ${layer.name}", destructive = true) {
                     panels.confirm(
@@ -292,9 +289,15 @@ class LayerPanelBinder(
                         message = "Remove this layer from the map? Your original file is not deleted.",
                         confirmLabel = "Remove"
                     ) { controller.remove(layer.id) }
-                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = 0 }
+                }.share(last = true)
             )
         }
+    }
+
+    /** The words share what the arrows leave of the row, so the last one is never cut off, on one line each. */
+    private fun TextView.share(last: Boolean = false): TextView = wideChip(this, last).apply {
+        maxLines = 1
+        setPadding(context.dp(4), paddingTop, context.dp(4), paddingBottom)
     }
 
     /** A chip that can't do anything right now: dimmed and not tappable. */

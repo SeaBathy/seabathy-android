@@ -62,6 +62,18 @@ class GeoTiffImporter(private val context: Context, private val tileCacheDir: Fi
         ) : ImportedGeoTiff()
     }
 
+    /** The credit written in the opened file (TIFF's Copyright field), or "". Reads the file: off the main thread. */
+    fun creditIn(imported: ImportedGeoTiff): String = runCatching {
+        val source = imported.sourceUri
+        if (source.startsWith("content:")) {
+            contentResolver.openFileDescriptor(Uri.parse(source), "r")?.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { com.seabathy.bathypicker.core.TiffCredit.read(it.channel) }
+            }.orEmpty()
+        } else {
+            com.seabathy.bathypicker.core.TiffCredit.read(File(source.removePrefix("file://")))
+        }
+    }.getOrDefault("")
+
     fun import(uri: Uri): ImportedGeoTiff {
         val displayName = displayNameFor(contentResolver, uri)
         if (RealPathResolver.readablePath(context, uri) == null) {

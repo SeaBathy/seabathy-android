@@ -354,7 +354,8 @@ object HighDetailDepths {
                 val used = World.used(prep, builder.layerPixels, builder.basePixels)
                 val text = World.creditsText(prep, used, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
                 credits.writeText(text)
-                Built(target, text, World.creditLine(used))
+                Built(target, text, World.creditLine(used),
+                    if (prep.fillerMissing) "GMRT (the worldwide depths) didn't answer, so there are gaps where the detailed surveys stop" else "")
             }
         } finally {
             prepared?.cleanup()
@@ -385,6 +386,8 @@ object HighDetailDepths {
                 body(raf, TileSource(net, budget))
             }
             if (job.cancelled() || !ctx.isActive) throw InterruptedIOException("Cancelled")
+            // Whose depths these are, inside the file too: it stays with a copy that is shared.
+            runCatching { com.seabathy.bathypicker.core.TiffCredit.write(partial, built.credit) }
             job.done(HashMap())
             if (!partial.renameTo(target)) throw IOException("Couldn't save the depths file.")
             return built

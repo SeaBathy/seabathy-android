@@ -376,7 +376,8 @@ class ConditionsFeature(
         textSize = 13f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(palette.primaryText)
-        maxLines = 2
+        // The name, the time, then what is drawn over it (fronts, where currents meet): room for all of it.
+        maxLines = 4
     }
     private val legendBar = View(activity)
     private val legendLow = legendLabel(Gravity.START)
@@ -1001,6 +1002,7 @@ class ConditionsFeature(
         showNewestHere()
         // Zoomed in or out, or moved on: a new picture (with the readings at marks), or just the marks now on screen.
         val a = area
+        if (shown && a != null && coastAsked && !coastline.covers(a.south, a.west, a.north, a.east)) scope.launch { fetchCoastline(a) }
         if (shown && a != null && lastRegion?.let { regionKey(it) } != regionKey(pictureRegion(a))) redraw() else refreshMarkLabels()
     }
 
@@ -1008,6 +1010,11 @@ class ConditionsFeature(
         if (cameraListening) return
         val map = mapHolder.map ?: return
         cameraListening = true
+        // Moving the map by hand with the sea on show asks for what is on it, the sharp shore included:
+        // without this, a new place kept the rough built-in outline until something was tapped.
+        map.addOnCameraMoveStartedListener { reason ->
+            if (shown && reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) coastAsked = true
+        }
         map.addOnCameraMoveListener {
             flowLines.cameraMoved()
             markQuery.forget()

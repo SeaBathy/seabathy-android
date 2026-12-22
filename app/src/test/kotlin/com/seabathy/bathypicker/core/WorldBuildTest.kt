@@ -113,4 +113,29 @@ class WorldBuildTest {
         prep.cleanup()
         assertTrue(dir.listFiles()!!.none { it.name.startsWith("world-") })
     }
+
+    /** The same servers with GMRT not answering. */
+    private fun withoutGmrt() = FakeNet(
+        texts = mapOf(World.NOAA_SERVICE + "/query" to net.text(World.NOAA_SERVICE + "/query", null)),
+        files = mapOf(World.NOAA_SERVICE + "/exportImage" to { url, f -> net.save(url, f, null, null) })
+    )
+
+    @Test
+    fun `without GMRT the finer depths are still built, and GMRT isn't credited`() {
+        val fake = withoutGmrt()
+        val a = World.assess(bbox, 250.0 * 1048576, 10_000_000_000L, dir, fake, null)
+        val job = Job()
+        assertTrue(job.start())
+        val src = TileSource(pool, 64L shl 20)
+        val prep = World.prepare(a, dir, fake, pool, job, src.bytesDownloaded)
+        assertTrue(prep.fillerMissing)
+        assertEquals(0, prep.plan.bases.size)
+        val out = File(dir, "alone.tif")
+        val builder = Builder(prep.plan, job, src, pool)
+        builder.workDir = dir
+        val result = RandomAccessFile(out, "rw").use { raf -> builder.run(raf.channel, raf.channel) }
+        val valid = result["valid_percent"] as Double
+        assertTrue("$valid", valid > 40 && valid < 60)
+        assertEquals(listOf(World.NOAA), World.used(prep, builder.layerPixels, builder.basePixels))
+    }
 }

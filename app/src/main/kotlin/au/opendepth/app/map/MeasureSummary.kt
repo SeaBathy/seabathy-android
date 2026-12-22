@@ -35,7 +35,7 @@ class MeasureSummary private constructor(
         return "$length  —  ${format.bearing(lastLeg.bearingTrue, variation(lastLeg.from.lat, lastLeg.from.lng))}"
     }
 
-    /** "55m at 6.0 kn (cruise) · fuel 12.0 L", the fuel only with a burn rate set; null with no speed. */
+    /** "55 min at 6.0 kn (cruise) · fuel 12.0 L", the fuel only with a burn rate set; null with no speed. */
     fun timeLine(units: NavUnits): String? {
         val time = hours ?: return null
         val format = NavFormat(units)

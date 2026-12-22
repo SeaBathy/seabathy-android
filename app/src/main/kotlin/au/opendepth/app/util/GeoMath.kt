@@ -48,9 +48,9 @@ object GeoMath {
         val wholeHours = hours.toInt()
         val minutes = ((hours - wholeHours) * 60).toInt()
         return when {
-            wholeHours > 0 -> "${wholeHours}h${minutes}m"
-            minutes == 0 -> "<1m"
-            else -> "${minutes}m"
+            wholeHours > 0 -> "${wholeHours}h ${minutes}min"
+            minutes == 0 -> "<1 min"
+            else -> "$minutes min"
         }
     }
 

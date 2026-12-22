@@ -119,9 +119,7 @@ class MapCreditsTest {
             MapCredit(MapCredit.Group.BUILT_IN, "", "Shipwrecks: Australasian Underwater Cultural Heritage Database (CC BY 3.0 AU)")
         )
         assertEquals(
-            "Not for navigation • OpenFreeMap © OpenMapTiles • © OpenStreetMap contributors • " +
-                "Generated using E.U. Copernicus Marine Service Information • " +
-                "Sea: Open-Meteo, Copernicus Marine, contains modified Copernicus Sentinel data and others • +3 more ⓘ",
+            "Not for navigation • © OpenMapTiles © OpenStreetMap • Copernicus, Open-Meteo ⓘ",
             MapCredits.compactLine(credits)
         )
         // The full line still names everything.
@@ -129,13 +127,42 @@ class MapCreditsTest {
     }
 
     @Test
-    fun `the short line keeps EOX and a typed basemap credit, and says when nothing is hidden`() {
+    fun `the short line names the depths on top, shortly`() {
+        fun depths(text: String, inView: Boolean = true) = MapCredit(MapCredit.Group.LAYER, "High detail", text, depths = true, inView = inView)
+        val osm = MapCredit(MapCredit.Group.BASEMAP, "", "OpenFreeMap © OpenMapTiles • © OpenStreetMap contributors")
         assertEquals(
-            "Not for navigation • $now • ⓘ",
+            "Not for navigation • © OpenMapTiles © OpenStreetMap • LINZ, GMRT, IMAS ⓘ",
+            MapCredits.compactLine(listOf(
+                osm, depths("Depths: NOAA NCEI coastal DEMs (public domain)"),
+                depths("Depths: IMAS composite (Flukes 2026), AusSeabed and state surveys (CC BY 4.0)"),
+                depths("Depths: Toitū Te Whenua Land Information New Zealand, Coastal LiDAR DEM, CC BY 4.0; Depths: GMRT, Ryan et al. 2009 (CC BY 4.0)"),
+                MapCredit(MapCredit.Group.BUILT_IN, "", "Boat ramps: © OpenStreetMap contributors"),
+                MapCredit(MapCredit.Group.BUILT_IN, "", "Shipwrecks: a database")
+            ))
+        )
+        // A file's own credit, cut when it is long.
+        assertEquals(
+            "Not for navigation • Harbour survey by a very long company na… ⓘ",
+            MapCredits.compactLine(listOf(depths("Harbour survey by a very long company name indeed Pty Ltd")))
+        )
+    }
+
+    @Test
+    fun `what is off the screen is only in the full list, EOX's sentence included`() {
+        val away = MapCredit(MapCredit.Group.LAYER, "Satellite", now, inView = false)
+        assertEquals("Not for navigation ⓘ", MapCredits.compactLine(listOf(away)))
+        assertTrue(MapCredits.line(listOf(away)).contains(now))
+        assertTrue(MapCredits.sections(listOf(away)).single().lines.single().contains(now))
+    }
+
+    @Test
+    fun `the short line keeps EOX and a typed basemap credit whole`() {
+        assertEquals(
+            "Not for navigation • $now ⓘ",
             MapCredits.compactLine(listOf(MapCredit(MapCredit.Group.LAYER, "Satellite", now)))
         )
         assertEquals(
-            "Not for navigation • My club's charts • ⓘ",
+            "Not for navigation • My club's charts ⓘ",
             MapCredits.compactLine(listOf(MapCredit(MapCredit.Group.BASEMAP, "", "My club's charts")))
         )
     }

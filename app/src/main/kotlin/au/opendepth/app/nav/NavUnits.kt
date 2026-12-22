@@ -234,15 +234,15 @@ class NavFormat(private val units: NavUnits, private val timeZone: TimeZone = Di
         return String.format(Locale.US, "%03d°%s", normaliseDegrees(shown).roundToInt() % 360, suffix)
     }
 
-    /** "2h 05m", "45m", "<1m", or "—". */
+    /** "2h 05min", "45 min", "<1 min", or "—": never a bare "m", which reads as metres beside a depth. */
     fun duration(hours: Double?): String {
         if (hours == null || !hours.isFinite() || hours < 0) return "—"
         val totalMinutes = (hours * 60).roundToInt()
         return when {
-            hours * 60 < 1 -> "<1m"
+            hours * 60 < 1 -> "<1 min"
             totalMinutes >= 60 * 48 -> "${totalMinutes / (60 * 24)}d ${(totalMinutes / 60) % 24}h"
-            totalMinutes >= 60 -> String.format(Locale.US, "%dh %02dm", totalMinutes / 60, totalMinutes % 60)
-            else -> "${totalMinutes}m"
+            totalMinutes >= 60 -> String.format(Locale.US, "%dh %02dmin", totalMinutes / 60, totalMinutes % 60)
+            else -> "$totalMinutes min"
         }
     }
 

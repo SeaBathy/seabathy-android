@@ -1,6 +1,7 @@
 package au.opendepth.app.map
 
 import au.opendepth.app.diagnostics.DiagnosticLog
+import au.opendepth.app.model.GeoBounds
 import au.opendepth.app.model.MapCredit
 import au.opendepth.app.model.MapCredits
 import au.opendepth.app.settings.AppSettingsRepository
@@ -22,7 +23,7 @@ class MapStyleCoordinator(
     private val settings: AppSettingsRepository,
     private val overlays: OverlayLayerController,
     private val onStyleInstalled: () -> Unit,
-    /** The credit line in full, and the short line it shrinks to ([MapCredits.compactLine]). */
+    /** The credit line in full, and the short line drawn on the chart ([MapCredits.compactLine]). */
     private val onAttributionChanged: (full: String, short: String) -> Unit,
     private val onMessage: (String) -> Unit,
     /** Whether the phone has working internet now (checked, not just a network). */
@@ -310,12 +311,18 @@ class MapStyleCoordinator(
      */
     fun credits(): List<MapCredit> = buildList {
         baseAttribution()?.let { add(MapCredit(MapCredit.Group.BASEMAP, "", it)) }
-        addAll(overlays.visibleCredits())
+        addAll(overlays.visibleCredits(viewOnScreen()))
         // Each of these already says what it is the credit of ("Sea: ...", "Nav marks: ...").
         extraAttributions().forEach { add(MapCredit(MapCredit.Group.BUILT_IN, "", it)) }
     }
 
-    /** Recomputes the credit line from the basemap and visible overlays. */
+    /** The part of the chart on screen; null when it isn't known, or crosses the 180° line. */
+    private fun viewOnScreen(): GeoBounds? = runCatching {
+        val b = mapHolder.map?.projection?.visibleRegion?.latLngBounds ?: return null
+        GeoBounds(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth).takeIf { it.isValid }
+    }.getOrNull()
+
+    /** Recomputes the credit line from the basemap and the layers on screen. */
     fun refreshAttribution() {
         val all = credits()
         onAttributionChanged(MapCredits.line(all), MapCredits.compactLine(all))

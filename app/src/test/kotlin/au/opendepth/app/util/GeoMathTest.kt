@@ -56,13 +56,13 @@ class GeoMathTest {
 
     @Test
     fun `eta handles whole hours, minutes and impossible speeds`() {
-        assertEquals("2h0m", GeoMath.eta(12.0, 6.0))
-        assertEquals("30m", GeoMath.eta(3.0, 6.0))
+        assertEquals("2h 0min", GeoMath.eta(12.0, 6.0))
+        assertEquals("30 min", GeoMath.eta(3.0, 6.0))
         assertEquals("—", GeoMath.eta(3.0, 0.0))
         assertEquals("—", GeoMath.eta(0.0, 6.0))
         assertEquals("—", GeoMath.eta(-1.0, 6.0))
-        // Under a minute reads "<1m", not "0m".
-        assertEquals("<1m", GeoMath.eta(0.05, 6.0))
+        // Under a minute reads "<1 min", not "0 min".
+        assertEquals("<1 min", GeoMath.eta(0.05, 6.0))
     }
 
     @Test

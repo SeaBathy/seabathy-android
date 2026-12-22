@@ -236,6 +236,9 @@ class OverlayLayerController(
         layer.kind != LayerKind.CHART &&
             (depthSources.containsKey(layer.id) || (layer.id in asleep && LayerStack.holdsDepths(layer)))
 
+    /** The saved layers are still being opened (just after a start): an empty list doesn't mean there are none. */
+    val isOpeningSaved: Boolean get() = !restored
+
     /** True for a hidden layer whose file is closed. */
     fun isAsleep(id: String): Boolean = id in asleep
 
@@ -1256,13 +1259,15 @@ class OverlayLayerController(
     /**
      * The credit of every layer on show that has one, each under its layer's
      * name, for the credit line and the full list behind it. A credit is
-     * shown as it was saved or typed, with nothing added.
+     * shown as it was saved or typed, with nothing added. Those off the part of the chart in [view]
+     * say so ([MapCredit.inView]).
      */
-    fun visibleCredits(): List<MapCredit> = layers
+    fun visibleCredits(view: GeoBounds? = null): List<MapCredit> = layers
         .filter { it.visible }
         .map { it to creditOf(it) }
         .filter { (_, text) -> text.isNotBlank() }
-        .map { (layer, text) -> MapCredit(MapCredit.Group.LAYER, layer.name, text) }
+        .map { (layer, text) -> MapCredit(MapCredit.Group.LAYER, layer.name, text, depths = layer.kind != LayerKind.MBTILES && layer.kind != LayerKind.XYZ,
+            inView = view == null || boundsOf(layer.id)?.overlaps(view) != false) }
 
     /** The credit of layer [id] (see [creditOf]), or "" for no such layer; e.g. for the 3D view, which covers the chart's credit line. */
     fun creditFor(id: String): String = layers.firstOrNull { it.id == id }?.let(::creditOf).orEmpty()

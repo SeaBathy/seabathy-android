@@ -311,6 +311,17 @@ Open Sans (SIL Open Font License 1.1; older Open Sans releases were Apache Licen
 used for waypoint names on the app's built-in
 None and Custom basemaps so labels also render offline.
 
+## Credits inside depth files
+
+From 1.6.4 the depth files the Android app saves carry the credit of the data they were made from in the
+TIFF Copyright tag (33432), so it stays with a copy. A depth file opened in the app that has that tag shows
+its credit on the chart.
+
+## Checking the services
+
+Settings > Waypoints and backup > Data sources asks each service above for a small answer to see whether it is
+working, only when the page is opened or Check again is pressed. No position or other detail is sent.
+
 ## Looking up server names
 
 The app uses the phone's own DNS. Only when that can't find one of the data servers above, it asks Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for that server's address. Only the server's name is sent. See Cloudflare's [1.1.1.1 privacy policy](https://developers.cloudflare.com/1.1.1.1/privacy/public-dns-resolver/).
