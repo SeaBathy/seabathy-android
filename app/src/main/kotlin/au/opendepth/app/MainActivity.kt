@@ -185,6 +185,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraPreferences: SharedPreferences
     private lateinit var cameraSettings: AppSettingsRepository
     private lateinit var scaleBar: au.opendepth.app.ui.ChartScaleBar
+    private lateinit var open3dChip: au.opendepth.app.ui.Open3dChip
     private lateinit var creditsPanel: au.opendepth.app.ui.MapCreditsPanel
     /** The structure finder, drift planner and chartplotter export. */
     private lateinit var fishingTools: au.opendepth.app.fishing.FishingTools
@@ -978,6 +979,7 @@ class MainActivity : AppCompatActivity() {
                 rampFollower.refresh()
                 hud.showCoordinates(target.latitude, target.longitude)
                 scaleBar.update(position)
+                refresh3dChip()
                 if (tool != ToolMode.MEASURE) {
                     scheduleDepthQuery(target.latitude, target.longitude)
                 }
@@ -1007,11 +1009,18 @@ class MainActivity : AppCompatActivity() {
         hud.setCrosshairVisible(tool != ToolMode.MEASURE)
         hud.applyVisualSettings(visual)
         layerPanel.rebuild()
+        refresh3dChip()
+    }
+
+    /** A depth layer came on or went off screen, or the layers changed. */
+    private fun refresh3dChip() {
+        if (::open3dChip.isInitialized) open3dChip.refresh()
     }
 
     /** A layer was shown or hidden: its credit comes or goes, and the depth under the crosshair may change. */
     private fun onOverlayVisibilityChanged() {
         rampFollower.refresh()
+        refresh3dChip()
         navFeature.onLayersChanged()
         styleCoordinator.refreshAttribution()
         mapHolder.map?.cameraPosition?.target?.let { target ->
@@ -1021,6 +1030,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onOverlayStackChanged() {
         layerPanel.rebuild()
+        refresh3dChip()
         navFeature.onLayersChanged()
         styleCoordinator.refreshAttribution()
         mapHolder.map?.cameraPosition?.target?.let { target ->
@@ -1253,6 +1263,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindPanelActions() {
         views.btnMapKey.setOnClickListener { mapGuide.showMapKey() }
+        views.btnGetSeabed.setOnClickListener { getSeabedDepths() }
         views.btnSettings.setOnClickListener {
             settingsPanel.show(
                 SettingsPanel.Callbacks(
@@ -1530,6 +1541,16 @@ class MainActivity : AppCompatActivity() {
         navFeature.bind()
         // After the anchor and track chips.
         navFeature.addStatusChip(catchLog.chip, catchLog::refreshChip)
+        open3dChip = au.opendepth.app.ui.Open3dChip(this, panels, object : au.opendepth.app.ui.Open3dChip.Callbacks {
+            override fun depthLayers() = overlays.stackTopFirst.filter { it.visible && overlays.isDepthLayer(it) }
+                .map { it to overlays.boundsOf(it.id) }
+            override fun onScreen() = mapHolder.map?.projection?.visibleRegion?.latLngBounds
+                ?.let { GeoBounds(it.longitudeWest, it.latitudeSouth, it.longitudeEast, it.latitudeNorth) }
+            override fun crosshair() = mapHolder.map?.cameraPosition?.target?.let { it.latitude to it.longitude }
+            override fun isNavigating() = navFeature.isNavigating
+            override fun open(layer: OverlayLayer) = open3d(layer)
+        })
+        navFeature.addStatusChip(open3dChip.view, open3dChip::refresh)
         scaleBar.bind(before = views.mapAttribution, shown = settingsRepository.loadShowScaleBar())
         hud.onAttributionTapped { creditsPanel.show(styleCoordinator.credits()) }
         hud.keepCreditsClearOf(listOf(views.routeCard, views.measureCard))

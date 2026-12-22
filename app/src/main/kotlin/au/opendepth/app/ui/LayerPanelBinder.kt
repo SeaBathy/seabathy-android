@@ -17,8 +17,9 @@ import kotlin.math.roundToInt
 /**
  * Renders the overlay stack into the side panel.
  *
- * Rows are listed top-of-stack first, matching what is drawn on the map, and
- * every layer kind gets the same visibility, opacity and ordering controls.
+ * Rows are listed top-of-stack first, matching what is drawn on the map. A row shows what is used
+ * most (on or off, and for depths 3D and the colours); the rest is in a drawer under MORE, which
+ * every layer kind has: opacity, its other tools, ordering, about, rename and remove.
  */
 class LayerPanelBinder(
     private val context: Context,
@@ -42,8 +43,15 @@ class LayerPanelBinder(
 ) {
     private val palette = AppTheme.palette
 
+    /** The layer whose drawer is open: one at a time, so the list stays short. Kept as the list is built again. */
+    private var openDrawer: String? = null
+
+    /** Each row's drawer and its MORE chip, by layer id. */
+    private val drawers = HashMap<String, Pair<View, TextView>>()
+
     fun rebuild() {
         container.removeAllViews()
+        drawers.clear()
 
         val layers = controller.stackTopFirst
         val unavailable = controller.unavailableLayers
@@ -128,6 +136,58 @@ class LayerPanelBinder(
         }
 
         addView(titleRow(layer, subtitle))
+        val more = chip(MORE, "") { toggleDrawer(layer.id) }
+        addView(mainRow(layer, more))
+        val drawer = drawer(layer, subtitle)
+        addView(drawer)
+        drawers[layer.id] = drawer to more
+        showDrawer(layer.id, openDrawer == layer.id)
+    }
+
+    /** What is used most, in the row itself: 3D and the colours of depths, a made chart's settings, and MORE. */
+    private fun mainRow(layer: OverlayLayer, more: TextView): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, context.dp(4), 0, 0)
+        if (controller.isDepthLayer(layer)) {
+            onOpen3d?.let { open -> addView(mainChip(chip("3D", "Show ${layer.name} in 3D") { open(layer) })) }
+            addView(mainChip(chip("COLOURS", "Depth colours for ${layer.name}") { onEditDepthColours(layer) }))
+        } else if (layer.kind == LayerKind.CHART) {
+            onEditChart?.let { edit -> addView(mainChip(chip("CHART SETTINGS", "Change the settings of ${layer.name}") { edit(layer) })) }
+        }
+        more.tag = layer.name
+        addView(mainChip(more, last = true))
+    }
+
+    private fun mainChip(view: TextView, last: Boolean = false): TextView = wideChip(view, last).apply {
+        minHeight = context.dp(34)
+        maxLines = 1
+    }
+
+    /** Opens the layer's drawer, closing any other, or closes it. */
+    private fun toggleDrawer(id: String) {
+        val before = openDrawer
+        openDrawer = if (before == id) null else id
+        before?.let { showDrawer(it, false) }
+        openDrawer?.let { showDrawer(it, true) }
+    }
+
+    private fun showDrawer(id: String, open: Boolean) {
+        val (drawer, more) = drawers[id] ?: return
+        drawer.visibility = if (open) View.VISIBLE else View.GONE
+        more.text = if (open) LESS else MORE
+        more.contentDescription = if (open) "Hide the other settings of ${more.tag}" else "More settings for ${more.tag}"
+    }
+
+    /** The rest of a layer's controls, under MORE. */
+    private fun drawer(layer: OverlayLayer, subtitle: TextView): View = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, context.dp(8), 0, 0)
+        addView(TextView(context).apply {
+            text = "Opacity"
+            textSize = 11f
+            setTextColor(palette.secondaryText)
+        })
         // Explicit MATCH_PARENT: a bare SeekBar added with no LayoutParams
         // gets LinearLayout's default WRAP_CONTENT width — its narrow
         // intrinsic width — so most of a drag across the row would land
@@ -212,16 +272,31 @@ class LayerPanelBinder(
     }
 
     /**
-     * Ordering and remove on one row, depth tools on a second: all six chips
-     * on one row need ~310dp, more than the 300dp side panel, and pushed DEL
-     * off the edge of the card.
+     * The drawer's chips: the layer's own tools, then ordering, about, rename and remove. All on
+     * one row need more than the 300dp side panel, and pushed the last off the edge of the card.
      */
     private fun controlRow(layer: OverlayLayer): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
 
+        // Depth layers' other tools (a hidden one's too, though its file is closed).
+        if (controller.isDepthLayer(layer) && (onEditContours != null || onFindStructure != null)) {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, context.dp(6), 0, 0)
+                onEditContours?.let { edit ->
+                    addView(wideChip(chip("CONTOURS", "Contour lines for ${layer.name}") { edit(layer) }, last = onFindStructure == null))
+                }
+                onFindStructure?.let { find ->
+                    addView(wideChip(chip("STRUCTURE", "Find fishing structure in ${layer.name}") { find(layer) }, last = true))
+                }
+            })
+        }
+
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, context.dp(6), 0, 0)
 
             // Up and down only when there's somewhere to go: none with one layer, and the top
             // layer's ▲ and the bottom layer's ▼ are dimmed.
@@ -233,44 +308,13 @@ class LayerPanelBinder(
             }
         })
 
-        // Depth layers: their own tools on a second row (a hidden one too, though its file is closed),
-        // and 3D VIEW on a row of its own, the biggest button.
-        if (controller.isDepthLayer(layer)) {
+        // A chart made on the phone can be shared as a file (its settings are in the row itself).
+        if (layer.kind == LayerKind.CHART && onShareChart != null) {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, context.dp(6), 0, 0)
-                addView(wideChip(chip("COLOURS", "Depth colours for ${layer.name}") {
-                    onEditDepthColours(layer)
-                }, last = onEditContours == null && onFindStructure == null))
-                onEditContours?.let { edit ->
-                    addView(wideChip(chip("CONTOURS", "Contour lines for ${layer.name}") { edit(layer) }, last = onFindStructure == null))
-                }
-                onFindStructure?.let { find ->
-                    addView(wideChip(chip("STRUCTURE", "Find fishing structure in ${layer.name}") { find(layer) }, last = true))
-                }
-            })
-            onOpen3d?.let { open ->
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, context.dp(6), 0, 0)
-                    addView(wideChip(chip("3D VIEW", "Show ${layer.name} in 3D") { open(layer) }, last = true))
-                })
-            }
-        }
-
-        // A chart made on the phone: its settings, to make it again, and sharing it as a file.
-        if (layer.kind == LayerKind.CHART && (onEditChart != null || onShareChart != null)) {
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, context.dp(6), 0, 0)
-                onEditChart?.let { edit ->
-                    addView(wideChip(chip("CHART SETTINGS", "Change the settings of ${layer.name}") { edit(layer) }, last = onShareChart == null))
-                }
-                onShareChart?.let { share ->
-                    addView(wideChip(chip("SHARE", "Share ${layer.name} as a GeoJSON file") { share(layer) }, last = true))
-                }
+                addView(wideChip(chip("SHARE", "Share ${layer.name} as a GeoJSON file") { onShareChart.invoke(layer) }, last = true))
             })
         }
     }
@@ -388,6 +432,8 @@ class LayerPanelBinder(
         const val MAX_NAME_LENGTH = 60
         const val UP = "▲"
         const val DOWN = "▼"
+        const val MORE = "MORE ▾"
+        const val LESS = "LESS ▴"
         const val ABOUT = "ABOUT"
         const val RENAME = "RENAME"
         const val REMOVE = "REMOVE"

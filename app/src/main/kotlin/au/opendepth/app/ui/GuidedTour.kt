@@ -25,7 +25,7 @@ object GuidedTour {
     /** Every step, in order. */
     val STEPS = listOf(
         Step(Target.MENU, "Layers and Settings",
-            "Your depth layers, map packs and waypoints are in here, with Settings and the Map key at the top."),
+            "Get seabed depths is in here, with your depth layers, map packs, waypoints, Settings and the Map key. MORE on a layer has the rest of its settings."),
         Step(Target.CROSSHAIR, "The crosshair",
             "Move the chart under it: the depth there is read from your depth layers, and new marks go where it points."),
         Step(Target.GPS, "Where you are",

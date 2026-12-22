@@ -66,6 +66,7 @@ class MainViews(activity: Activity) {
     val waypointsList: LinearLayout = activity.findViewById(R.id.waypointsList)
     val btnSettings: Button = activity.findViewById(R.id.btnSettings)
     val btnMapKey: Button = activity.findViewById(R.id.btnMapKey)
+    val btnGetSeabed: Button = activity.findViewById(R.id.btnGetSeabed)
     val basemapSpinner: ReselectSpinner = activity.findViewById(R.id.spinBasemap)
 
     val waypointSheetScrim: FrameLayout = activity.findViewById(R.id.wptDialogBg)
@@ -119,6 +120,10 @@ class MainViews(activity: Activity) {
             context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
         btnMapKey.setTextColor(palette.primaryText)
         btnMapKey.background =
+            context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
+
+        btnGetSeabed.setTextColor(palette.accent)
+        btnGetSeabed.background =
             context.roundedBackground(palette.raised, palette.border, UiRadius.ROW)
 
         basemapSpinner.background =
