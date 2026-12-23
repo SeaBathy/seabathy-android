@@ -135,6 +135,21 @@ class BagTest {
     }
 
     @Test
+    fun `only the columns with data cells are read, and the rest is no data`() {
+        val f = survey()
+        f.cells = listOf(box(200, 100, 220, 120, f))
+        val count = AtomicLong()
+        val t = RemoteTiff.open(save(f, box(30, 20, 380, 280, f), 5.0, count)!!.url, null)
+        for ((c, r) in listOf(200 to 100, 220 to 120, 185 to 110, 235 to 90)) assertEquals(-(r + c / 1000f), at(t, f, c, r), 1e-4f)
+        assertEquals(Bag.NODATA, at(t, f, 300, 200), 0f)
+        assertEquals(Bag.NODATA, at(t, f, 40, 110), 0f)
+        // Less than half of the rows in the box, and what the estimate says is what comes.
+        assertTrue(count.get() < 130L * width * 4)
+        val s = Surveys.Survey().apply { files = listOf(f) }
+        assertEquals(Bag.readBytes(s, box(30, 20, 380, 280, f), 5.0), count.get().toDouble(), 0.0)
+    }
+
+    @Test
     fun `a file published again is not read as depths, and nothing is left behind`() {
         val f = survey()
         f.bytes -= 4

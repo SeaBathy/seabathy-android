@@ -1057,15 +1057,29 @@ class MainActivity : AppCompatActivity() {
             toastLong("Updating the depths needs internet")
             return
         }
-        panels.confirm(
-            title = "Update these depths?",
-            message = "${depthUpdates.lineFor(layer).orEmpty()}\n\nThis downloads the area again and puts the new depths in this layer's place, " +
-                "with its name and colours. It can take a few minutes. The old depths stay until the new ones are ready.",
-            confirmLabel = "Update",
-            destructive = false
-        ) {
-            sidePanel.close()
-            layerImports.updateHighDetail(layer)
+        val area = au.opendepth.app.storage.DepthUpdates.areaOf(layer.source.substringAfterLast('/')) ?: return
+        val news = depthUpdates.lineFor(layer).orEmpty()
+        toast("Looking up the size…")
+        scope.launch {
+            // How big it is, as the box picker says it. Not known (a server is slow): it can still be tried.
+            val size = withContext(Dispatchers.IO) {
+                runCatching { au.opendepth.app.storage.HighDetailDepths.estimate(this@MainActivity, area) }.getOrNull()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (size != null && !size.ok) {
+                showAlert(size.text)
+                return@launch
+            }
+            panels.confirm(
+                title = "Update these depths?",
+                message = "$news\n\n${size?.let { it.text + "\n\n" }.orEmpty()}This downloads the area again and puts the new depths in this " +
+                    "layer's place, with its name and colours. The old depths stay until the new ones are ready.",
+                confirmLabel = "Update",
+                destructive = false
+            ) {
+                sidePanel.close()
+                layerImports.updateHighDetail(layer)
+            }
         }
     }
 

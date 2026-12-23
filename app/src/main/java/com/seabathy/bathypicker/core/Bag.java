@@ -39,6 +39,8 @@ final class Bag {
     static final int GAP_BYTES = 12_000;
     /** The most asked for in one request. */
     static final int REQUEST_BYTES = 2 << 20;
+    /** The most rows in one request, so rows without data are passed over in a small file too. */
+    static final int REQUEST_ROWS = 32;
 
     /** Where a file's depths are: its grid, south row first, and the middle of its south-west cell. */
     static final class Layout {
@@ -95,49 +97,86 @@ final class Bag {
         return out;
     }
 
-    /** Bytes of one row that are read: from the first cell wanted to the last. */
-    private static int span(Window w) {
-        return ((w.cols - 1) * w.step + 1) * 4;
-    }
-
-    /** Rows that come in one request: 1, or as many as fit when the bytes between them are few. */
-    static int rowsPerRequest(Layout b, Window w) {
-        long pitch = 4L * b.width * w.step;
-        if (pitch - span(w) > GAP_BYTES) return 1;
-        return (int) Math.max(1, Math.min(w.rows, REQUEST_BYTES / pitch));
-    }
-
     /** Bytes downloaded for a box at outResM. */
     static double readBytes(Surveys.Survey s, double[] box, double outResM) {
         double total = 0;
         for (Surveys.SFile f : s.files) {
             Window w = window(f, box, outResM);
-            if (w == null) continue;
-            int per = rowsPerRequest(f.bag, w);
-            long pitch = 4L * f.bag.width * w.step;
-            total += per == 1 ? (double) span(w) * w.rows : (double) pitch * w.rows;
+            if (w != null) for (Part p : parts(f, w)) total += p.length;
         }
         return total;
     }
 
-    /** One request: rows first.. (counted from the south in the window), and where its bytes are. */
+    /**
+     * Rows first.. (counted from the south in the window) and the columns from..to of them that are
+     * read in one request, and where its bytes are. length 0: none of the survey's data is there.
+     */
     static final class Part {
-        int first, rows;
+        int first, rows, from, to;
         long offset;
         int length;
     }
 
-    static List<Part> parts(Layout b, Window w) {
-        int per = rowsPerRequest(b, w), span = span(w);
+    /**
+     * The requests for a window. Much of a file can be empty (90 % of Exmouth's), so only the
+     * columns between the survey's data cells are read; the rest is written as no data.
+     */
+    static List<Part> parts(Surveys.SFile f, Window w) {
+        Layout b = f.bag;
+        int[][] data = cells(f);
         long pitch = 4L * b.width * w.step;
+        int most = (int) Math.max(1, Math.min(REQUEST_ROWS, REQUEST_BYTES / pitch));
         List<Part> out = new ArrayList<>();
-        for (int r = 0; r < w.rows; r += per) {
-            Part p = new Part();
-            p.first = r;
-            p.rows = Math.min(per, w.rows - r);
-            p.offset = b.offset + 4L * ((long) (w.r0 + r * w.step) * b.width + w.c0);
-            p.length = (int) (pitch * (p.rows - 1) + span);
-            out.add(p);
+        for (int r = 0; r < w.rows; r += most) {
+            Part p = part(b, w, data, r, Math.min(most, w.rows - r));
+            // Rows come together only when little lies between them.
+            if (p.length == 0 || p.rows == 1 || pitch - 4L * ((long) (p.to - p.from) * w.step + 1) <= GAP_BYTES) out.add(p);
+            else for (int k = 0; k < p.rows; k++) out.add(part(b, w, data, r + k, 1));
+        }
+        return out;
+    }
+
+    private static Part part(Layout b, Window w, int[][] data, int first, int rows) {
+        Part p = new Part();
+        p.first = first;
+        p.rows = rows;
+        long south = w.r0 + (long) first * w.step, north = w.r0 + (long) (first + rows - 1) * w.step;
+        long lo = Long.MAX_VALUE, hi = Long.MIN_VALUE;
+        for (int[] c : data) {
+            if (c[1] > north || c[3] < south) continue;
+            lo = Math.min(lo, c[0]);
+            hi = Math.max(hi, c[2]);
+        }
+        if (lo > hi) return p;
+        p.from = (int) Math.max(0, Math.floorDiv(lo - w.c0, (long) w.step));
+        p.to = (int) Math.min(w.cols - 1, Math.floorDiv(hi - w.c0, (long) w.step) + 1);
+        if (p.from > p.to) return p;
+        p.offset = b.offset + 4L * (south * b.width + w.c0 + (long) p.from * w.step);
+        p.length = (int) (4L * b.width * w.step * (rows - 1) + 4L * ((long) (p.to - p.from) * w.step + 1));
+        return p;
+    }
+
+    /**
+     * The survey's data cells as columns and rows of the file (west, south, east, north), each
+     * grown by its own size: they were found from a thin sample, so what it missed at their edge
+     * is still read.
+     */
+    private static int[][] cells(Surveys.SFile f) {
+        Layout b = f.bag;
+        int[][] out = new int[f.cells.size()][];
+        double[] p = new double[2];
+        for (int k = 0; k < out.length; k++) {
+            double[] c = f.cells.get(k);
+            double w = Double.MAX_VALUE, s = Double.MAX_VALUE, e = -Double.MAX_VALUE, n = -Double.MAX_VALUE;
+            for (int i = 0; i < 4; i++) {
+                f.proj.forward(c[i % 2 == 0 ? 0 : 2], c[i < 2 ? 1 : 3], p);
+                w = Math.min(w, (p[0] - b.x0) / b.cell);
+                e = Math.max(e, (p[0] - b.x0) / b.cell);
+                s = Math.min(s, (p[1] - b.y0) / b.cell);
+                n = Math.max(n, (p[1] - b.y0) / b.cell);
+            }
+            double gx = e - w, gy = n - s;
+            out[k] = new int[]{(int) (w - gx), (int) (s - gy), (int) (e + gx), (int) (n + gy)};
         }
         return out;
     }
@@ -166,7 +205,7 @@ final class Bag {
             tick.run();
             checkSize(f, c);
             long data = begin(f, w, out);
-            for (Part p : parts(f.bag, w)) {
+            for (Part p : parts(f, w)) {
                 parts.add(pool.submit(() -> {
                     c.check();
                     copy(f, w, p, out, data, c, counter);
@@ -221,15 +260,21 @@ final class Bag {
 
     /** Reads one part and writes its rows into the GeoTIFF started by {@link #begin}. Thread-safe. */
     static void copy(Surveys.SFile f, Window w, Part p, File out, long data, Http.Cancel cancel, AtomicLong counter) throws IOException {
-        byte[] in = Http.range(f.url, p.offset, p.length, cancel);
-        if (counter != null) counter.addAndGet(in.length);
-        ByteBuffer src = ByteBuffer.wrap(in).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer src = null;
+        if (p.length > 0) {
+            byte[] in = Http.range(f.url, p.offset, p.length, cancel);
+            if (counter != null) counter.addAndGet(in.length);
+            src = ByteBuffer.wrap(in).order(ByteOrder.LITTLE_ENDIAN);
+        }
         long pitch = 4L * f.bag.width * w.step;
         // North row first in the GeoTIFF, so a run of rows is written in one go from its northern end.
         ByteBuffer dst = ByteBuffer.allocate(4 * w.cols * p.rows).order(ByteOrder.LITTLE_ENDIAN);
         for (int r = p.rows - 1; r >= 0; r--) {
             int at = (int) (pitch * r);
-            for (int c = 0; c < w.cols; c++) dst.putFloat(src.getFloat(at + 4 * c * w.step));
+            for (int c = 0; c < w.cols; c++) {
+                boolean read = src != null && c >= p.from && c <= p.to;
+                dst.putFloat(read ? src.getFloat(at + 4 * (c - p.from) * w.step) : NODATA);
+            }
         }
         long row = w.rows - (long) p.first - p.rows;
         if (cancel != null) cancel.check();

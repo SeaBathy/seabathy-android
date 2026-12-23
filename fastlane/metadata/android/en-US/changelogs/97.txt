@@ -1,0 +1,3 @@
+- Western Australia in finer detail: 21 seabed LiDAR areas at 5 m and 41 harbour surveys at 1 m
+- Western approaches to Broome (2024 survey)
+- Tells you when an area of Australia you saved has newer depths, and updates it from the layer's card
