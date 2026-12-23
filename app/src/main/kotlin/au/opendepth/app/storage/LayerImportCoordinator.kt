@@ -214,6 +214,51 @@ class LayerImportCoordinator(
     }
 
     /**
+     * Builds the depths of [layer] (a high-detail file) again from the newest data and puts them in
+     * its place, with its name, colours and the rest. The old depths stay as they are until the new
+     * ones are open, and if anything fails or it is stopped.
+     */
+    fun updateHighDetail(layer: OverlayLayer) {
+        val old = File(layer.source)
+        val area = DepthUpdates.areaOf(old.name) ?: return
+        var work: kotlinx.coroutines.Job? = null
+        val progress = importProgress.show("Updating depths", "Starting…") { work?.cancel() }
+        work = scope.launch {
+            DiagnosticLog.log(TAG, "high-detail update: ${area.name}")
+            val importer = GeoTiffImporter(context, File(filesDir, OverlayLayerController.GEOTIFF_TILE_CACHE_DIR))
+            val result = try {
+                runCatchingCancellable {
+                    val built = withContext(Dispatchers.IO) {
+                        HighDetailDepths.build(context, area, File(filesDir, OverlayLayerController.SEABED_DIR), replacing = old) { pct, stage ->
+                            progress.update(if (pct > 0) "$pct%  $stage" else stage)
+                        }
+                    }
+                    progress.update("Opening the depths…")
+                    built to openOnIoClosingOnCancel({ importer.importFileOnDemand(built.file) }) { imported ->
+                        (imported as? GeoTiffImporter.ImportedGeoTiff.OnDemand)?.tileSource?.close()
+                    }
+                }
+            } finally {
+                progress.dismiss()
+            }
+            result.onSuccess { (built, imported) ->
+                overlays.replaceGeoTiff(layer.id, imported, built.credit)
+                onResult("Updated ${layer.name}" + if (built.note.isEmpty()) "" else ". ${built.note}")
+            }.onFailure { error ->
+                if (error is java.io.InterruptedIOException) {
+                    onResult("Stopped. Your depths are as they were.")
+                } else {
+                    DiagnosticLog.logError(TAG, "high-detail update FAILED", error)
+                    onError(
+                        (if (HighDetailDepths.serverDown(error)) "IMAS's server isn't working just now. Try again later."
+                        else error.readableMessage("Couldn't update the depths.")) + "\n\nYour depths are as they were."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Downloads free depth data for [area] ([SeabedDownload]) and opens it as a layer. [note] is
      * added to the message shown when it is done.
      */

@@ -67,7 +67,8 @@ object DetailMap {
     private const val MAX_LAT = 85.0
 
     const val CREDIT = "Detail map: © Commonwealth of Australia (Geoscience Australia), AusSeabed, CC BY 4.0, " +
-        "with IMAS marine park mosaics (Flukes & Monk 2026), CC BY 4.0"
+        "with IMAS marine park mosaics (Flukes & Monk 2026), CC BY 4.0, " +
+        "and © State of Western Australia (Department of Transport), CC BY 4.0"
 
     const val CARD_NOTE = "The detail map shows where a survey or depth model lies, not every metre of it. " +
         "The line under a drawn High detail box says exactly what that box gets."

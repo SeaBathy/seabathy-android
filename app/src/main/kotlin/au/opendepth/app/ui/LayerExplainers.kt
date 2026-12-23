@@ -382,7 +382,7 @@ object LayerExplainers {
         "Where the detail is",
         "How sharp the depth data is in each place: green is finest (under 2 m), through blue, to grey for the coarse " +
             "national model. Tap a patch for its survey.",
-        "The AusSeabed survey lists built into the app (Geoscience Australia), with IMAS marine park mosaics.",
+        "The AusSeabed survey lists built into the app (Geoscience Australia), with IMAS marine park mosaics and WA's Department of Transport surveys.",
         "$BUILT_IN Fades out as you zoom in close, under the depth colours.",
         "Shows where surveys are, not depths. Outside Australia it lists the sources High detail looks in.",
         DetailMap.CREDIT

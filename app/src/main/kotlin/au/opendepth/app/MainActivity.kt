@@ -145,6 +145,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var depthQuery: DepthQueryController
     private lateinit var gpsController: GpsController
     private lateinit var layerImports: LayerImportCoordinator
+    private lateinit var depthUpdates: au.opendepth.app.storage.DepthUpdateWatcher
     private lateinit var offlineDownloads: OfflineTileDownloadController
 
     private lateinit var hud: ChartHud
@@ -560,6 +561,14 @@ class MainActivity : AppCompatActivity() {
             onError = ::showAlert,
             onShowArea = ::showArea
         )
+        depthUpdates = au.opendepth.app.storage.DepthUpdateWatcher(
+            context = this,
+            scope = scope,
+            overlays = overlays,
+            isOnline = ::hasWorkingInternet,
+            onChanged = { if (::layerPanel.isInitialized) layerPanel.rebuild() },
+            onNews = ::toastLong
+        )
     }
 
     private fun buildUi() {
@@ -789,7 +798,9 @@ class MainActivity : AppCompatActivity() {
             onFindStructure = fishingTools.structure::find,
             onEditChart = ::editChart,
             onShareChart = ::shareChart,
-            onAbout = { mapGuide.aboutLayer(it, overlays.isDepthLayer(it)) }
+            onAbout = { mapGuide.aboutLayer(it, overlays.isDepthLayer(it)) },
+            newerLine = { depthUpdates.lineFor(it) },
+            onUpdate = ::updateDepths
         )
 
         waypointEditDialog = WaypointEditDialog(this, panels, coordinateEditor, java.io.File(filesDir, PHOTOS_DIR))
@@ -889,6 +900,7 @@ class MainActivity : AppCompatActivity() {
                     styleCoordinator.onConnectivityRestored(newConnection = newConnection)
                     if (::conditions.isInitialized) conditions.onConnectivityRestored()
                     if (::fishing.isInitialized) fishing.onConnectivityRestored()
+                    if (newConnection && ::depthUpdates.isInitialized) depthUpdates.onShown()
                 }
             }
         }
@@ -1030,11 +1042,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun onOverlayStackChanged() {
         layerPanel.rebuild()
+        depthUpdates.onLayersChanged()
         refresh3dChip()
         navFeature.onLayersChanged()
         styleCoordinator.refreshAttribution()
         mapHolder.map?.cameraPosition?.target?.let { target ->
             scheduleDepthQuery(target.latitude, target.longitude)
+        }
+    }
+
+    /** The UPDATE button on a layer's card: asks first, as it can be a big download. */
+    private fun updateDepths(layer: au.opendepth.app.model.OverlayLayer) {
+        if (!hasWorkingInternet()) {
+            toastLong("Updating the depths needs internet")
+            return
+        }
+        panels.confirm(
+            title = "Update these depths?",
+            message = "${depthUpdates.lineFor(layer).orEmpty()}\n\nThis downloads the area again and puts the new depths in this layer's place, " +
+                "with its name and colours. It can take a few minutes. The old depths stay until the new ones are ready.",
+            confirmLabel = "Update",
+            destructive = false
+        ) {
+            sidePanel.close()
+            layerImports.updateHighDetail(layer)
         }
     }
 
@@ -1331,6 +1362,8 @@ class MainActivity : AppCompatActivity() {
                     zones = zones,
                     fishing = fishing,
                     detailMap = detailMap,
+                    depthUpdatesOn = { au.opendepth.app.storage.DepthUpdates.isOn(this) },
+                    onDepthUpdatesChanged = depthUpdates::setOn,
                     offlineTestOn = { offlineTest.isOn },
                     onOfflineTest = { sidePanel.close(); offlineTest.toggle() },
                     onGuidedTour = { mapGuide.replayTour() },
@@ -2829,6 +2862,7 @@ class MainActivity : AppCompatActivity() {
         if (!terrain3d.isOpen) conditions.onResume()
         if (offlineTestLazy.isInitialized()) offlineTest.onResume()
         sync.onResume()
+        depthUpdates.onShown()
         // A guided tour taken away when the app was left carries on.
         if (mapGuideLazy.isInitialized()) mapGuide.resumeTour()
     }

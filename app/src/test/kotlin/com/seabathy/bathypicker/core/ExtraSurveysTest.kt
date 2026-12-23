@@ -222,7 +222,15 @@ class ExtraSurveysTest {
         val coverages = extra.list.filter { it.kind == Surveys.WCS }
         assertTrue(parks.size >= 40)
         assertTrue(coverages.isNotEmpty())
-        assertEquals(extra.list.size, parks.size + coverages.size)
+        val bags = extra.list.filter { it.kind == Surveys.BAG }
+        assertTrue(bags.size >= 60)
+        assertEquals(extra.list.size, parks.size + coverages.size + bags.size)
+        for (b in bags) {
+            assertTrue(b.id, b.credit.startsWith("© State of Western Australia (Department of Transport)"))
+            assertTrue(b.id, b.added.isNotEmpty() && !Surveys.coarser(b, 10.0))
+            val f = b.files.single()
+            assertTrue(b.id, f.url.startsWith(Bag.HOST) && f.bag.valid(f.bytes))
+        }
         for (s in extra.list) {
             assertEquals(s.id, "CC BY 4.0", s.licence)
             assertTrue(s.id, s.credit.isNotBlank())

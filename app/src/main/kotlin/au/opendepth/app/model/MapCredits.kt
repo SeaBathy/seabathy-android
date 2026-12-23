@@ -94,10 +94,15 @@ object MapCredits {
 
     /** Whose depths these are, in a word or two; a file's own unknown credit is kept, cut if it is long. */
     private fun shortDepths(text: String): String {
-        DEPTH_NAMES.firstOrNull { (word, _) -> word in text }?.let { return it.second }
+        DEPTH_NAMES.firstOrNull { (word, _) -> word in text }?.let { (_, name) ->
+            return if (WA in text) "$name, WA Transport" else name
+        }
         val own = text.removePrefix("Depths:").removePrefix("Depths (estimate):").trim()
         return if (own.length <= OWN_CREDIT_CHARS) own else own.take(OWN_CREDIT_CHARS).trimEnd() + "…"
     }
+
+    /** WA's Department of Transport, whose surveys lie on IMAS's or AusSeabed's depths. */
+    private const val WA = "State of Western Australia (Department of Transport)"
 
     /** In this order: IMAS's credit names AusSeabed too. */
     private val DEPTH_NAMES = listOf(

@@ -685,6 +685,44 @@ class OverlayLayerController(
         return id
     }
 
+    /**
+     * Puts newer depths where depth layer [id] is: the same place in the stack, name, opacity,
+     * contour lines and colours, and the charts made from it drawn from the new file. Then the old
+     * layer and its file go. Colours still on the range fitted to the old depths are fitted to the
+     * new ones, so nothing deeper is hidden. Returns the new layer's id.
+     */
+    fun replaceGeoTiff(id: String, imported: GeoTiffImporter.ImportedGeoTiff, attribution: String): String {
+        val old = layers.firstOrNull { it.id == id }
+        val oldFit = depthSources[id]?.let { autoFitRamp(it) }
+        val newId = addGeoTiff(imported, attribution)
+        // Removed while the new depths were on their way: they are simply added.
+        if (old == null) return newId
+        val fitted = layers.first { it.id == newId }.ramp
+        val ramp = old.ramp?.let { was ->
+            val untouched = oldFit != null && was.shallowMetres == oldFit.shallowMetres && was.deepMetres == oldFit.deepMetres
+            if (untouched && fitted != null) was.copy(shallowMetres = fitted.shallowMetres, deepMetres = fitted.deepMetres) else was
+        }
+        ramp?.let { setRamp(newId, it) }
+        takePlaceOf(old, newId)
+        old.contours?.let { setContours(newId, it) }
+        layers.filter { it.kind == LayerKind.CHART && it.source == old.source }.forEach { chart ->
+            val from = layers.first { it.id == newId }
+            val info = (chart.chart ?: return@forEach).copy(fromLayerId = newId)
+            takePlaceOf(chart, addChart(chart.name, from, info, attribution))
+            remove(chart.id)
+        }
+        remove(id)
+        return newId
+    }
+
+    /** Gives layer [newId] (just added, on top) [old]'s name, opacity and place, right above it. */
+    private fun takePlaceOf(old: OverlayLayer, newId: String) {
+        updateLayer(newId) { it.copy(name = old.name) }
+        setOpacity(newId, old.opacity, persistNow = false)
+        move(newId, layers.indexOfFirst { it.id == old.id } + 1 - layers.indexOfFirst { it.id == newId })
+        if (!old.visible) setVisible(newId, false)
+    }
+
     fun addXyz(
         name: String,
         urlTemplate: String,

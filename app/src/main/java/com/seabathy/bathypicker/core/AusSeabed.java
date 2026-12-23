@@ -52,6 +52,10 @@ public final class AusSeabed {
         /** A cloud-optimised file's size in bytes and how many overviews it has, -1 when not known. */
         public long bytes = -1;
         public int overviews = -1;
+        /** k "bag": the file whose part in the box is copied out first (Bag). */
+        Surveys.SFile bag;
+        /** Whose it is, when that isn't AusSeabed; else null. */
+        String credit;
 
         boolean inBox(double[] b) {
             if (!Surveys.intersects(b, bbox)) return false;
@@ -132,6 +136,42 @@ public final class AusSeabed {
             }
             if (L.bytes < 0 && f.bytes > 0) L.bytes = f.bytes;
             if (L.overviews < 0 && f.overviews >= 0) L.overviews = f.overviews;
+        }
+    }
+
+    /**
+     * Adds the survey catalogue's newer entries this list doesn't have: BAG files, and warehouse
+     * coverages with the day they were added. So a build without IMAS has the same new surveys.
+     */
+    public static void addNewer(Sources src, Surveys cat) {
+        if (src == null || cat == null) return;
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Layer L : src.surveys) have.add(L.cov != null ? L.cov : L.url);
+        for (Surveys.Survey s : cat.list) {
+            boolean bag = Surveys.BAG.equals(s.kind);
+            if (s.defaultOff || !bag && !(Surveys.WCS.equals(s.kind) && !s.added.isEmpty())) continue;
+            for (Surveys.SFile f : s.files) {
+                if (!have.add(bag ? f.url : s.coverage)) continue;
+                Layer L = new Layer();
+                L.k = bag ? "bag" : "wcs";
+                L.g = "surveys";
+                L.name = s.name;
+                L.cov = bag ? null : s.coverage;
+                L.url = f.url;
+                L.crs = f.crs;
+                L.year = s.year == null ? 0 : s.year;
+                L.res = s.resM;
+                L.bbox = f.bbox;
+                L.cells = f.cells;
+                L.sign = s.sign;
+                L.shiftM = s.shiftM;
+                L.bytes = f.bytes;
+                if (bag) {
+                    L.bag = f;
+                    L.credit = s.credit;
+                }
+                src.surveys.add(L);
+            }
         }
     }
 
@@ -325,12 +365,34 @@ public final class AusSeabed {
                 }
             }
 
+            // The BAG files' parts in the box, one file after another (each reads its rows in parallel).
+            Map<Layer, Surveys.SFile> bags = new LinkedHashMap<>();
+            AtomicLong count = downloaded != null ? downloaded : new AtomicLong();
+            long before = count.get();
+            for (Layer L : chosen) {
+                if (L.bag == null) continue;
+                File f = new File(workDir, "aus-" + tag + "-b" + bags.size() + ".tif");
+                try {
+                    Surveys.SFile copy = Bag.save(L.bag, bbox, resM, f, pool, job, count,
+                            () -> job.progress(0, "Downloading surveys from WA's Department of Transport (" + Planner.fmtBytes(count.get() - before) + ")"));
+                    if (copy == null) continue;
+                    out.temp.add(f);
+                    plan.surveyTiffs.put(copy.url, RemoteTiff.open(copy.url, job));
+                    bags.put(L, copy);
+                } catch (IOException e) {
+                    if (e instanceof java.io.InterruptedIOException && !(e instanceof java.net.SocketTimeoutException)) throw e;
+                    job.add("Left out (WA's Department of Transport didn't send it): " + L.name);
+                }
+            }
+
             // The base, then everything else bottom-up; the Builder takes the surveys top (wins) first.
             List<Surveys.Survey> bottomUp = new ArrayList<>();
             int id = 0;
             for (Layer L : chosen) {
                 List<Surveys.SFile> sf = new ArrayList<>();
-                if ("cog".equals(L.k)) {
+                if (L.bag != null) {
+                    if (bags.containsKey(L)) sf.add(bags.get(L));
+                } else if ("cog".equals(L.k)) {
                     RemoteTiff t = cogs.get(L.url);
                     Proj proj = Proj.parse(L.crs);
                     if (t == null || proj == null) continue;
@@ -488,13 +550,15 @@ public final class AusSeabed {
 
     /** The credit line for what the build used: the models, and the surveys when any of them filled part of the file. */
     public static String creditLine(Prepared prep, Map<String, Long> layerPixels) {
-        boolean surveys = false;
+        boolean surveys = false, wa = false;
         for (Surveys.Survey s : prep.plan.chosen) {
             Long n = layerPixels.get(s.id);
             Layer L = prep.byId.get(s.id);
-            if (n != null && n != 0 && L != null && "surveys".equals(L.g)) surveys = true;
+            if (n == null || n == 0 || L == null) continue;
+            if (L.bag != null) wa = true;
+            else if ("surveys".equals(L.g)) surveys = true;
         }
-        return surveys ? CREDIT_SURVEY + " • " + CREDIT_MODEL : CREDIT_MODEL;
+        return (surveys ? CREDIT_SURVEY + " • " + CREDIT_MODEL : CREDIT_MODEL) + (wa ? " • " + Credits.WA : "");
     }
 
     /** The sources file written next to the depths: what the build was made from, with the licence. */
@@ -514,6 +578,9 @@ public final class AusSeabed {
         lines.add("");
         lines.add(CREDIT_MODEL);
         lines.add(CREDIT_SURVEY);
+        java.util.Set<String> others = new java.util.LinkedHashSet<>();
+        for (Layer L : prep.layers) if (L.credit != null) others.add(L.credit);
+        lines.addAll(others);
         lines.add("Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Each source keeps its own vertical datum.");
         return String.join("\n", lines) + "\n";
     }

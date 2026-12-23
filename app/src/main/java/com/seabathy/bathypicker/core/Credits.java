@@ -47,6 +47,7 @@ public final class Credits {
                 if (Builder.deepPark(s))
                     lines.add("    Laid under the IMAS composite's zones finer than it, so it's used where IMAS is coarser (deep water).");
                 if (Surveys.WCS.equals(s.kind)) lines.add("    " + Warehouse.sourceLine(s));
+                else if (Surveys.BAG.equals(s.kind)) lines.add("    " + s.source);
                 else for (Surveys.SFile f : s.files) lines.add("    " + f.url);
             }
             lines.add("");
@@ -66,6 +67,15 @@ public final class Credits {
 
     /** The short credit for IMAS's marine park mosaics, added after the composite's on the line under the chart when one is used. */
     public static final String PARKS = "marine park bathymetry (Flukes & Monk 2026)";
+
+    /** The short credit for WA's Department of Transport, on the line under the chart when one of its surveys is used. */
+    public static final String WA = "© State of Western Australia (Department of Transport) (CC BY 4.0)";
+
+    /** Some chosen layer is one of WA's Department of Transport's surveys. */
+    public static boolean usesWa(Planner.Plan plan) {
+        for (Surveys.Survey s : plan.chosen) if (Surveys.BAG.equals(s.kind)) return true;
+        return false;
+    }
 
     /** Some chosen layer is an IMAS marine park mosaic. */
     public static boolean usesParks(Planner.Plan plan) {

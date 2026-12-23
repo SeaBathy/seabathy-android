@@ -18,8 +18,16 @@ public final class Surveys {
     /** IMAS's Bathymetry of the Australian Marine Parks: one cloud-optimised GeoTIFF per park. */
     public static final String PARK_HOST = "https://data.imas.utas.edu.au/attachments/AMP_bathymetry_derivatives/bathy/";
     static final double BLEND_MIN_M = 200.0, BLEND_MAX_M = 500.0;
-    /** Survey kinds: an original survey file read in place, a marine park mosaic, or a coverage the warehouse cuts for the box. */
-    public static final String SURVEY = "", PARK = "park", WCS = "wcs";
+    /**
+     * Survey kinds: an original survey file read in place, a marine park mosaic, a coverage the
+     * warehouse cuts for the box, or a BAG file whose part in the box is copied out first (Bag).
+     */
+    public static final String SURVEY = "", PARK = "park", WCS = "wcs", BAG = "bag";
+
+    /** The part of the survey in the box is fetched when the build starts (Warehouse.fetch), so it has no header to read before. */
+    static boolean fetched(Survey s) {
+        return WCS.equals(s.kind) || BAG.equals(s.kind);
+    }
 
     public static final class SFile {
         public String url, crs;
@@ -38,6 +46,8 @@ public final class Surveys {
         public int[] emptyFor;
         /** How many overviews the file has, -1 if not known: one without is read at full detail whatever the output. */
         public int overviews = -1;
+        /** BAG: where the depths are in the file. */
+        Bag.Layout bag;
     }
 
     public static final class Survey {
@@ -48,8 +58,10 @@ public final class Surveys {
         public double[] bbox;
         public boolean defaultOff;
         public List<SFile> files;
-        /** SURVEY, PARK or WCS. */
+        /** SURVEY, PARK, WCS or BAG. */
         public String kind = SURVEY;
+        /** The day the entry was added to the list (yyyy-mm-dd), or "": what "newer depths" goes by. */
+        public String added = "";
         /** WCS: the warehouse's coverage id. */
         public String coverage;
         /**
@@ -64,7 +76,7 @@ public final class Surveys {
             s.id = id; s.name = name; s.statedDatum = statedDatum; s.verdict = verdict; s.updated = updated;
             s.credit = credit; s.source = source; s.licence = licence; s.note = note; s.year = year;
             s.resM = resM; s.shiftM = shiftM; s.stepM = stepM; s.sign = sign; s.bbox = bbox; s.defaultOff = defaultOff;
-            s.kind = kind; s.coverage = coverage; s.imasM = imasM;
+            s.kind = kind; s.coverage = coverage; s.imasM = imasM; s.added = added;
             s.files = f;
             return s;
         }
@@ -121,16 +133,27 @@ public final class Surveys {
         return new double[]{num(l.get(0)), num(l.get(1)), num(l.get(2)), num(l.get(3))};
     }
 
+    private static Bag.Layout layout(Map<String, Object> m) {
+        Bag.Layout b = new Bag.Layout();
+        b.width = (int) num(m.get("width"));
+        b.height = (int) num(m.get("height"));
+        b.offset = (long) num(m.get("offset"));
+        b.x0 = num(m.get("x0"));
+        b.y0 = num(m.get("y0"));
+        b.cell = num(m.get("cell"));
+        return b;
+    }
+
     /**
      * clean_survey: keep an entry only if it is well-formed and points at the known public host:
-     * AusSeabed's bucket for surveys, IMAS for park mosaics, and for a warehouse coverage only its
-     * id (Warehouse makes the request).
+     * AusSeabed's bucket for surveys, IMAS for park mosaics, WA's Department of Transport for BAG
+     * files, and for a warehouse coverage only its id (Warehouse makes the request).
      */
     @SuppressWarnings("unchecked")
     static Survey clean(Map<String, Object> s) {
         try {
             String kind = s.get("kind") == null ? SURVEY : String.valueOf(s.get("kind"));
-            if (!kind.equals(SURVEY) && !kind.equals(PARK) && !kind.equals(WCS)) return null;
+            if (!kind.equals(SURVEY) && !kind.equals(PARK) && !kind.equals(WCS) && !kind.equals(BAG)) return null;
             String coverage = null;
             if (kind.equals(WCS)) {
                 coverage = String.valueOf(s.get("coverage"));
@@ -144,7 +167,7 @@ public final class Surveys {
                     url = Warehouse.pseudoUrl(coverage);
                 } else {
                     url = String.valueOf(f.get("url"));
-                    if (!url.startsWith(kind.equals(PARK) ? PARK_HOST : HOST)) return null;
+                    if (!url.startsWith(kind.equals(PARK) ? PARK_HOST : kind.equals(BAG) ? Bag.HOST : HOST)) return null;
                     for (char ch : " \"<>\\?#&".toCharArray()) if (url.indexOf(ch) >= 0) return null;
                 }
                 SFile sf = new SFile();
@@ -177,6 +200,10 @@ public final class Surveys {
                 }
                 sf.crs = kind.equals(WCS) ? "EPSG:4326" : f.get("crs") == null ? null : String.valueOf(f.get("crs"));
                 sf.proj = Proj.parse(sf.crs);
+                if (kind.equals(BAG)) {
+                    sf.bag = layout((Map<String, Object>) f.get("bag"));
+                    if (sf.proj == null || !sf.crs.startsWith("EPSG:") || !sf.bag.valid(sf.bytes)) return null;
+                }
                 files.add(sf);
             }
             Survey c = new Survey();
@@ -203,6 +230,8 @@ public final class Surveys {
             Map<String, Object> ck = check instanceof Map ? (Map<String, Object>) check : Collections.emptyMap();
             c.verdict = str(ck.get("verdict"), 200);
             c.updated = str(s.get("updated"), 10);
+            String added = str(s.get("added"), 10);
+            c.added = added.matches("\\d{4}-\\d\\d-\\d\\d") ? added : "";
             c.credit = str(s.get("credit"), 300);
             c.source = str(s.get("source"), 120);
             c.licence = str(s.get("licence"), 40);
@@ -233,8 +262,15 @@ public final class Surveys {
         return new java.math.BigDecimal(x).setScale(n, java.math.RoundingMode.HALF_EVEN).doubleValue();
     }
 
+    /**
+     * How far WA's surveys fade in, in metres. IMAS has only its 250 m model under most of them, metres off
+     * at the shore, so a wide band would spoil a narrow strip of good depths.
+     */
+    private static final double BLEND_BAG_M = 30;
+
     /** blend_band_m: how far into a survey its edge fades: 200 m, up to 500 m where the step is bigger. */
     public static double blendBandM(Survey s, double resM) {
+        if (BAG.equals(s.kind)) return Math.max(4 * resM, BLEND_BAG_M);
         return Math.max(4 * resM, Math.min(BLEND_MAX_M, BLEND_MIN_M + 100.0 * s.stepM));
     }
 
@@ -284,21 +320,51 @@ public final class Surveys {
     }
 
     /**
+     * Surveys added to the list since a file of this box was made that would go into it now: "since"
+     * is the day of the list it was made from, or (sameDay) the day it was made, when an entry added
+     * that day counts too. Left out: those its sources text already names, and those a build leaves
+     * out by itself (off by default, no finer than IMAS, too much for the warehouse).
+     */
+    public List<Survey> newer(double[] box, String since, boolean sameDay, String sources) {
+        List<Survey> out = new ArrayList<>();
+        for (Survey s : inBox(box)) {
+            int c = s.added.compareTo(since);
+            if (s.added.isEmpty() || c < 0 || c == 0 && !sameDay) continue;
+            if (s.defaultOff || coarser(s, IMAS_FINEST_M) || Warehouse.tooBig(s, box) || sources.contains(s.name)) continue;
+            out.add(s);
+        }
+        defaultOrder(out);
+        return out;
+    }
+
+    /** The IMAS composite's finest cells, in metres. */
+    private static final double IMAS_FINEST_M = 10;
+
+    /**
      * What's laid on the IMAS composite, for the line under the box: "the Solitary Islands marine
      * park mosaic and 2 multibeam surveys on top". Empty when there's nothing.
      */
     public static String onTop(List<Survey> chosen) {
         List<String> parks = new ArrayList<>();
-        int surveys = 0;
+        int surveys = 0, lidar = 0;
         for (Survey s : chosen) {
             if (PARK.equals(s.kind)) parks.add(s.name.replaceFirst(" marine park mosaic.*$", ""));
+            else if (lidar(s)) lidar++;
             else surveys++;
         }
         List<String> parts = new ArrayList<>();
         if (parks.size() == 1) parts.add("the " + parks.get(0) + " marine park mosaic");
         else if (parks.size() > 1) parts.add(parks.size() + " marine park mosaics");
+        if (lidar > 0) parts.add(lidar == 1 ? "WA seabed LiDAR" : lidar + " WA seabed LiDAR surveys");
         if (surveys > 0) parts.add(surveys + " multibeam survey" + (surveys == 1 ? "" : "s"));
-        return parts.isEmpty() ? "" : String.join(" and ", parts) + " on top";
+        if (parts.isEmpty()) return "";
+        String last = parts.remove(parts.size() - 1);
+        return (parts.isEmpty() ? last : String.join(", ", parts) + " and " + last) + " on top";
+    }
+
+    /** Flown with a laser rather than sounded from a boat. */
+    static boolean lidar(Survey s) {
+        return BAG.equals(s.kind) && s.name.contains("LiDAR");
     }
 
     /**

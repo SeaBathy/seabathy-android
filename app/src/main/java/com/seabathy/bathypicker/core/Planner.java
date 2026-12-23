@@ -240,7 +240,9 @@ public final class Planner {
         double[] m = boxMetres(bbox);
         double total = wcsSaved * BYTES_PER_PX / Warehouse.SAVED_BYTES_PER_PX;
         for (Surveys.Survey s : chosen) {
-            if (Surveys.WCS.equals(s.kind)) continue;
+            // A BAG's rows come uncompressed, with what lies between them when that's little.
+            if (Surveys.BAG.equals(s.kind)) total += Bag.readBytes(s, bbox, resM);
+            if (Surveys.fetched(s)) continue;
             for (Surveys.SFile f : s.files) {
                 double read = readResM(s.resM, resM, f.overviews);
                 double shrink = (s.resM / read) * (s.resM / read);
@@ -302,7 +304,7 @@ public final class Planner {
 
     /** Some file of the survey has depths in the box, as far as its tile sizes tell (true when they can't). */
     private static boolean anyData(Surveys.Survey s, Map<String, Object> heads, double[] bbox, Http.Cancel cancel) throws IOException {
-        if (Surveys.WCS.equals(s.kind)) return true;
+        if (Surveys.fetched(s)) return true;
         for (Surveys.SFile f : s.files) {
             Object h = heads.get(f.url);
             if (!(h instanceof RemoteTiff) || Surveys.hasData((RemoteTiff) h, f.emptyTile, f.emptyFor, bbox, cancel)) return true;
@@ -326,14 +328,14 @@ public final class Planner {
         // (A warehouse coverage has no file yet: Warehouse cuts it for the box when the build starts.)
         List<String> urls = new ArrayList<>();
         for (Surveys.Survey s : found) {
-            if (Surveys.WCS.equals(s.kind)) continue;
+            if (Surveys.fetched(s)) continue;
             for (Surveys.SFile f : s.files) if (f.proj != null) urls.add(f.url);
         }
         Map<String, Object> heads = urls.isEmpty() ? Collections.emptyMap() : headers.surveyHeaders(urls, cancel);
         for (Surveys.Survey s : found) {
             String why = null;
             for (Surveys.SFile f : s.files) {
-                if (Surveys.WCS.equals(s.kind)) continue;
+                if (Surveys.fetched(s)) continue;
                 if (f.proj == null) why = "Its coordinate system isn't one the phone knows. The computer version of BathyPicker can use it.";
                 else if (heads.get(f.url) instanceof String) why = (String) heads.get(f.url);
             }
@@ -376,7 +378,7 @@ public final class Planner {
             if (tooBig) warnings.add(s.name + " is left out: the AusSeabed warehouse can only cut a smaller area of it. Draw a smaller box to include it.");
             if (on) {
                 plan.chosen.add(s);
-                if (!Surveys.WCS.equals(s.kind)) for (Surveys.SFile f : s.files) plan.surveyTiffs.put(f.url, (RemoteTiff) heads.get(f.url));
+                if (!Surveys.fetched(s)) for (Surveys.SFile f : s.files) plan.surveyTiffs.put(f.url, (RemoteTiff) heads.get(f.url));
             }
             if (!usable) warnings.add(s.name + " can't be read on the phone, so it's left out. " + why);
         }
@@ -490,6 +492,8 @@ public final class Planner {
         // Room for the file, its overviews and a margin; blending also keeps three working copies while it runs,
         // and the warehouse's coverages are saved while the build reads them.
         double wcsBytes = Warehouse.savedBytes(plan.chosen, bbox, resM);
+        List<Surveys.Survey> cuts = new ArrayList<>();
+        for (Surveys.Survey s : plan.chosen) if (Surveys.WCS.equals(s.kind)) cuts.add(s);
         double need = est * 0.7 + (plan.blend ? 3.0 * est : 0) + wcsBytes;
         if (freeBytes >= 0) {
             if (freeBytes < need)
@@ -528,7 +532,7 @@ public final class Planner {
         out.put("res_note", note);
         out.put("output_px", Arrays.asList(px[0], px[1]));
         out.put("est_bytes", est);
-        out.put("download_bytes", (long) downloadBytes(plan.chosen, bbox, resM, imasRes, wcsBytes));
+        out.put("download_bytes", (long) downloadBytes(plan.chosen, bbox, resM, imasRes, Warehouse.savedBytes(cuts, bbox, resM)));
         out.put("cap_bytes", cap);
         out.put("free_bytes", freeBytes);
         out.put("format", FORMAT);

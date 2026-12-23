@@ -91,6 +91,9 @@ class SettingsPanel(
         val onDisplayTimeZoneChanged: ((String) -> Unit)? = null,
         /** Where the depth data is sharp (Depths page). */
         val detailMap: au.opendepth.app.map.DetailMapLayer? = null,
+        /** Whether the app looks for newer depths for the areas saved (Depths page). */
+        val depthUpdatesOn: () -> Boolean = { true },
+        val onDepthUpdatesChanged: ((Boolean) -> Unit)? = null,
         /** The offline test is on (no internet used). */
         val offlineTestOn: () -> Boolean = { false },
         /** Turns the offline test on (after asking) or off. */
@@ -394,6 +397,21 @@ class SettingsPanel(
                     limitRow.text = "High-detail download size\n${limitLabel(choices[index])}"
                 }
             }.also { panels.addRow(body, it) }
+
+            callbacks.onDepthUpdatesChanged?.let { change ->
+                fun updatesLabel() = if (callbacks.depthUpdatesOn()) "On: looks once a day, and tells you on the layer's card" else "Off"
+                lateinit var updatesRow: TextView
+                updatesRow = panels.row("Check for newer depths", updatesLabel()) {
+                    panels.showChoicePanel(
+                        title = "Check for newer depths",
+                        labels = listOf("Off", "On — for the areas of Australia you saved. Nothing is downloaded until you ask"),
+                        selectedIndex = if (callbacks.depthUpdatesOn()) 1 else 0
+                    ) { index ->
+                        change(index == 1)
+                        updatesRow.text = "Check for newer depths\n${updatesLabel()}"
+                    }
+                }.also { panels.addRow(body, it) }
+            }
 
             body.addView(panels.sectionHeader("DEPTH COLOURS"))
             body.addView(

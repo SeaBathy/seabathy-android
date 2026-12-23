@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Its map server (GeoServer WCS) cuts any part of a survey as a float GeoTIFF without an
  * account, so when a build starts, the part of each chosen coverage inside the box is asked
  * for at the build's detail (never finer than the survey's own), saved in the cache folder, and
- * then read by the Builder like any other survey file.
+ * then read by the Builder like any other survey file. The part of a BAG survey in the box is
+ * fetched at the same time and the same way, from the file itself (Bag).
  */
 public final class Warehouse {
     private Warehouse() {}
@@ -45,6 +46,8 @@ public final class Warehouse {
     static final double SAVED_BYTES_PER_PX = 4.0;
     /** Requests at once to the warehouse. */
     static final int PARALLEL = 3;
+    /** Requests at once for the rows of a BAG file: small reads of a stored file, nothing for the server to work out. */
+    static final int BAG_PARALLEL = 8;
 
     /** What a warehouse coverage's file is called in the catalogue until it's been cut for a box. */
     static String pseudoUrl(String coverage) {
@@ -147,10 +150,17 @@ public final class Warehouse {
         return Surveys.WCS.equals(s.kind) && ownPixels(s, box) > MAX_PX;
     }
 
-    /** About how many bytes the chosen coverages take once saved for a build of this box at outResM. */
+    /** About how many bytes the chosen coverages and BAG parts take once saved for a build of this box at outResM. */
     static double savedBytes(List<Surveys.Survey> chosen, double[] box, double outResM) {
         double total = 0;
         for (Surveys.Survey s : chosen) {
+            if (Surveys.BAG.equals(s.kind)) {
+                for (Surveys.SFile f : s.files) {
+                    Bag.Window w = Bag.window(f, box, outResM);
+                    if (w != null) total += w.cells() * SAVED_BYTES_PER_PX;
+                }
+                continue;
+            }
             if (!Surveys.WCS.equals(s.kind)) continue;
             double res = requestResM(s, outResM);
             double[] a = area(s, box, marginDeg(res));
@@ -162,8 +172,9 @@ public final class Warehouse {
     }
 
     /**
-     * Cuts each chosen coverage for the plan's box from the warehouse into workDir and puts it in
-     * the plan as an ordinary survey (local files, their headers read).
+     * Cuts each chosen coverage for the plan's box from the warehouse, and copies the box's part of
+     * each chosen BAG file, into workDir and puts it in the plan as an ordinary survey (local
+     * files, their headers read).
      *
      * Every file is added to written as soon as it's started, so the caller can always delete
      * them; and fetch deletes them itself when it doesn't finish normally (cancelled, or an error),
@@ -176,17 +187,26 @@ public final class Warehouse {
     public static List<File> fetch(Planner.Plan plan, File workDir, World.Net net, Job job, AtomicLong downloaded, List<File> written)
             throws IOException {
         List<File> files = written != null ? written : new ArrayList<>();
-        int n = 0;
-        for (Surveys.Survey s : plan.chosen) if (Surveys.WCS.equals(s.kind)) n++;
+        int n = 0, bags = 0;
+        for (Surveys.Survey s : plan.chosen) {
+            if (Surveys.fetched(s)) n++;
+            if (Surveys.BAG.equals(s.kind)) bags++;
+        }
         if (n == 0) return files;
         double[] box = plan.p.bbox();
         String tag = Long.toHexString(System.nanoTime());
         AtomicLong count = downloaded != null ? downloaded : new AtomicLong();
         long start = count.get();
-        String stage = n == 1 ? "Downloading a survey from the AusSeabed warehouse" : "Downloading " + n + " surveys from the AusSeabed warehouse";
+        String stage = (n == 1 ? "Downloading a survey" : "Downloading " + n + " surveys")
+                + (bags == 0 ? " from the AusSeabed warehouse" : bags == n ? " from WA's Department of Transport" : "");
         AtomicBoolean abort = new AtomicBoolean();
         ExecutorService exec = Executors.newFixedThreadPool(PARALLEL, r -> {
             Thread t = new Thread(r, "warehouse");
+            t.setDaemon(true);
+            return t;
+        });
+        ExecutorService rows = Executors.newFixedThreadPool(BAG_PARALLEL, r -> {
+            Thread t = new Thread(r, "bag-rows");
             t.setDaemon(true);
             return t;
         });
@@ -195,6 +215,12 @@ public final class Warehouse {
         try {
             for (int i = 0; i < plan.chosen.size(); i++) {
                 Surveys.Survey s = plan.chosen.get(i);
+                if (Surveys.BAG.equals(s.kind)) {
+                    Surveys.Survey cut = bag(s, plan, new File(workDir, "bag-" + tag + "-" + i), files, rows, job, abort, stage, count, start);
+                    if (cut == null) dropped.add(s);
+                    else plan.chosen.set(i, cut);
+                    continue;
+                }
                 if (!Surveys.WCS.equals(s.kind)) continue;
                 double res = requestResM(s, plan.resM);
                 double[] area = area(s, box, marginDeg(res));
@@ -280,8 +306,10 @@ public final class Warehouse {
             if (!finished) {
                 abort.set(true);
                 exec.shutdownNow();
+                rows.shutdownNow();
                 try {
                     exec.awaitTermination(30, TimeUnit.SECONDS);
+                    rows.awaitTermination(30, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -290,8 +318,42 @@ public final class Warehouse {
                 }
             } else {
                 exec.shutdown();
+                rows.shutdown();
             }
         }
+    }
+
+    /**
+     * Copies the box's part of a BAG survey's files next to stem and returns the survey reading
+     * those copies, or null, with a note in the plan, when it can't be used.
+     */
+    private static Surveys.Survey bag(Surveys.Survey s, Planner.Plan plan, File stem, List<File> files, ExecutorService rows, Job job,
+                                      AtomicBoolean abort, String stage, AtomicLong count, long start) throws IOException {
+        Http.Cancel cancel = () -> abort.get() || job.cancelled();
+        List<Surveys.SFile> got = new ArrayList<>();
+        List<RemoteTiff> tiffs = new ArrayList<>();
+        try {
+            for (int k = 0; k < s.files.size(); k++) {
+                File out = new File(stem.getPath() + "-" + k + ".tif");
+                synchronized (files) {
+                    files.add(out);
+                }
+                Surveys.SFile sf = Bag.save(s.files.get(k), plan.p.bbox(), plan.resM, out, rows, cancel, count,
+                        () -> job.progress(0, stage + " (" + Planner.fmtBytes(count.get() - start) + ")"));
+                if (sf == null) continue;
+                got.add(sf);
+                tiffs.add(RemoteTiff.open(sf.url, cancel));
+            }
+        } catch (IOException e) {
+            if (e instanceof InterruptedIOException && !(e instanceof java.net.SocketTimeoutException)) throw e;
+            for (Surveys.SFile sf : got) new File(java.net.URI.create(sf.url)).delete();
+            plan.notes.add(s.name + " was left out: WA's Department of Transport didn't send it ("
+                    + (e instanceof java.net.SocketTimeoutException ? "no answer in time" : e.getMessage()) + ").");
+            return null;
+        }
+        if (got.isEmpty()) return null;
+        for (int k = 0; k < got.size(); k++) plan.surveyTiffs.put(got.get(k).url, tiffs.get(k));
+        return s.withFiles(got);
     }
 
     /** Waits before a piece's second try (ms). */

@@ -39,7 +39,11 @@ class LayerPanelBinder(
     /** Shares a chart layer as a GeoJSON file. */
     private val onShareChart: ((OverlayLayer) -> Unit)? = null,
     /** "About this layer": what it shows, where from, how fresh. */
-    private val onAbout: ((OverlayLayer) -> Unit)? = null
+    private val onAbout: ((OverlayLayer) -> Unit)? = null,
+    /** What is newer for a layer's depths ("Newer depths: ..."), or null. */
+    private val newerLine: (OverlayLayer) -> String? = { null },
+    /** Downloads a layer's depths again, to have what is newer. */
+    private val onUpdate: ((OverlayLayer) -> Unit)? = null
 ) {
     private val palette = AppTheme.palette
 
@@ -138,6 +142,8 @@ class LayerPanelBinder(
         addView(titleRow(layer, subtitle))
         val more = chip(MORE, "") { toggleDrawer(layer.id) }
         addView(mainRow(layer, more))
+        val newer = newerLine(layer)
+        if (newer != null && onUpdate != null) addView(updateRow(layer, newer, onUpdate))
         val drawer = drawer(layer, subtitle)
         addView(drawer)
         drawers[layer.id] = drawer to more
@@ -157,6 +163,26 @@ class LayerPanelBinder(
         }
         more.tag = layer.name
         addView(mainChip(more, last = true))
+    }
+
+    /** Depths newer than this layer's are out: what, and the button that gets them. */
+    private fun updateRow(layer: OverlayLayer, newer: String, update: (OverlayLayer) -> Unit): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, context.dp(8), 0, 0)
+        addView(
+            TextView(context).apply {
+                text = newer
+                textSize = 11f
+                setTextColor(palette.primaryText)
+                setPadding(0, 0, context.dp(8), 0)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        addView(chip("UPDATE", "Update the depths of ${layer.name}") { update(layer) }.apply {
+            minHeight = context.dp(34)
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        })
     }
 
     private fun mainChip(view: TextView, last: Boolean = false): TextView = wideChip(view, last).apply {

@@ -73,9 +73,10 @@ object HighDetailDepths {
     /** The credit of an Australian build. */
     const val CREDIT = "Depths: IMAS composite (Flukes 2026), AusSeabed and state surveys (CC BY 4.0)"
 
-    /** [CREDIT], naming IMAS's marine park mosaics too when the build used one. */
+    /** [CREDIT], naming IMAS's marine park mosaics and WA's Department of Transport too when the build used them. */
     fun credit(plan: Planner.Plan): String =
-        if (Credits.usesParks(plan)) CREDIT.replace("IMAS composite (Flukes 2026)", "IMAS composite (Flukes 2026) and ${Credits.PARKS}") else CREDIT
+        (if (Credits.usesParks(plan)) CREDIT.replace("IMAS composite (Flukes 2026)", "IMAS composite (Flukes 2026) and ${Credits.PARKS}") else CREDIT) +
+            if (Credits.usesWa(plan)) " • ${Credits.WA}" else ""
 
     /** Where High detail works, for the "Which depths?" card. */
     const val WHERE = "Australia: all waters (IMAS, with marine park mosaics and multibeam surveys on top), down to a metre or two where surveyed. " +
@@ -178,11 +179,17 @@ object HighDetailDepths {
      * Builds the depths for [area] into [dir] and returns the file and its credits. Reuses a
      * file already built for the same area. [onProgress] gets a percentage and a stage line.
      * Cancelling the coroutine stops the build and deletes the part-written file.
+     *
+     * With [replacing] (a file built before for the area, now out of date) it is always built
+     * again, to a name of its own beside the old one, which the caller removes. That needs IMAS:
+     * the depths put together without it are no update.
      */
-    suspend fun build(context: Context, wanted: SeabedDownload.Area, dir: File, onProgress: (Int, String) -> Unit): Built {
+    suspend fun build(
+        context: Context, wanted: SeabedDownload.Area, dir: File, replacing: File? = null, onProgress: (Int, String) -> Unit
+    ): Built {
         val area = fit(wanted)
         dir.mkdirs()
-        val target = File(dir, fileName(area))
+        val target = if (replacing != null) updatedName(replacing) else newest(File(dir, fileName(area)))
         // Named as the depth file's sidecar, so it stays and goes with that layer.
         val credits = File(dir, target.name + AppOwnedArtifacts.SOURCES_SUFFIX)
         if (target.length() > 0) {
@@ -201,7 +208,7 @@ object HighDetailDepths {
             // When IMAS's server fails or refuses (it closed on 25 November 2026 and was serving
             // again by 6 December 2026): the same sources its composite was made from, put together
             // here from AusSeabed. Anything else (Cancel, no internet) as it is.
-            if (e is InterruptedIOException || e is kotlinx.coroutines.CancellationException || !serverDown(e)) throw e
+            if (e is InterruptedIOException || e is kotlinx.coroutines.CancellationException || !serverDown(e) || replacing != null) throw e
             onProgress(0, "IMAS's server isn't sending depths, so they're being put together from AusSeabed…")
             buildAusSeabed(context, area, dir, target, credits, onProgress)
         }
@@ -215,7 +222,11 @@ object HighDetailDepths {
      */
     private fun ausSources(context: Context): AusSeabed.Sources =
         ausSources ?: AusSeabed.parse(context.assets.open(AUS_LIST).bufferedReader().use { it.readText() }).also { src ->
-            runCatching { AusSeabed.matchCatalogue(src, surveys(context)) }
+            runCatching {
+                val list = surveys(context)
+                AusSeabed.matchCatalogue(src, list)
+                AusSeabed.addNewer(src, list)
+            }
             ausSources = src
         }
 
@@ -228,6 +239,24 @@ object HighDetailDepths {
             kotlin.math.abs(lat), if (lat < 0) "S" else "N", kotlin.math.abs(lng), if (lng < 0) "W" else "E",
             area.north - area.south, area.east - area.west
         )
+    }
+
+    private val UPDATED = Regex(""" \d{4}-\d\d-\d\d(?: \d+)?$""")
+
+    /** The name for depths built again: the file's own with today's date, and a number if that is taken. */
+    internal fun updatedName(old: File, today: String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())): File {
+        val stem = old.name.removeSuffix(".tif").replace(UPDATED, "")
+        return generateSequence(1) { it + 1 }
+            .map { File(old.parentFile, "$stem $today${if (it > 1) " $it" else ""}.tif") }
+            .first { !it.exists() }
+    }
+
+    /** [file], or the newest of the files built again for the same area. */
+    internal fun newest(file: File): File {
+        val stem = file.name.removeSuffix(".tif")
+        return file.parentFile?.listFiles().orEmpty()
+            .filter { it.length() > 0 && it.name.endsWith(".tif") && it.name.removeSuffix(".tif").replace(UPDATED, "") == stem }
+            .maxByOrNull { it.lastModified() } ?: file
     }
 
     /** The credit for a reused file whose sources file is missing. */
@@ -246,6 +275,7 @@ object HighDetailDepths {
         val job = Job()
         val work = File(context.cacheDir, "ausseabed-depths").apply { mkdirs() }
         val sources = ausSources(context)
+        val listDay = listDay
         val b = bbox(area)
         val res = AusSeabed.resolution(b, limitMb(context) * 1048576.0)
         // Before anything is downloaded: the file, blending's working copies and the server's cuts must fit.
@@ -263,7 +293,7 @@ object HighDetailDepths {
                 builder.run(raf.channel, raf.channel)
                 val line = AusSeabed.creditLine(prep, builder.layerPixels)
                 val text = AusSeabed.creditsText(prep, builder.layerPixels, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
-                    .replaceFirst("\n\n", "\n$ON_THE_CHART$line\n\n")
+                    .replaceFirst("\n\n", "\n$ON_THE_CHART$line\n\n") + listLine(listDay)
                 // A file is never left without its credits: a failed write fails the build.
                 credits.writeText(text)
                 Built(target, text, line, AUS_NOTE)
@@ -274,6 +304,10 @@ object HighDetailDepths {
     }
 
     private const val ON_THE_CHART = "On the chart: "
+    /** The sources file's line with the day of the survey list the depths were made from ([DepthUpdates]). */
+    internal const val LIST_LINE = "Survey list of "
+
+    private fun listLine(day: String) = if (day.isEmpty()) "" else "$LIST_LINE$day\n"
 
     private val SERVER_FAILED = Regex("""HTTP (40[1349]|410|5\d\d) from |Can't reach |No answer from |timed out|Connection reset""", RegexOption.IGNORE_CASE)
 
@@ -293,7 +327,9 @@ object HighDetailDepths {
     ): Built {
         val params = Planner.parse(doubleArrayOf(area.west, area.south, area.east, area.north), null, "wgs84", "auto", "auto")
         val job = Job()
-        val plan = Planner.assess(params, catalog, surveys(context), limitMb(context) / 1024.0, dir.usableSpace, "SeaBathy", job)
+        val list = surveys(context)
+        val listDay = listDay
+        val plan = Planner.assess(params, catalog, list, limitMb(context) / 1024.0, dir.usableSpace, "SeaBathy", job)
         if (plan.json["ok"] != true) {
             val errors = (plan.json["errors"] as? List<*>).orEmpty().joinToString(" ")
             throw IOException(errors.ifBlank { "No high-detail depths for this area." })
@@ -319,7 +355,7 @@ object HighDetailDepths {
                 val credit = credit(plan)
                 val text = Credits.text(plan, target.name, "SeaBathy ${BuildConfig.VERSION_NAME}")
                     .replace("Made with BathyPicker for Android SeaBathy", "Made with SeaBathy")
-                    .replaceFirst("\n\n", "\n$ON_THE_CHART$credit\n\n")
+                    .replaceFirst("\n\n", "\n$ON_THE_CHART$credit\n\n") + listLine(listDay)
                 credits.writeText(text)
                 Built(target, text, credit, plan.notes.joinToString(" "))
             }
@@ -403,21 +439,41 @@ object HighDetailDepths {
 
     /**
      * The survey list: the copy fetched last time, else the one in the app; refreshed online once
-     * per run. The app's own extra layers (IMAS marine park mosaics, AusSeabed warehouse surveys,
-     * assets/bathypicker/extra_surveys.json) are added to whichever copy that is.
+     * per run. The app's own extra layers ([extras]: IMAS marine park mosaics, AusSeabed warehouse
+     * surveys, WA's Department of Transport's) are added to whichever copy that is.
      */
     private fun surveys(context: Context): Surveys? {
         surveys?.let { return it }
-        val merged = Surveys.merge(catalogue(context), extras(context))
+        val extra = extras(context)
+        val merged = Surveys.merge(catalogue(context), extra)
+        listDay = extra?.built.orEmpty()
         surveys = merged
         return merged
     }
 
+    /** The day of the app's extra list in [surveys], or "". */
+    @Volatile private var listDay = ""
+
+    /** The extra list was fetched again: the lists are read afresh for the next box or build. */
+    internal fun listsChanged() {
+        surveys = null
+        ausSources = null
+    }
+
     private const val EXTRA_SURVEYS = "bathypicker/extra_surveys.json"
 
-    private fun extras(context: Context): Surveys? = runCatching {
-        context.assets.open(EXTRA_SURVEYS).use { Surveys.parse(it.readBytes().decodeToString(), "bundled extras") }
-    }.getOrNull()
+    /** The app's extra list as [DepthUpdates] fetched it last. */
+    internal fun savedExtras(context: Context) = File(context.filesDir, "extra_surveys.json")
+
+    /** The app's own extra layers: the copy fetched last, or the one built in when that is as new. */
+    internal fun extras(context: Context): Surveys? {
+        val bundled = runCatching {
+            context.assets.open(EXTRA_SURVEYS).use { Surveys.parse(it.readBytes().decodeToString(), "bundled extras") }
+        }.getOrNull()
+        val fetched = savedExtras(context).takeIf { it.exists() }
+            ?.let { runCatching { Surveys.parse(it.readText(), "online extras") }.getOrNull() }
+        return listOfNotNull(bundled, fetched).maxByOrNull { it.built }
+    }
 
     /** What the detail map draws: the survey list the planner uses, with the app's extras, and AusSeabed's list (as text). */
     class DetailSources(val surveys: Surveys?, val ausseabedJson: String?)

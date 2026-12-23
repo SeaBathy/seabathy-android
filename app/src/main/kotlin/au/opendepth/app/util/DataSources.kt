@@ -51,6 +51,8 @@ object DataSources {
             "https://ausseabed-public-bathymetry.s3.ap-southeast-2.amazonaws.com/?list-type=2&max-keys=1"),
         Source(Group.DEPTHS, "AusSeabed warehouse (Geoscience Australia)", "High detail and seabed samples, Australia", "CC BY 4.0",
             "https://warehouse.ausseabed.gov.au/geoserver/ows?service=WCS&version=2.0.1&request=GetCapabilities"),
+        Source(Group.DEPTHS, "Department of Transport, Western Australia", "High detail seabed LiDAR and harbour surveys, WA", "CC BY 4.0",
+            "https://gis.transport.wa.gov.au/transport-wa-public/bathymetry/rasters/Naturaliste_20240426_Yallingup_LiDAR_Mean.bag", firstBytes = true),
         Source(Group.DEPTHS, "NOAA NCEI", "High detail, United States", "Public domain",
             "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer?f=json"),
         Source(Group.DEPTHS, "LINZ", "High detail, New Zealand", "CC BY 4.0",

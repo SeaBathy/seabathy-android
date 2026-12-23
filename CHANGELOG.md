@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Western Australia in much finer detail.** High detail now uses WA's Department of Transport's public
+  surveys: 21 seabed LiDAR areas from 2023 and 2024 at 5 m (Esperance, Albany, Bremer Bay, Hopetoun,
+  Augusta, Yallingup, Kalbarri, Shark Bay, Carnarvon, Coral Bay, Exmouth, Onslow and more) and 41
+  harbour and channel surveys at 1 m, up to February 2026. Most of these places had only a 250 m model.
+- **Western approaches to Broome** (2024, Australian Hydrographic Office) is in High detail too.
+- **Newer depths for areas you saved.** About once a day, with internet, the app looks for newer surveys
+  over the high-detail areas of Australia on your phone. The layer's card says what is new, and Update
+  downloads the area again and puts it in place, with your name, colours and contours kept. The areas you
+  saved are never sent anywhere. Turn it off in Settings > Depths > Check for newer depths.
+
 ## 1.6.5 — 2026-12-23
 
 - **3D button on the chart**, under Catch: there while a depth layer is on screen. With one it opens
