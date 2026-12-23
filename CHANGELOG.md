@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.5 — 2026-12-23
+
+- **3D button on the chart**, under Catch: there while a depth layer is on screen. With one it opens
+  straight away; with more it asks which, the one under the crosshair first.
+- **Get seabed depths** is in the side panel, under Settings.
+- **Shorter layer cards.** Each depth layer shows 3D and Colours; More folds out the rest: opacity,
+  contours, structure, order, about, rename and remove.
+
 ## 1.6.4 — 2026-12-22
 
 - **Marine zones, boat ramps, names and buoys show again when the app opens.** Since 1.6.2 they could
